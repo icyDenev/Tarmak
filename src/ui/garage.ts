@@ -54,7 +54,11 @@ export class GarageUI {
         this.body,
         h('button.drive', { type: 'button', onclick: o.onDrive }, h('span', {}, 'Drive')),
       ),
-      h('footer', {}, h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'Map data © OpenStreetMap contributors')),
+      h('footer', {}, h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'Map data © OpenStreetMap contributors'),
+        ' · ',
+        h('a', { href: 'https://doi.org/10.5281/zenodo.18887460', target: '_blank', rel: 'noopener' }, 'Terrain: GEDTM30 © OpenGeoHub, CC BY 4.0'),
+        ', USGS 3DEP',
+      ),
     );
     this.show('car');
     this.refreshCar();
