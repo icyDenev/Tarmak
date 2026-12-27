@@ -45,8 +45,13 @@ export class Fleet {
       fragmentPars: 'flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
       color: /* glsl */ `
         // Black-and-white livery: dark bonnet and boot, white doors and roof.
-        if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);`,
-      roughness: 'roughnessFactor = vSurf < 0.5 ? 0.28 : abs(vSurf - 2.0) < 0.5 ? 0.05 : abs(vSurf - 7.0) < 0.5 ? 0.3 : 0.7;',
+        if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);
+        // Road film on the sills and around the wheels, thicker on wet days and different on every car.
+        float film = smoothstep(0.75, 0.2, vBody.y + (texture2D(uNoise, vBody.zy * 0.7 + vCar.w).g - 0.5) * 0.5) * (0.25 + 0.5 * max(uWet, uSnow)) * step(vSurf, 1.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.105, 0.085), film);`,
+      // Parked cars collect snow; moving ones keep a little on the roof.
+      snow: 'smoothstep(0.55, 0.85, snowUp + (texture2D(uNoise, vBody.xz * 0.4 + vCar.w).g - 0.5) * 0.4) * (vCar.y < 0.5 ? 1.0 : 0.75 * smoothstep(1.2, 1.35, vBody.y))',
+      roughness: 'roughnessFactor = vSurf < 0.5 ? 0.28 - 0.14 * uWet : abs(vSurf - 2.0) < 0.5 ? 0.05 : abs(vSurf - 7.0) < 0.5 ? 0.3 : 0.7;',
       metalness: 'metalnessFactor = vSurf < 0.5 ? 0.35 : abs(vSurf - 7.0) < 0.5 ? 0.9 : 0.0;',
       emissive: /* glsl */ `
         int surf = int(vSurf + 0.5);

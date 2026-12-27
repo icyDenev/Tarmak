@@ -14,6 +14,7 @@ export interface TimePreset {
   hazeDensity: number;
   night: number;
   wet: number;
+  snow: number;
   clouds: number;
   stars: number;
   disc: number;
@@ -26,17 +27,17 @@ export const TIMES: Record<TimeId, TimePreset> = {
   day: {
     sunDir: new THREE.Vector3(0.45, 0.78, 0.35).normalize(), sun: C('#fff1da'), sunPower: 3.1, ambient: 0.9,
     top: C('#2f6fc0', 0.75), horizon: C('#b9d4ea', 0.85), haze: C('#a9c4da', 0.72), sunHaze: C('#fff0d0', 0.12), hazeDensity: 0.00055,
-    night: 0, wet: 0, clouds: 0.75, stars: 0, disc: 14, exposure: 1, bloom: 0.45,
+    night: 0, wet: 0, snow: 0, clouds: 0.75, stars: 0, disc: 14, exposure: 1, bloom: 0.45,
   },
   golden: {
     sunDir: new THREE.Vector3(-0.78, 0.2, -0.55).normalize(), sun: C('#ffb27a'), sunPower: 3.1, ambient: 0.8,
     top: C('#4a68a6', 0.6), horizon: C('#f3bd96', 0.8), haze: C('#a58d88', 0.5), sunHaze: C('#ffa866', 0.42), hazeDensity: 0.0008,
-    night: 0.35, wet: 0.12, clouds: 0.8, stars: 0, disc: 16, exposure: 1.05, bloom: 0.7,
+    night: 0.35, wet: 0, snow: 0, clouds: 0.8, stars: 0, disc: 16, exposure: 1.05, bloom: 0.7,
   },
   night: {
     sunDir: new THREE.Vector3(0.4, 0.55, -0.6).normalize(), sun: C('#8fb0e6'), sunPower: 0.3, ambient: 0.5,
     top: C('#050a18', 0.55), horizon: C('#2c2f45', 0.42), haze: C('#1c2233', 0.34), sunHaze: C('#7f9cd0', 0.03), hazeDensity: 0.0016,
-    night: 1, wet: 1, clouds: 0.55, stars: 1, disc: 2.2, exposure: 1.15, bloom: 1,
+    night: 1, wet: 0, snow: 0, clouds: 0.55, stars: 1, disc: 2.2, exposure: 1.15, bloom: 1,
   },
 };
 
@@ -111,6 +112,7 @@ export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uGlow.value.copy(lamp).multiplyScalar(0.09 * t.night);
   cityUniforms.uNight.value = t.night;
   cityUniforms.uWet.value = t.wet;
+  cityUniforms.uSnow.value = t.snow;
   cityUniforms.uLampColor.value.copy(lamp);
   cityUniforms.uHaze.value.copy(t.haze).add(skyUniforms.uGlow.value.clone().multiplyScalar(0.6));
   cityUniforms.uSunHaze.value.copy(t.sunHaze);

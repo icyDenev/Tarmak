@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityId, type TimeId } from './config';
+import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
 import { CameraRig } from './engine/cameraRig';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
 import { makeRain, Particles, TyreMarks } from './engine/effects';
 import { WallScars } from './engine/scars';
+import { Splashes, type SplashKind } from './engine/splash';
+import { makeSnowfall, overcastGrade, withWeather } from './engine/weather';
 import { Shards } from './engine/shards';
 import type { Pipeline } from './engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from './engine/sky';
@@ -16,7 +18,9 @@ import { getCarModel, PARTS } from './vehicles/carFormat';
 import { Fleet } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
+import { Weathering } from './vehicles/weathering';
 import { City } from './world/city';
+import { puddleAt } from './world/puddles';
 import { floorAt } from './world/floor';
 import type { CityMap } from './world/osmLoader';
 import { makePropMaterial, part } from './world/propModels';
@@ -47,6 +51,10 @@ export class Game {
   private rotor: THREE.Mesh;
   private heliMat = makePropMaterial();
   private scars = new WallScars();
+  private splashes!: Splashes;
+  private flakes: THREE.Points | null = null;
+  private weather: WeatherId = 'clear';
+  readonly weathering = new Weathering();
   private env: EnvironmentMaker;
   private shadowSize = 0;
   private v = new THREE.Vector3();
@@ -73,7 +81,7 @@ export class Game {
     this.scene.add(this.heli);
   }
 
-  static async create(pipeline: Pipeline, map: CityMap, cityConfig: CityConfig, car: CarConfig, color: string, mode: ModeId, time: TimeId, quality: QualityId, progress: (f: number, label: string) => void): Promise<Game> {
+  static async create(pipeline: Pipeline, map: CityMap, cityConfig: CityConfig, car: CarConfig, color: string, mode: ModeId, time: TimeId, weather: WeatherId, quality: QualityId, progress: (f: number, label: string) => void): Promise<Game> {
     const q = QUALITY[quality];
     const g = new Game(pipeline, cityConfig, car);
     progress(0.35, 'Laying the streets');
@@ -90,7 +98,7 @@ export class Game {
     g.particles = new Particles();
     g.shards = new Shards();
     g.scene.add(g.shards.mesh, g.scars.mesh, g.fleet.group, g.playerCar.root, g.marks.mesh, g.particles.points);
-    if (q.rain) {
+    if (WEATHER[weather].rain) {
       g.rain = makeRain(q.rain);
       g.rain.layers.set(NO_REFLECT);
       g.scene.add(g.rain);
@@ -106,8 +114,19 @@ export class Game {
     g.shadowSize = q.shadow;
     pipeline.camera.far = q.viewDistance + 400;
     pipeline.volumetrics.lights.add(g.city.coneMesh, g.playerCar.beams, g.policeCones, g.spotCone);
+    g.weather = weather;
+    g.session.grip = WEATHER[weather].grip;
+    g.weathering.settle(WEATHER[weather].rain, WEATHER[weather].snow);
+    if (WEATHER[weather].snow) {
+      g.flakes = makeSnowfall(Math.max(700, q.rain * 4));
+      g.flakes.layers.set(NO_REFLECT);
+      g.scene.add(g.flakes);
+    }
+    g.splashes = new Splashes(quality === 'low' ? 160 : 360);
+    g.splashes.mesh.layers.set(NO_REFLECT);
+    g.scene.add(g.splashes.mesh);
     g.setTime(time);
-    pipeline.grade.set(cityConfig.grade);
+    pipeline.grade.set(overcastGrade(cityConfig.grade, WEATHER[weather].overcast * 0.7));
     g.rig.snap(g.session.player);
     progress(0.88, 'Switching on the lights');
     await nextFrame();
@@ -118,7 +137,7 @@ export class Game {
 
   setTime(id: TimeId) {
     this.time = id;
-    const t = TIMES[id];
+    const t = withWeather(TIMES[id], this.weather);
     applyTime(t, cityById(this.cityConfig.id));
     this.scene.environment = this.env.make(t.night, cityUniforms.uLampColor.value);
     this.scene.environmentIntensity = t.ambient;
@@ -133,7 +152,7 @@ export class Game {
     }
     this.pipeline.setBloom(t.bloom);
     this.pipeline.volumetrics.shaftColor.copy(t.sun).multiplyScalar(t.night > 0.9 ? 0.035 : t.night > 0.2 ? 0.5 : 0.12);
-    if (this.rain) this.rain.visible = t.wet > 0.6;
+    if (this.rain) this.rain.visible = WEATHER[this.weather].rain > 0;
   }
 
   setQuality(id: QualityId) {
@@ -165,6 +184,7 @@ export class Game {
     this.scatter();
     this.dropStreetFurniture(dt);
     this.playerCar.update(v, dt, night, session.damage, city.world);
+    this.weatherCar(dt);
     this.shards.update(dt);
     this.rig.update(dt, real, v, car.body, city.world, session.busted.busted);
     const inside = this.rig.mode !== 0 && !session.busted.busted;
@@ -186,9 +206,9 @@ export class Game {
     this.updatePoliceLights(time);
     this.updateHelicopter(dt);
     const track = car.body.width * 0.42, rear = car.body.wheelbase / 2;
-    this.marks.update(v, track, rear);
+    this.marks.update(v, track, rear, WEATHER[this.weather].snow);
     const h = this.pipeline.renderer.domElement.height;
-    this.particles.update(dt, v, track, rear + 0.2, cityUniforms.uWet.value, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
+    this.particles.update(dt, v, track, rear + 0.2, Math.max(cityUniforms.uWet.value, cityUniforms.uSnow.value), h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
 
     // The sun follows the car; snapping to texels keeps shadow edges still.
     const range = 95;
@@ -206,10 +226,71 @@ export class Game {
     }
   }
 
+  /** Throw up whatever the wheels run through, and let it settle on the car. */
+  private weatherCar(dt: number) {
+    const { city, splashes, weathering } = this;
+    const v = this.session.player;
+    const w = WEATHER[this.weather];
+    const noise = cityUniforms.uNoise.value as THREE.DataTexture;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
+    const track = v.hw * 0.86, axle = this.car.body.wheelbase / 2;
+    const pace = Math.min(v.speed, 45);
+    if ((this.sinceLook += dt) > 0.25) {
+      this.sinceLook = 0;
+      this.offroad = city.offroad(v.x, v.z);
+    }
+    let soak = 0;
+    const throwUp = (kind: SplashKind, perSecond: number, k: number, x: number, z: number, side: number, out: number, up: number, keep: number, size: number, life: number) => {
+      this.owed[k] = Math.min(8, this.owed[k] + perSecond * dt);
+      for (; this.owed[k] >= 1; this.owed[k]--) {
+        const a = 0.6 + Math.random() * 0.8, b = 0.5 + Math.random();
+        splashes.add(kind, x, 0.08 + floorAt(x, z), z, v.vx * keep + c * side * out * a, up * b, v.vz * keep - s * side * out * a, size * (0.6 + 0.8 * Math.random()), life * (0.7 + 0.6 * Math.random()));
+      }
+    };
+    for (let k = 0; k < 4; k++) {
+      // +1 is the car's left.
+      const side = k % 2 ? -1 : 1, f = k < 2 ? axle : -axle;
+      const x = v.x + s * f + c * side * track, z = v.z + c * f - s * side * track;
+      const depth = w.rain && pace > 2.5 && !this.offroad ? puddleAt(noise, x, z, -city.map.graph.clearance(x, z, 8)) : 0;
+      if (depth > 0.05) {
+        // Front wheels part the water into a sheet; the rear ones run through what is left.
+        const lead = k < 2 ? 1 : 0.45;
+        const wave = depth * lead * Math.min(1, pace / 16);
+        if (depth > this.wasDeep[k] + 0.25) this.owed[k] += 7 * wave;
+        throwUp('water', (10 + pace * 2.6) * wave, k, x, z, side, 1.2 + pace * 0.24, 1.3 + pace * 0.13, 0.42, 0.5 + pace * 0.022, 0.75);
+        soak = Math.max(soak, wave);
+      } else if (this.offroad && pace > 3) throwUp(w.snow ? 'snow' : 'mud', (k < 2 ? 3 : 9) * Math.min(1.5, pace / 14) * (1 + v.skid), k, x, z, side, 0.9, 1.6 + pace * 0.07, 0.35, 0.28, 0.6);
+      else if (w.snow && pace > 3) throwUp('snow', (k < 2 ? 5 : 11) * Math.min(1.4, pace / 18) * (1 + v.skid * 2), k, x, z, side, 0.8 + v.skid * 2, 0.9 + pace * 0.05, 0.5, 0.5, 0.75);
+      else if (w.rain && k > 1 && pace > 6) throwUp('water', pace * 0.4, k, x, z, side, 0.5, 1 + pace * 0.05, 0.55, 0.4, 0.5);
+      this.wasDeep[k] = depth;
+    }
+    // Broken hydrants.
+    this.jets = this.jets.filter((j) => {
+      j.left -= dt;
+      const power = Math.min(1, j.left / 6);
+      for (j.owed += 60 * dt; j.owed >= 1; j.owed--) splashes.add('water', j.x, j.y + 0.2, j.z, (Math.random() - 0.5) * 2.2, (12 + Math.random() * 5) * power, (Math.random() - 0.5) * 2.2, 0.8, 1.7);
+      if (Math.hypot(j.x - v.x, j.z - v.z) < 3.5) soak = Math.max(soak, 0.8);
+      return j.left > 0;
+    });
+    splashes.update();
+    weathering.update(dt, { rain: w.rain, snow: w.snow, road: w.rain ? 1 : w.snow ? 0.8 : 0, speed: v.speed, offroad: this.offroad, splash: soak });
+    this.playerCar.setGrime(weathering, v.speed);
+    if (this.flakes) {
+      const cam = this.pipeline.camera;
+      (this.flakes.material as THREE.ShaderMaterial).uniforms.uScale.value = this.pipeline.renderer.domElement.height / (2 * Math.tan((cam.fov * Math.PI) / 360));
+    }
+  }
+  private owed = [0, 0, 0, 0];
+  private wasDeep = [0, 0, 0, 0];
+  private sinceLook = 1;
+  private offroad = false;
+  private jets: { x: number; y: number; z: number; left: number; owed: number }[] = [];
+
   private dropStreetFurniture(dt: number) {
     const { city, shards } = this;
     for (const s of city.breakThings(dt)) {
       if (s.kind === 'tree') shards.burst(s.x, 3.6, s.z, s.vx * 0.2, s.vz * 0.2, 45, 'leaf');
+      else if (s.kind === 'hydrant') this.jets.push({ x: s.x, y: floorAt(s.x, s.z), z: s.z, left: 45, owed: 0 });
       else if (s.kind === 'lamp' || s.kind === 'signal') {
         this.particles.sparks(s.x, s.z, 10);
         shards.burst(s.x, 0.6, s.z, s.vx * 0.5, s.vz * 0.5, 8, 'plastic');
@@ -310,6 +391,11 @@ export class Game {
     this.particles.dispose();
     this.shards.dispose();
     this.scars.dispose();
+    this.splashes.dispose();
+    if (this.flakes) {
+      this.flakes.geometry.dispose();
+      (this.flakes.material as THREE.Material).dispose();
+    }
     this.rain?.geometry.dispose();
     (this.rain?.material as THREE.Material | undefined)?.dispose();
     for (const m of [this.policeCones, this.spotCone]) {

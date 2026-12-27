@@ -5,7 +5,7 @@ import type { Vehicle } from '../vehicles/physics';
 
 const MARKS = 700;
 
-/** Dark rubber streaks behind sliding rear wheels, in one ring-buffered mesh. */
+/** Dark rubber streaks behind sliding rear wheels, and ruts in snow, in one ring-buffered mesh. */
 export class TyreMarks {
   readonly mesh: THREE.Mesh;
   private pos = new Float32Array(MARKS * 4 * 3);
@@ -29,8 +29,9 @@ export class TyreMarks {
     this.mesh.renderOrder = -6;
   }
 
-  update(v: Vehicle, track: number, rear: number) {
-    const on = v.skid > 0.28 && v.speed > 2.5;
+  update(v: Vehicle, track: number, rear: number, snow = 0) {
+    // On snow the tyres always leave a trail.
+    const on = snow > 0 ? v.speed > 0.5 : v.skid > 0.28 && v.speed > 2.5;
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
     for (const k of [0, 1]) {
       const o = k ? -track : track;
@@ -46,14 +47,14 @@ export class TyreMarks {
       }
       const dx = x - l[0], dz = z - l[1];
       const d = Math.hypot(dx, dz);
-      if (d < 0.35) continue;
+      if (d < (snow && v.skid < 0.2 ? 0.9 : 0.35)) continue;
       if (d < 6) {
         const w = 0.11;
         const nx = (-dz / d) * w, nz = (dx / d) * w;
         const i = this.head;
         this.head = (this.head + 1) % MARKS;
         this.pos.set([l[0] - nx, 0.012, l[1] - nz, l[0] + nx, 0.012, l[1] + nz, x - nx, 0.012, z - nz, x + nx, 0.012, z + nz], i * 12);
-        this.alpha.fill(0.25 + 0.5 * v.skid, i * 4, i * 4 + 4);
+        this.alpha.fill(snow ? 0.34 + 0.2 * v.skid : 0.25 + 0.5 * v.skid, i * 4, i * 4 + 4);
         this.mesh.geometry.getAttribute('position').needsUpdate = true;
         this.mesh.geometry.getAttribute('aA').needsUpdate = true;
       }

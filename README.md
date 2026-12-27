@@ -63,6 +63,10 @@ Where OpenStreetMap has no building height, the game estimates one. The ground i
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Keep that credit visible if you publish the game.
 
+## Weather
+
+Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
+
 ## Crash damage
 
 Hits dent the bodywork where they land: a pole leaves a notch, a wall flattens the whole nose. Glass and lamps crack or fall out, panels work loose and tear off, and wheels bend. Bent wheels pull to one side and cost some power, but the car always stays drivable. "Back to road" repairs it. The model lives in `src/vehicles/damage.ts`.

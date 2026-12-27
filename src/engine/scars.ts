@@ -15,6 +15,7 @@ export class WallScars {
   constructor() {
     const mat = cityMaterial(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }), {
       key: 'scar',
+      snow: '0.0',
       vertexPars: 'varying vec4 vScar;',
       // The instance colour carries a seed and whether it is a shop window.
       vertexMain: 'vScar = vec4(uv * 2.0 - 1.0, instanceColor.rg); vColor.rgb = vec3(1.0);',

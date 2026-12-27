@@ -90,9 +90,14 @@ export class Session {
     }
   }
 
+  /** Grip of the road in this weather, compared with dry asphalt. */
+  grip = 1;
+
   private step(dt: number, input: DriveInput) {
     const { player, police, traffic } = this;
     this.time += dt;
+    player.road = this.grip;
+    for (const u of police.units) u.car.road = this.grip;
     const stopped = this.busted.busted;
     player.step(stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input, dt);
     const wanted = this.mode === 'wanted';

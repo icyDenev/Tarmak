@@ -1,4 +1,4 @@
-import { CARS, CITIES, carById, cityById, type CityId, type ModeId, type TimeId } from '../config';
+import { CARS, CITIES, carById, cityById, type CityId, type ModeId, type TimeId, type WeatherId } from '../config';
 import { hasCity, loadCity } from '../world/osmLoader';
 import { h, icon } from './dom';
 import { drawCityMap } from './mapDrawing';
@@ -12,15 +12,20 @@ export interface GarageHooks extends SettingsHooks {
 }
 
 const TIME_OPTIONS: [TimeId, string, string][] = [
-  ['night', 'Night, wet roads', 'Reflections, neon and headlights'],
+  ['night', 'Night', 'Neon, street lamps and headlights'],
   ['golden', 'Golden hour', 'Low sun and long shadows'],
-  ['day', 'Day', 'Clear and dry'],
+  ['day', 'Day', 'Clear light and hard shadows'],
+];
+const WEATHER_OPTIONS: [WeatherId, string, string][] = [
+  ['clear', 'Dry', 'Full grip'],
+  ['rain', 'Rain', 'Puddles and spray'],
+  ['snow', 'Snow', 'Slush, little grip'],
 ];
 const MODE_OPTIONS: [ModeId, string, string][] = [
   ['drive', 'Normal Drive', 'Free roam with traffic. No police, no timer.'],
   ['wanted', 'Wanted', 'Outrun the police from heat 1 to 5. Pinned within 5 ft at ≤ 10 km/h / 5 mph for 5 seconds and you are busted.'],
 ];
-type Tab = 'car' | 'city' | 'time' | 'mode' | 'controls';
+type Tab = 'car' | 'city' | 'time' | 'weather' | 'mode' | 'controls';
 
 /** Launch screen overlay. The car itself is drawn by GarageScene behind it. */
 export class GarageUI {
@@ -50,7 +55,7 @@ export class GarageUI {
       h('header', {}, h('h1', {}, 'Tarmak'), this.offline),
       this.info,
       h('div.sheet', {},
-        h('nav.tabs', { role: 'tablist' }, tab('car', 'Car'), tab('city', 'City'), tab('time', 'Conditions'), tab('mode', 'Mode'), tab('controls', 'Settings')),
+        h('nav.tabs', { role: 'tablist' }, tab('car', 'Car'), tab('city', 'City'), tab('time', 'Time'), tab('weather', 'Weather'), tab('mode', 'Mode'), tab('controls', 'Settings')),
         this.body,
         h('button.drive', { type: 'button', onclick: o.onDrive }, h('span', {}, 'Drive')),
       ),
@@ -84,7 +89,8 @@ export class GarageUI {
     this.values.get('car')!.textContent = carById(s.car).name;
     const c = cityById(s.city);
     this.values.get('city')!.textContent = c.id === 'miami-beach' ? 'Ocean Drive' : c.name;
-    this.values.get('time')!.textContent = TIME_OPTIONS.find((t) => t[0] === s.time)![1].split(',')[0];
+    this.values.get('time')!.textContent = TIME_OPTIONS.find((t) => t[0] === s.time)![1];
+    this.values.get('weather')!.textContent = WEATHER_OPTIONS.find((t) => t[0] === s.weather)![1];
     this.values.get('mode')!.textContent = MODE_OPTIONS.find((t) => t[0] === s.mode)![1];
     this.values.get('controls')!.textContent = { tilt: 'Tilt', buttons: 'Buttons', wheel: 'Wheel' }[s.steering];
   }
@@ -113,6 +119,9 @@ export class GarageUI {
         break;
       case 'time':
         this.body.replaceChildren(...TIME_OPTIONS.map(([id, name, note]) => card(s.time === id, () => { s.time = id; this.o.changed('time'); }, h('i.sky', { 'data-time': id }), h('div', {}, h('strong', {}, name), h('small', {}, note)))));
+        break;
+      case 'weather':
+        this.body.replaceChildren(...WEATHER_OPTIONS.map(([id, name, note]) => card(s.weather === id, () => { s.weather = id; this.o.changed('weather'); }, h('i.sky', { 'data-time': id }), h('div', {}, h('strong', {}, name), h('small', {}, note)))));
         break;
       case 'mode':
         this.body.replaceChildren(...MODE_OPTIONS.map(([id, name, note]) => card(s.mode === id, () => { s.mode = id; this.o.changed('mode'); }, h('strong', {}, name), h('small', {}, note))));

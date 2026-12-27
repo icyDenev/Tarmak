@@ -406,6 +406,11 @@ export class City {
 
   // ---- per frame -------------------------------------------------------------------------------
 
+  /** On grass or sand, away from any road. */
+  offroad(x: number, z: number) {
+    return (this.map.parks.some((a) => pointInArea(x, z, a)) || this.map.beaches.some((a) => pointInArea(x, z, a))) && this.map.graph.clearance(x, z, 12) > 1.5;
+  }
+
   /** True when water is close enough for its reflections to be seen. */
   nearWater(x: number, z: number, r: number) {
     if (!this.shorePoints.length) return false;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
 import type { Area, CityMap } from './osmLoader';
+import { PUDDLE } from './puddles';
 import type { GraphEdge } from './roadGraph';
 import { GROUND, type SurfaceSet } from './textures';
 
@@ -174,7 +175,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uniform float uReflectOn;
       uniform vec3 uCenterLine;
       vec4 gDetail;
-      float gPuddle, gPaint, gDamp;
+      float gPuddle, gPaint, gDamp, gSnow;
       bool gWater;
       float stripe(float x, float w) {
         float f = fwidth(x);
@@ -221,9 +222,9 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       bool asphalt = layer < 0.5;
       vec2 w2 = vCityPos.xz;
       float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : 9.0;
-      vec4 lowN = texture2D(uNoise, w2 / 61.0);
+      vec4 lowN = texture2D(uNoise, w2 / ${PUDDLE.broad}.0);
       vec4 g0 = vec4(0.0);
-      gPaint = 0.0; gPuddle = 0.0; gDamp = 0.0;
+      gPaint = 0.0; gPuddle = 0.0; gDamp = 0.0; gSnow = 0.0;
       if (gWater) {
         vec2 a = texture(uGD, vec3(w2 / 23.0 + uTime * vec2(0.011, 0.006), 6.0)).rg;
         vec2 c = texture(uGD, vec3(w2 / 9.0 - uTime * vec2(0.014, 0.019), 6.0)).rg;
@@ -253,15 +254,30 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         vec2 baked = texture2D(uLampMap, w2 / (2.0 * uMapHalf) + 0.5).rg;
         col *= 1.0 - 0.6 * baked.g;
         // Water collects in the low spots of the noise and along the kerb.
-        float gutter = asphalt ? smoothstep(1.6, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * 0.16 : 0.0;
+        float gutter = asphalt ? smoothstep(${PUDDLE.kerbWidth.toFixed(1)}, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * ${PUDDLE.kerb} : 0.0;
         float take = asphalt ? 1.0 : layer < 2.5 ? 0.75 : layer > 4.5 ? 0.6 : 0.0;
-        gPuddle = smoothstep(0.53, 0.68, lowN.r * 0.75 + texture2D(uNoise, w2 / 17.0).g * 0.25 + gutter) * uWet * take;
+        gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * uWet * take;
         gDamp = uWet * (layer > 2.5 && layer < 4.5 ? 0.5 : 1.0);
+        if (uSnow > 0.0) {
+          // Traffic packs the snow into slush along the wheel tracks; the kerbs keep it.
+          float n = texture2D(uNoise, w2 / 3.7).g, driven = 0.0;
+          if (asphalt || (layer > 2.5 && layer < 3.5 && vG.y > 0.0)) {
+            float across = abs(vR.x), lane = abs(mod(across, 3.2) - 1.6);
+            float track = smoothstep(0.52, 0.18, abs(lane - 0.78) + (n - 0.5) * 0.17);
+            driven = vG.y > 0.0 ? max(track, 0.42) * smoothstep(0.3, 1.3, vG.y - across) : 0.6;
+          } else if (layer < 2.5) driven = 0.22 + 0.25 * smoothstep(0.5, 0.7, lowN.b);
+          gSnow = uSnow * (1.0 - smoothstep(0.25, 0.95, driven * (0.75 + n * 0.6)) * 0.92);
+          gDamp = max(gDamp, uSnow * driven);
+        }
         col *= mix(1.0, 0.55, gDamp);
+        col = mix(col, vec3(0.70, 0.75, 0.82) * (0.86 + 0.2 * lowN.g) * (1.0 - 0.3 * baked.g), gSnow);
+        gDamp *= 1.0 - gSnow; gPuddle *= 1.0 - gSnow; gPaint *= 1.0 - gSnow;
+        gDetail.b = mix(gDetail.b, 0.9, gSnow);
         diffuseColor.rgb = col;
       }`,
     roughness: 'roughnessFactor = mix(gDetail.b, 0.34 + 0.18 * gDetail.b, gDamp); roughnessFactor = mix(roughnessFactor, 0.045, gPuddle); if (gWater) roughnessFactor = 0.12;',
     metalness: 'metalnessFactor = 0.0;',
+    snow: '0.0', // laid in the colour step, where the lanes are known
     normal: /* glsl */ `
       vec2 bump = (gDetail.rg - 0.5) * 2.0;
       bump *= gWater ? 0.28 : mix(1.0, 0.04, gPuddle) * (1.0 - gPaint * 0.5);
