@@ -1,15 +1,17 @@
 import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
 import { clamp } from '../util';
 import { Police } from '../vehicles/police';
+import type { CarModel } from '../vehicles/carFormat';
+import { CarDamage, type HitKind } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
 import { Traffic } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { collideBodies, obbDistance } from '../world/collision';
+import { collideBodies, contact, obbDistance } from '../world/collision';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
 export type GameEvent =
-  | { type: 'impact'; strength: number; x: number; z: number }
+  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind }
   | { type: 'heat'; level: HeatLevel }
   | { type: 'busted' };
 
@@ -23,6 +25,7 @@ export interface RunStats {
 /** One run in one city: owns the moving things and the rules of the chosen mode. */
 export class Session {
   readonly player: Vehicle;
+  readonly damage: CarDamage;
   readonly traffic: Traffic;
   readonly police: Police;
   readonly heat = new HeatMeter();
@@ -34,8 +37,9 @@ export class Session {
   events: GameEvent[] = [];
   private rest = 0;
 
-  constructor(readonly city: City, cfg: CityConfig, readonly car: CarConfig, readonly mode: ModeId, q: QualityConfig) {
+  constructor(readonly city: City, cfg: CityConfig, readonly car: CarConfig, model: CarModel, readonly mode: ModeId, q: QualityConfig) {
     this.player = new Vehicle({ ...car, wheelbase: car.body.wheelbase, length: car.body.length, width: car.body.width });
+    this.damage = new CarDamage(model, car.body.length / 2, car.body.width / 2);
     this.traffic = new Traffic(city, cfg, q.traffic);
     this.police = new Police(city);
     this.placePlayer();
@@ -63,8 +67,10 @@ export class Session {
     if (best) this.player.place(best.x, best.z, best.yaw);
   }
 
-  /** Put the car back on the nearest road, for a player who is wedged somewhere. */
+  /** Put the car back on the nearest road, repaired, for a player who is wedged somewhere. */
   resetToRoad() {
+    this.damage.repair();
+    this.player.handicap = this.damage.handling();
     const g = this.city.map.graph;
     const p = g.nearest(this.player.x, this.player.z, 400, (e) => e.drivable);
     if (!p) return;
@@ -117,19 +123,22 @@ export class Session {
   private collide(cops: Vehicle[]) {
     const { player, city } = this;
     const hit = city.world.resolve(player);
-    if (hit > 1.2) this.impact(hit, player.x, player.z);
+    if (hit > 1.2) {
+      const l = city.world.last;
+      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall');
+    }
     for (const c of cops) city.world.resolve(c);
     const cars = this.traffic.cars;
     for (const c of cops) {
       const v = collideBodies(player, c);
-      if (v > 1) this.impact(v, (player.x + c.x) / 2, (player.z + c.z) / 2);
+      if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
     }
     for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) collideBodies(cops[i], cops[j]);
     for (const t of cars) {
       const v = collideBodies(player, t);
       if (v > 0.4) {
         t.crashed = Math.max(0, t.crashed);
-        if (v > 1) this.impact(v, (player.x + t.x) / 2, (player.z + t.z) / 2);
+        if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
         if (this.mode === 'wanted' && v > 5) this.heat.add(2);
       }
       for (const c of cops) if (collideBodies(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
@@ -137,9 +146,15 @@ export class Session {
     }
   }
 
-  private impact(strength: number, x: number, z: number) {
-    this.player.jolt(clamp(strength, 0, 14));
-    this.events.push({ type: 'impact', strength, x, z });
+  /** `nx`, `nz` is the direction the player was pushed. */
+  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind) {
+    const { player } = this;
+    player.jolt(clamp(strength, 0, 14));
+    this.events.push({ type: 'impact', strength, x, z, kind });
+    const s = Math.sin(player.yaw), c = Math.cos(player.yaw);
+    const dx = x - player.x, dz = z - player.z;
+    this.damage.hit(dx * c - dz * s, dx * s + dz * c, nx * c - nz * s, nx * s + nz * c, strength, kind);
+    player.handicap = this.damage.handling();
   }
 
 }

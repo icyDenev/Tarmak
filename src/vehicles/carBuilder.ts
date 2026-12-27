@@ -4,7 +4,7 @@ import type { CarBody } from '../config';
 import { clamp, lerp, smoothstep } from '../util';
 
 /** Surfaces a car is made of. The numbers are stored per vertex for traffic cars. */
-export const SURF = { paint: 0, trim: 1, glass: 2, head: 3, tail: 4, red: 5, blue: 6, metal: 7, tyre: 8, signal: 9, white: 10 } as const;
+export const SURF = { paint: 0, trim: 1, glass: 2, head: 3, tail: 4, red: 5, blue: 6, metal: 7, tyre: 8, signal: 9, white: 10, paint2: 11, dark: 12, cabin: 13, accent: 14, mirror: 15, rim: 16, disc: 17, caliper: 18, carbon: 19 } as const;
 type Surf = keyof typeof SURF;
 
 /** Triangle soup with smooth normals computed over welded grid points. */
@@ -350,6 +350,7 @@ export const TRAFFIC_BODIES: Record<'sedan' | 'suv' | 'van' | 'interceptor', Car
 
 const FLEET_COLORS: Record<Surf, string> = {
   paint: '#ffffff', trim: '#0d0e10', glass: '#07090c', head: '#e9edf2', tail: '#5a0709', red: '#c01010', blue: '#1030c0', metal: '#6f7478', tyre: '#101011', signal: '#a55a10', white: '#e8e8e6',
+  paint2: '#2a2c2f', dark: '#08090a', cabin: '#141517', accent: '#501010', mirror: '#c8ccd0', rim: '#6f7478', disc: '#77797b', caliper: '#a01016', carbon: '#141518',
 };
 
 /**
