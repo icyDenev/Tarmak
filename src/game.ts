@@ -97,7 +97,6 @@ export class Game {
     });
     g.shadowSize = q.shadow;
     pipeline.camera.far = q.viewDistance + 400;
-    pipeline.camera.layers.enable(NO_REFLECT);
     pipeline.volumetrics.lights.add(g.city.coneMesh, g.playerCar.beams, g.policeCones, g.spotCone);
     g.setTime(time);
     pipeline.grade.set(cityConfig.grade);
@@ -244,11 +243,14 @@ export class Game {
   render(dt: number) {
     const cam = this.pipeline.camera.position;
     this.pipeline.reflection.idle = cityUniforms.uWet.value < 0.2 && !this.city.nearWater(cam.x, cam.z, 240);
-    this.pipeline.render(this.scene, dt, [this.city.ground, this.marks.mesh]);
+    // On dry days only open water mirrors, and traffic is never close enough to show in it.
+    const unseen = [this.city.ground, this.marks.mesh];
+    this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...unseen, this.fleet.group] : unseen);
   }
 
   dispose() {
     this.city.dispose();
+    this.env.dispose();
     this.fleet.dispose();
     this.playerCar.dispose();
     this.marks.dispose();

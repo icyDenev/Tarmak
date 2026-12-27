@@ -29,7 +29,10 @@ svg { width: 1em; height: 1em; fill: currentColor; display: block; }
 a { color: inherit; pointer-events: auto; }
 
 /* ---- garage ---- */
-.garage { position: absolute; inset: 0; display: grid; grid-template: auto 1fr auto auto / minmax(210px, 290px) 1fr; padding: calc(14px + var(--t)) calc(18px + var(--r)) calc(6px + var(--b)) calc(18px + var(--l)); gap: 4px 20px; }
+.garage { position: absolute; inset: 0; isolation: isolate; display: grid; grid-template: auto 1fr auto auto / minmax(210px, 290px) 1fr; padding: calc(14px + var(--t)) calc(18px + var(--r)) calc(6px + var(--b)) calc(18px + var(--l)); gap: 4px 20px; }
+/* Keeps text readable over the bright street lines on the garage floor. */
+.garage::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(0deg, rgb(11 12 14 / 0.94) 24%, transparent 58%), linear-gradient(90deg, rgb(11 12 14 / 0.88) 18%, transparent 46%); }
+.garage[data-tab='controls']::before { background: linear-gradient(0deg, rgb(11 12 14 / 0.96) 48%, transparent 74%); }
 .garage header { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
 .garage h1 { font-size: clamp(30px, 5.4vw, 54px); font-weight: 900; letter-spacing: -0.045em; line-height: 0.9; padding-top: 0.1em; }
 .offline { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
@@ -118,7 +121,7 @@ kbd { font: inherit; font-weight: 700; color: var(--paint); }
 .speed b { font-size: 62px; font-weight: 900; line-height: 0.78; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
 .speed div { display: grid; justify-items: start; line-height: 1.1; font-weight: 700; font-size: 14px; }
 .speed i { font-style: normal; font-size: 21px; color: var(--lane); order: -1; }
-body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); }
+body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: calc(62px + var(--b)); }
 .note { position: absolute; top: 25%; left: 50%; transform: translate(-50%, 8px); font-size: 23px; font-weight: 800; opacity: 0; transition: opacity 0.2s, transform 0.2s; text-align: center; width: max-content; max-width: 90vw; }
 .note.on { opacity: 1; transform: translate(-50%, 0); }
 .note.alert { font-size: 36px; font-weight: 900; letter-spacing: -0.03em; }
@@ -164,7 +167,7 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); }
 .summary dt { color: var(--dim); font-size: 13px; }
 .summary dd { margin: 0; font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .summary .actions { margin: 0; }
-.toast { position: fixed; z-index: 9; left: 50%; bottom: calc(92px + var(--b)); transform: translate(-50%, 10px); max-width: min(440px, 88vw); background: var(--paint); color: var(--tar); font-weight: 600; padding: 10px 16px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
+.toast { position: fixed; z-index: 9; left: 50%; bottom: calc(92px + var(--b)); transform: translate(-50%, 10px); width: max-content; max-width: min(440px, 88vw); background: var(--paint); color: var(--tar); font-weight: 600; padding: 10px 16px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .rotate { display: none; }
 
@@ -184,7 +187,12 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); }
   .heat { top: calc(68px + var(--t)); left: auto; right: calc(14px + var(--r)); transform: none; justify-items: end; }
   .steer, .pedals, .wheel { bottom: calc(66px + var(--b)); }
   .arrow { width: 76px; }
-  .speed, body:has(.touch:not([hidden])) .speed { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(262px + var(--b)); }
+  .speed, body:has(.touch:not([hidden])) .speed { right: auto; left: calc(12px + var(--l)); bottom: calc(176px + var(--b)); }
+  body:has(.touch:not([hidden]) .wheel:not([hidden])) .speed { bottom: calc(242px + var(--b)); }
+  .note { top: 40%; }
+  .toast { bottom: auto; top: 30%; }
+  .garage::before { background: linear-gradient(0deg, rgb(11 12 14 / 0.94) 40%, transparent 60%); }
+  .garage[data-tab='controls']::before { background: linear-gradient(0deg, rgb(11 12 14 / 0.96) 60%, transparent 76%); }
   .busted { width: min(420px, 90vw); bottom: calc(14px + var(--b)); }
   .rotate { position: absolute; left: 14px; right: 14px; top: 21%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgb(11 12 14 / 0.8); border-radius: 6px; padding: 6px 6px 6px 14px; }
   .rotate button { width: 44px; height: 44px; display: grid; place-items: center; }
@@ -206,6 +214,8 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); }
   .minimap { height: 100px; }
   .street { left: 110px; }
   .box { padding: 14px 18px; }
+  .toast { bottom: auto; top: 40%; }
+  .hud.over .note { top: 5%; font-size: 100px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .heat i, .busted, .busted i { animation-duration: 1.6s !important; }

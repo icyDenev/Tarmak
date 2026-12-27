@@ -29,8 +29,8 @@ export const TIMES: Record<TimeId, TimePreset> = {
     night: 0, wet: 0, clouds: 0.75, stars: 0, disc: 14, exposure: 1, bloom: 0.45,
   },
   golden: {
-    sunDir: new THREE.Vector3(-0.78, 0.2, -0.55).normalize(), sun: C('#ff9d52'), sunPower: 3.6, ambient: 0.8,
-    top: C('#40588f', 0.55), horizon: C('#ffb273', 0.85), haze: C('#c08a70', 0.5), sunHaze: C('#ff9a45', 0.75), hazeDensity: 0.00095,
+    sunDir: new THREE.Vector3(-0.78, 0.2, -0.55).normalize(), sun: C('#ffb27a'), sunPower: 3.1, ambient: 0.8,
+    top: C('#4a68a6', 0.6), horizon: C('#f3bd96', 0.8), haze: C('#a58d88', 0.5), sunHaze: C('#ffa866', 0.42), hazeDensity: 0.0008,
     night: 0.35, wet: 0.12, clouds: 0.8, stars: 0, disc: 16, exposure: 1.05, bloom: 0.7,
   },
   night: {
@@ -155,9 +155,15 @@ export class EnvironmentMaker {
     this.target?.dispose();
     this.target = next;
     geo.dispose();
+    sky.geometry.dispose();
     scene.traverse((o) => {
       if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
     });
     return next.texture;
+  }
+
+  dispose() {
+    this.target?.dispose();
+    this.pmrem.dispose();
   }
 }

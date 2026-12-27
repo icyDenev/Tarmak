@@ -81,8 +81,8 @@ vec3 cityLight(vec3 p, vec3 n) {
     vec3 l = d / max(r, 0.01);
     float cone = smoothstep(0.78, 0.985, dot(l, uHeadDir));
     float ndl = max(dot(n, -l), 0.0);
-    // Real beams are aimed low; lift grazing light on the road so it reads from the chase camera.
-    sum += vec3(1.0, 0.95, 0.86) * uHeadPower * cone * (ndl + 0.10 * max(n.y, 0.0)) * 9.0 / (1.0 + 0.012 * r * r);
+    // Capped so a wall straight ahead does not burn out. Real beams are aimed low; lift grazing light on the road so it reads from the chase camera.
+    sum += vec3(1.0, 0.95, 0.86) * uHeadPower * cone * (min(ndl, 0.32) + 0.10 * max(n.y, 0.0)) * 9.0 / (1.0 + 0.012 * r * r);
   }
   for (int i = 0; i < ${POLICE_LIGHTS}; i++) {
     if (uPolice[i].w <= 0.0) continue;

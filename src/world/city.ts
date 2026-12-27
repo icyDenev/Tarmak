@@ -81,7 +81,7 @@ export class City {
 
     const propMat = makePropMaterial();
     const leafMat = makeLeafMaterial();
-    this.disposables.push(propMat, leafMat);
+    this.disposables.push(propMat, leafMat, leafMat.map!);
     const shore = this.placeShore();
     const street = this.placeStreet();
     const k = q.propScale;

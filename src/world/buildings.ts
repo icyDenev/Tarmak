@@ -7,7 +7,7 @@ import { flatArea, triangulate } from './ground';
 import { pointInArea, type Building, type CityMap } from './osmLoader';
 import { BAY, FACADE_BAYS, FLOOR, type SurfaceSet } from './textures';
 
-const CHUNK = 400;
+const CHUNK = 500;
 const SHOP_HEIGHT = 4;
 /** Roof codes share the facade-layer attribute. */
 const ROOF_FLAT = 20;

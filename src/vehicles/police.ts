@@ -363,13 +363,15 @@ export class Police {
     }
   }
 
+  private flyTime = 0;
+
   private fly(dt: number, player: Body, rules: HeatRules) {
     const h = this.heli;
     if (!rules.helicopter) {
       h.active = false;
       return;
     }
-    const t = performance.now() / 1000;
+    const t = (this.flyTime += dt);
     if (!h.active) {
       Object.assign(h, { active: true, x: player.x + 160, z: player.z + 120, y: 75, spotX: player.x + 30, spotZ: player.z + 20 });
     }

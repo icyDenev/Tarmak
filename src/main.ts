@@ -279,7 +279,7 @@ function showBusted() {
     garageUI.el.querySelectorAll<HTMLButtonElement>('.tabs button')[tab].click();
   };
   openModal(h('div.modal.summary', { role: 'dialog', ariaLabel: 'Run summary', ariaModal: 'true' }, h('div.box', {},
-    h('h2', {}, 'Busted'),
+    h('h2', {}, 'Run summary'),
     h('dl', {},
       row('Survival time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
       row('Peak heat level', String(st.peakHeat)),

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { Grade, QualityConfig } from '../config';
-import { PlanarReflection } from './reflection';
+import { NO_REFLECT, PlanarReflection } from './reflection';
 import { VolumetricPass } from './volumetrics';
 
 /** Lift / gamma / gain, contrast, saturation and vignette, applied after tone mapping. */
@@ -80,6 +80,7 @@ export class Pipeline {
     r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
     this.renderer = r;
+    this.camera.layers.enable(NO_REFLECT);
     // Some older phones can sample half-float textures but not draw to them.
     this.hdr = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
     const type = this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;

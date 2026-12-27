@@ -150,7 +150,7 @@ export class GarageScene {
     this.turn += this.spin * dt;
     if (this.car) this.car.root.rotation.y = this.turn;
     const portrait = cam.aspect < 1;
-    const r = portrait ? 9.6 : 7.4;
+    const r = portrait ? 11.4 : 7.4;
     cam.position.set(0, portrait ? 2.5 : 1.75, r);
     cam.lookAt(0, 0.62, 0);
     cam.fov = portrait ? 44 : 36;

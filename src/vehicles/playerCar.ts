@@ -5,6 +5,7 @@ import { cityMaterial, cityUniforms } from '../engine/cityMaterial';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeFlakeNormal } from '../world/textures';
 import { buildCar, type CarParts } from './carBuilder';
+import { NO_REFLECT } from '../engine/reflection';
 import type { Vehicle } from './physics';
 
 let flakes: THREE.Texture | null = null;
@@ -60,7 +61,9 @@ export class PlayerCar {
     for (const k of Object.keys(this.parts.soup.parts) as (keyof typeof this.parts.soup.parts)[]) {
       const g = this.parts.soup.merged(k)!;
       const mesh = new THREE.Mesh(g, mats[k]);
-      mesh.castShadow = k === 'paint' || k === 'trim' || k === 'glass';
+      mesh.castShadow = k === 'paint' || k === 'glass';
+      // Small parts are lost in a wet-road reflection, so they skip that pass.
+      if (k !== 'paint' && k !== 'glass' && k !== 'head' && k !== 'tail') mesh.layers.set(NO_REFLECT);
       mesh.receiveShadow = true;
       this.trash.push(g);
       this.body.add(mesh);
@@ -69,6 +72,7 @@ export class PlayerCar {
     for (const [g, m] of [[wheel.tyre, std('std', { color: '#0e0e0f', roughness: 0.9 })], [wheel.rim, std('std', { color: '#8d9298', roughness: 0.26, metalness: 0.95 })], [wheel.disc, std('std', { color: '#6d6e70', roughness: 0.38, metalness: 0.9 })]] as const) {
       const im = new THREE.InstancedMesh(g, m, 4);
       im.castShadow = g === wheel.tyre;
+      if (g !== wheel.tyre) im.layers.set(NO_REFLECT);
       im.frustumCulled = false;
       this.wheels.push(im);
       this.root.add(im);
@@ -76,6 +80,7 @@ export class PlayerCar {
     }
     this.calipers = new THREE.InstancedMesh(mergeGeometries([caliper]), std('std', { color: '#c8161d', roughness: 0.4 }), 4);
     this.calipers.frustumCulled = false;
+    this.calipers.layers.set(NO_REFLECT);
     this.root.add(this.calipers, this.body);
     this.trash.push(this.calipers, this.calipers.geometry, this.beams, this.beams.geometry, this.beams.material as THREE.Material);
     this.pose(0, 0, 0, 0, 0);
