@@ -122,6 +122,11 @@ export class RigidPanel {
     if (this.still > 0.4) this.asleep = true;
   }
 
+  /** A blow at `r` from the centre that would give a free point there the velocity `v`. */
+  strike(r: THREE.Vector3, v: THREE.Vector3) {
+    this.push(v, r);
+  }
+
   /** Knocked by something that drives over it. */
   kick(vx: number, vz: number) {
     this.asleep = false;

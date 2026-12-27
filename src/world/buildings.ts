@@ -316,7 +316,10 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
         c.vert(ax, wallTop, az, k, 0, yTop, f, tint);
         c.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
       }
-      if (solid && near) world.addSegment(ax, az, bx, bz);
+      if (solid && near) {
+        world.tag = f[2] ? -2 : -1;
+        world.addSegment(ax, az, bx, bz);
+      }
       if (shop && len > 7 && near && rng() < city.signDensity * 0.6) {
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         if (map.graph.clearance(mx + nx * 3, mz + nz * 3, 16) < 13) walls.push({ x: mx, z: mz, nx, nz, len, height: wallTop });

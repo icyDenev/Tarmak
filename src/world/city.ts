@@ -5,8 +5,10 @@ import { InstanceField, type Placement } from '../engine/instancing';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeRng } from '../util';
+import type { ModelId } from '../vehicles/fleet';
 import { buildBuildings, type WallSpot } from './buildings';
-import { CollisionWorld } from './collision';
+import { Breakables, POST_RULES, type Snapped } from './breakables';
+import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides } from './ground';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
@@ -16,6 +18,11 @@ export interface ParkedCar {
   x: number;
   z: number;
   yaw: number;
+  /** Chosen by the game when the run starts. */
+  model?: ModelId;
+  color?: THREE.Color;
+  /** Hit and now part of the traffic. */
+  gone?: boolean;
 }
 
 interface SharedTextures {
@@ -59,6 +66,7 @@ export class City {
   readonly coneMesh: THREE.InstancedMesh;
   /** Reference direction of each signalled node, used to split approaches in two groups. */
   readonly axes = new Map<number, [number, number]>();
+  readonly breakables: Breakables;
   private fields: InstanceField[] = [];
   private lamps!: InstanceField;
   private signals!: InstanceField;
@@ -72,10 +80,12 @@ export class City {
 
   constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
     this.world = new CollisionWorld(map.half);
+    this.breakables = new Breakables(this.world, config.american);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
     this.ground = buildGround(map, config.american, tex.ground, reflection);
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
+    this.world.tag = 0;
     this.group.add(this.ground, ...built.meshes);
     this.disposables.push(this.ground.geometry, this.ground.material as THREE.Material, built.material, ...built.meshes.map((m) => m.geometry));
 
@@ -85,7 +95,7 @@ export class City {
     const shore = this.placeShore();
     const street = this.placeStreet();
     const k = q.propScale;
-    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean) => {
+    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind) => {
       const f = new InstanceField(geo, mat, items, radius, cap);
       // Every prop shares one shader, which reads a per-instance state.
       geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
@@ -94,16 +104,21 @@ export class City {
       if (!mirror) f.mesh.layers.set(NO_REFLECT);
       this.group.add(f.mesh);
       this.fields.push(f);
+      if (kind) {
+        // Lamps, signals and trees got their post when they were placed; the small things get one now.
+        for (const it of items) it.post ??= this.world.addPost(it.x, it.z, POST_RULES[kind].radius, POST_RULES[kind]);
+        this.breakables.register(f, kind);
+      }
       this.disposables.push(geo, f.mesh);
       return f;
     };
-    this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true);
-    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true);
-    field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true);
-    if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false);
-    field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false);
-    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false);
-    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false);
+    this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true, 'lamp');
+    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true, 'signal');
+    field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true, 'tree');
+    if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false, 'tree');
+    field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false, 'bollard');
+    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false, 'bin');
+    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false, config.american ? 'hydrant' : 'bench');
     field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
     field(smallProps.railing(), propMat, shore, 260, 420, false, false);
     const rng = makeRng(88);
@@ -201,8 +216,7 @@ export class City {
           const [rx, rz] = [-at.dz * s, at.dx * s];
           const x = at.x + rx * off, z = at.z + rz * off;
           if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
-          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1 });
-          world.addPost(x, z, 0.13);
+          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: world.addPost(x, z, 0.13, POST_RULES.lamp) });
         }
       // Trees and small props share the kerb line, between the lamps.
       for (let s0 = cutA + 5; s0 < e.len - cutB - 3; s0 += 9.5 + rng() * 5)
@@ -216,8 +230,7 @@ export class City {
           if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
             if (!free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
             const sc = 0.8 + rng() * 0.45;
-            trees.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint() });
-            world.addPost(x, z, 0.2);
+            trees.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint(), post: world.addPost(x, z, 0.2, POST_RULES.tree) });
           } else if (roll < 0.62 && free(x, z, 0.5, 0.3)) bins.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
           else if (roll < 0.72 && free(x, z, 0.9, 0.5)) extras.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
           else if (roll < 0.8 && r.kind !== 'r') for (let b = 0; b < 4; b++) {
@@ -235,7 +248,9 @@ export class City {
             if (Math.abs(x) > lim || Math.abs(z) > lim || world.distance(x, z, 2.6) < 1.2 || graph.clearance(x, z, 4, e.id) < 2.4) continue;
             const yaw = Math.atan2(at.dx, at.dz) + (!r.oneway && s < 0 ? Math.PI : 0) + (rng() - 0.5) * 0.04;
             this.parked.push({ x, z, yaw });
+            world.tag = this.parked.length;
             world.addBox({ x, z, yaw, hl: 2.15, hw: 0.88 });
+            world.tag = 0;
           }
     }
 
@@ -272,8 +287,7 @@ export class City {
         if (graph.clearance(x, z, 6) < 0.15 || Math.abs(x) > lim || Math.abs(z) > lim) continue;
         this.signalInfo.push({ node: node.id, group: signalGroup(dx, dz, axis[0], axis[1]) });
         // Local -z faces the traffic, and local +x reaches back over the road.
-        signals.push({ x, y: 0, z, yaw: Math.atan2(dx, dz), sx: 1, sy: 1 });
-        world.addPost(x, z, 0.16);
+        signals.push({ x, y: 0, z, yaw: Math.atan2(dx, dz), sx: 1, sy: 1, post: world.addPost(x, z, 0.16, POST_RULES.signal) });
       }
     }
 
@@ -289,10 +303,9 @@ export class City {
         const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
         if (!pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
         const sc = 0.9 + rng() * 0.75;
-        const it: Placement = { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.3), color: leafTint() };
+        const it: Placement = { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.3), color: leafTint(), post: world.addPost(x, z, 0.22 * sc, POST_RULES.tree) };
         if (config.tree === 'palm' && rng() < 0.45) trees.push(it);
         else target.push(it);
-        world.addPost(x, z, 0.22 * sc);
       }
     };
     for (const p of map.parks) scatter(p, 0.0075, 1500);
@@ -322,13 +335,13 @@ export class City {
       key: 'sign',
       uniforms: { uSigns: { value: tex }, uRows: { value: signs.length } },
       vertexPars: 'attribute float iRow; varying vec3 vSign; uniform float uRows;',
-      vertexMain: 'vSign = vec3(uv.x, 1.0 - (iRow + 1.0 - uv.y) / uRows, abs(normal.z));',
+      vertexMain: 'vSign = vec3(uv.x, 1.0 - ((iRow < 0.0 ? -1.0 - iRow : iRow) + 1.0 - uv.y) / uRows, abs(normal.z) * (iRow < 0.0 ? 0.6 : 1.0));',
       fragmentPars: 'varying vec3 vSign; uniform sampler2D uSigns; vec3 signC;',
       color: 'signC = vSign.z > 0.5 ? texture2D(uSigns, vSign.xy).rgb : vec3(0.03); diffuseColor.rgb = signC * 0.6;',
       emissive: /* glsl */ `
         float bright = max(signC.r, max(signC.g, signC.b));
         float flick = step(0.04, fract(sin(floor(uTime * 9.0) * 12.9 + floor(vCityPos.x)) * 43758.5)) ;
-        totalEmissiveRadiance += signC * smoothstep(0.15, 0.6, bright) * mix(0.35, 3.6 * mix(1.0, flick, 0.25), uNight);`,
+        totalEmissiveRadiance += signC * smoothstep(0.15, 0.6, bright) * step(0.8, vSign.z) * mix(0.35, 3.6 * mix(1.0, flick, 0.25), uNight);`,
     });
     const f = new InstanceField(geo, mat, items, 300 * this.q.propScale, 220);
     const row = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1);
@@ -381,6 +394,8 @@ export class City {
       const z = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
       g.drawImage(spot, x - R, z - R, R * 2, R * 2);
     }
+    this.lampCanvas = c;
+    this.lampSpot = spot;
     const t = new THREE.CanvasTexture(c);
     t.flipY = false;
     t.colorSpace = THREE.NoColorSpace;
@@ -398,22 +413,81 @@ export class City {
     return false;
   }
 
+  /** Lamps knocked out since the last frame, as patches for the baked light map. */
+  readonly lightPatches: { canvas: HTMLCanvasElement; x: number; y: number }[] = [];
+  private lampCanvas!: HTMLCanvasElement;
+  private lampSpot!: HTMLCanvasElement;
+
+  /** Let whatever was hit fall, and switch off the lamps among it. */
+  breakThings(dt: number): Snapped[] {
+    const hit = this.breakables.collect();
+    for (const s of hit) if (s.kind === 'lamp') this.douse(s.item);
+    if (hit.length) this.showStates();
+    this.breakables.update(dt);
+    return hit;
+  }
+
+  /** Shake down the shop signs above a wall that was hit at `x`, `z`. */
+  dropSigns(x: number, z: number, nx: number, nz: number, strength: number) {
+    const f = this.signField?.f;
+    if (!f || strength < 8) return;
+    for (const i of f.live) {
+      const it = f.items[i];
+      if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + 1.5) continue;
+      this.breakables.drop(f, i, new THREE.Vector3(it.sx / 2, it.sy / 2, it.sx * 0.06), new THREE.Vector3(0, 0, 0.06), new THREE.Vector3(nx * 1.6, 0, nz * 1.6));
+      // A negative row keeps the lettering and cuts the light.
+      this.signField!.rows[i] = -1 - this.signField!.rows[i];
+      this.showRows();
+    }
+  }
+
+  private showRows() {
+    const { f, row, rows } = this.signField!;
+    f.live.forEach((i, k) => row.setX(k, rows[i]));
+    row.needsUpdate = true;
+  }
+
+  /** Subtract one lamp's pool of light from the baked map. */
+  private douse(l: Placement) {
+    const n = this.lampCanvas.width;
+    const k = n / (this.map.half * 2);
+    const R = 17 * k;
+    const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.map.half) * k, y = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
+    const g = this.lampCanvas.getContext('2d')!;
+    g.globalCompositeOperation = 'difference';
+    g.drawImage(this.lampSpot, x - R, y - R, R * 2, R * 2);
+    const size = Math.ceil(R * 2) + 2;
+    const px = Math.max(0, Math.min(n - size, Math.floor(x - R) - 1)), py = Math.max(0, Math.min(n - size, Math.floor(y - R) - 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    canvas.getContext('2d')!.drawImage(this.lampCanvas, px, py, size, size, 0, 0, size, size);
+    this.lightPatches.push({ canvas, x: px, y: py });
+    this.lastNight = -1;
+  }
+
+  /** Fallen lamps go dark; state 3 lights nothing. */
+  private showStates() {
+    const a = this.lamps.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
+    this.lamps.live.forEach((i, k) => a.setX(k, this.lamps.items[i].pose ? 3 : 0));
+    a.needsUpdate = true;
+  }
+
   update(cam: THREE.Vector3, time: number) {
     leafTime.uTimeV.value = time;
     let lampsMoved = false;
     for (const f of this.fields) {
       const changed = f.update(cam.x, cam.z);
       if (f === this.lamps) lampsMoved = changed;
+      if (f === this.lamps && changed) this.showStates();
     }
     const sf = this.signField;
     if (sf?.f.update(cam.x, cam.z)) {
-      sf.f.live.forEach((i, k) => sf.row.setX(k, sf.rows[i]));
-      sf.row.needsUpdate = true;
+      this.showRows();
     }
     const state = this.signals.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
     let dirty = false;
     this.signals.live.forEach((i, k) => {
-      const v = signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
+      const v = this.signals.items[i].pose ? 3 : signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
       if (state.getX(k) !== v) {
         state.setX(k, v);
         dirty = true;
@@ -434,6 +508,7 @@ export class City {
     if (night > 0.2) {
       const near = this.lamps.live
         .map((i) => this.lamps.items[i])
+        .filter((l) => !l.pose)
         .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)
         .filter(([d]) => d < 190)
         .sort((a, b) => a[0] - b[0])

@@ -114,6 +114,12 @@ export class Particles {
       this.spawn(x, 0.5, z, (Math.random() - 0.5) * 9, 1.5 + Math.random() * 4, (Math.random() - 0.5) * 9, 0.25 + Math.random() * 0.3, 1);
   }
 
+  /** Pale cloud from a broken wall. */
+  dust(x: number, z: number, strength: number) {
+    for (let i = 0; i < Math.min(12, strength); i++)
+      this.spawn(x + (Math.random() - 0.5), 0.4 + Math.random(), z + (Math.random() - 0.5), (Math.random() - 0.5) * 3, 0.4 + Math.random(), (Math.random() - 0.5) * 3, 1.2 + Math.random(), 2);
+  }
+
   update(dt: number, v: Vehicle, track: number, rear: number, wet: number, scale: number) {
     (this.points.material as THREE.ShaderMaterial).uniforms.uScale.value = scale;
     const rate = Math.max(v.skid > 0.3 && v.speed > 3 ? v.skid * 34 * (1 - wet * 0.6) : 0, wet * Math.max(0, v.speed - 9) * 0.9);
@@ -135,7 +141,7 @@ export class Particles {
       if (spark) this.vel[i * 3 + 1] -= 11 * dt;
       for (let a = 0; a < 3; a++) this.pos[i * 3 + a] += this.vel[i * 3 + a] * dt;
       this.pos[i * 3 + 1] = Math.max(0.03, this.pos[i * 3 + 1]);
-      this.info.set(spark ? [0.07, 1 - k, 1, 1] : [0.5 + k * (wet > 0.5 ? 1.3 : 2.4), (1 - k) * (wet > 0.5 ? 0.13 : 0.3), wet > 0.5 ? 0.6 : 0.75, 0], i * 4);
+      this.info.set(this.kind[i] === 2 ? [0.7 + k * 2.6, (1 - k) * 0.4, 0.8, 0] : spark ? [0.07, 1 - k, 1, 1] : [0.5 + k * (wet > 0.5 ? 1.3 : 2.4), (1 - k) * (wet > 0.5 ? 0.13 : 0.3), wet > 0.5 ? 0.6 : 0.75, 0], i * 4);
     }
     this.points.geometry.getAttribute('position').needsUpdate = true;
     this.points.geometry.getAttribute('aInfo').needsUpdate = true;

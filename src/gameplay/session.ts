@@ -1,3 +1,4 @@
+import { Color } from 'three';
 import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
 import { clamp } from '../util';
 import { Police } from '../vehicles/police';
@@ -6,12 +7,12 @@ import { CarDamage, type HitKind } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
 import { Traffic } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { collideBodies, contact, obbDistance } from '../world/collision';
+import { collideBodies, contact, obbDistance, type WallHit } from '../world/collision';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
 export type GameEvent =
-  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind }
+  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind; wall?: WallHit }
   | { type: 'heat'; level: HeatLevel }
   | { type: 'busted' };
 
@@ -21,6 +22,8 @@ export interface RunStats {
   peakHeat: number;
   topKmh: number;
 }
+
+const GREY = new Color('#8a9097');
 
 /** One run in one city: owns the moving things and the rules of the chosen mode. */
 export class Session {
@@ -125,9 +128,17 @@ export class Session {
     const hit = city.world.resolve(player);
     if (hit > 1.2) {
       const l = city.world.last;
-      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall');
+      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall', l.wall);
     }
     for (const c of cops) city.world.resolve(c);
+    for (const i of city.world.woken) {
+      const p = city.parked[i];
+      if (p.gone) continue;
+      p.gone = true;
+      city.world.release(i);
+      this.traffic.adopt(p.model ?? 'sedan', p.color ?? GREY, p.x, p.z, p.yaw);
+    }
+    city.world.woken.length = 0;
     const cars = this.traffic.cars;
     for (const c of cops) {
       const v = collideBodies(player, c);
@@ -147,10 +158,10 @@ export class Session {
   }
 
   /** `nx`, `nz` is the direction the player was pushed. */
-  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind) {
+  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind, wall: WallHit | null = null) {
     const { player } = this;
     player.jolt(clamp(strength, 0, 14));
-    this.events.push({ type: 'impact', strength, x, z, kind });
+    this.events.push({ type: 'impact', strength, x, z, kind, wall: wall ?? undefined });
     const s = Math.sin(player.yaw), c = Math.cos(player.yaw);
     const dx = x - player.x, dz = z - player.z;
     this.damage.hit(dx * c - dz * s, dx * s + dz * c, nx * c - nz * s, nx * s + nz * c, strength, kind);

@@ -67,6 +67,8 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 Hits dent the bodywork where they land: a pole leaves a notch, a wall flattens the whole nose. Glass and lamps crack or fall out, panels work loose and tear off, and wheels bend. Bent wheels pull to one side and cost some power, but the car always stays drivable. "Back to road" repairs it. The model lives in `src/vehicles/damage.ts`.
 
+Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
+
 ## Credits
 
 The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one in the garage, if you publish the game.

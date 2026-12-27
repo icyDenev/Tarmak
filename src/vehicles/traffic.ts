@@ -96,6 +96,13 @@ export class Traffic {
     this.cars.push(car);
   }
 
+  /** A parked car that was hit joins as a wreck, so it can be shoved around. */
+  adopt(model: ModelId, color: THREE.Color, x: number, z: number, yaw: number) {
+    const car = new TrafficCar(model, color, this.rng());
+    Object.assign(car, { x, z, yaw, crashed: 0 });
+    this.cars.push(car);
+  }
+
   /** Distance to the right of the road's centre line for a random lane. */
   private laneOffset(e: GraphEdge) {
     const r = e.road;
@@ -148,7 +155,7 @@ export class Traffic {
       else this.drive(c, dt, time, player, others, sirens);
     }
     this.spawnTimer -= dt;
-    if (cars.length < this.count && this.spawnTimer <= 0) {
+    if (cars.reduce((n, c) => n + (c.crashed < 0 ? 1 : 0), 0) < this.count && this.spawnTimer <= 0) {
       this.spawnTimer = 0.08;
       this.trySpawn(player.x, player.z, hx, hz, 90);
     }
