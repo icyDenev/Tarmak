@@ -65,10 +65,9 @@ const hash = (n) => {
 
 /**
  * Convert raw Overpass responses to the compact GeoJSON the game bundles.
- * `roofHeight(x, y)` estimates the height of buildings that carry no tag for it.
  * Feature types (`t`): road, building, water, park, beach, plaza, signal.
  */
-export function convert(city, district, water, roofHeight = null) {
+export function convert(city, district, water) {
   const { toLocal, toLonLat } = projector(city.center);
   const half = city.size / 2;
   const line = (g) => (g ?? []).filter(Boolean).map((p) => toLocal(p.lon, p.lat));
@@ -121,25 +120,28 @@ export function convert(city, district, water, roofHeight = null) {
       if (area < (isPart ? 4 : 18)) continue;
       const levels = num(tags['building:levels']);
       let h = metres(tags.height) ?? (levels ? levels * 3.3 + 1 : undefined);
-      if (h === undefined) {
-        const [lo, hi] = city.levels;
-        const guess = roofHeight?.(cx, cy);
-        const lv = area < 60 ? 1
-          : guess ? Math.max(1, Math.min(hi + 3, Math.round((guess - 1) / 3.3 + hash(el.id % 100003) - 0.5)))
-          : Math.round(lo + (hi - lo) * hash(el.id % 100003));
-        h = lv * 3.3 + 1;
-      }
       const minLevel = num(tags['building:min_level']);
       const mh = metres(tags.min_height) ?? (minLevel ? minLevel * 3.3 : 0);
       const shape = tags['roof:shape'];
       (isPart ? parts : outlines).push({
-        ...p, area, cx, cy, h: Math.max(3, h), mh,
+        ...p, area, cx, cy, h: h === undefined ? undefined : Math.max(3, h), mh, seed: el.id % 100003,
         roof: ['dome', 'onion'].includes(shape) ? 'd' : ['pyramidal', 'cone'].includes(shape) ? 'y' : ['hipped', 'gabled', 'half-hipped', 'mansard'].includes(shape) ? 'h' : undefined,
         rh: metres(tags['roof:height']),
         color: tags['building:colour'],
         name: tags.name,
       });
     }
+  }
+  // Untagged buildings take after their tagged neighbours; streets are usually built to one height.
+  const tagged = outlines.filter((o) => o.h !== undefined && o.area > 80 && o.h < 60);
+  for (const b of [...outlines, ...parts]) {
+    if (b.h !== undefined) continue;
+    const [lo, hi] = city.levels;
+    let levels = lo + (hi - lo) * hash(b.seed);
+    const around = tagged.map((o) => [Math.hypot(o.cx - b.cx, o.cy - b.cy), o.h]).filter(([d]) => d < 90).sort((p, q) => p[0] - q[0]).slice(0, 5);
+    if (around.length > 1) levels = (around.map((q) => q[1]).sort((p, q) => p - q)[around.length >> 1] - 1) / 3.3 + hash(b.seed) * 1.6 - 0.8;
+    b.h = (b.area < 60 ? 1 : Math.max(1, Math.round(levels))) * 3.3 + 1;
+    if (b.mh >= b.h) b.h = b.mh + 3.3;
   }
   // Where detailed parts cover most of an outline, the parts replace it.
   const buildings = parts.slice();

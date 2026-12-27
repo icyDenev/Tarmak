@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CarConfig } from '../config';
 import { cityMaterial, cityUniforms } from '../engine/cityMaterial';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
+import { groundPose } from '../world/terrain';
 import { makeFlakeNormal } from '../world/textures';
 import { buildCar, type CarParts } from './carBuilder';
 import { NO_REFLECT } from '../engine/reflection';
@@ -112,8 +113,8 @@ export class PlayerCar {
 
   /** Follow the physics body and drive the lights. */
   update(v: Vehicle, dt: number, night: number) {
-    this.root.position.set(v.x, 0, v.z);
-    this.root.rotation.y = v.yaw;
+    const { wheelbase, width } = this.config.body;
+    this.root.position.set(v.x, groundPose(v.x, v.z, v.yaw, wheelbase / 2, width / 2, this.root.quaternion), v.z);
     this.spin += (v.forwardSpeed / this.config.body.wheelRadius) * dt * (v.handbrake ? 0.15 : 1);
     this.steer += (v.steerAngle - this.steer) * Math.min(1, dt * 18);
     this.pose(this.spin, this.steer, v.pitch, v.roll, v.heave);
@@ -122,12 +123,12 @@ export class PlayerCar {
     this.setLights(lights, v.braking);
     cityUniforms.uHeadPower.value = lights * (0.5 + 0.5 * night);
     const [a, b] = this.parts.headlights;
-    const dir = cityUniforms.uHeadDir.value.set(Math.sin(v.yaw), -0.045, Math.cos(v.yaw)).normalize();
+    const dir = cityUniforms.uHeadDir.value.set(0, -0.045, 1).normalize().applyQuaternion(this.root.quaternion);
     this.root.updateMatrixWorld();
     cityUniforms.uHeadPos.value.copy(this.v.copy(a).add(b).multiplyScalar(0.5)).applyMatrix4(this.root.matrixWorld);
     this.beams.count = lights ? 2 : 0;
     if (lights) {
-      [a, b].forEach((p, i) => setCone(this.beams, i, this.v.copy(p).applyMatrix4(this.root.matrixWorld), this.d.copy(dir).setY(-0.02).normalize(), 17, 3.4, WARM, 0.32 * night));
+      [a, b].forEach((p, i) => setCone(this.beams, i, this.v.copy(p).applyMatrix4(this.root.matrixWorld), this.d.copy(dir), 17, 3.4, WARM, 0.32 * night));
       this.beams.instanceMatrix.needsUpdate = true;
       this.beams.instanceColor!.needsUpdate = true;
     }

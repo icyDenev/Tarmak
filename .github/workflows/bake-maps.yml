@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['scripts/osm/**', 'scripts/*.mjs', '.github/workflows/bake-maps.yml']
+    paths: ['scripts/osm/**', 'scripts/fetch-osm.mjs', '.github/workflows/bake-maps.yml']
 permissions:
   contents: write
 concurrency: bake-maps
@@ -30,7 +30,6 @@ jobs:
         with:
           path: .osm-cache
           key: osm-${{ github.run_id }}
-      - run: node scripts/report.mjs
       - name: Commit the maps
         run: |
           git config user.name "github-actions[bot]"

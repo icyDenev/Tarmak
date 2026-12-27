@@ -1,11 +1,18 @@
 import type { CityId } from '../config';
+import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
 import { RoadGraph, type Road, type RoadKind } from './roadGraph';
 
 /** Rings are flat x, z arrays without a repeated end point. */
 export interface Area {
   rings: number[][];
 }
+/** Water lies level, `level` metres above the district's zero. */
+export interface Water extends Area {
+  level: number;
+}
 export interface Building extends Area {
+  /** Ground-floor height. */
+  y: number;
   height: number;
   base: number;
   roof?: 'd' | 'y' | 'h';
@@ -18,12 +25,13 @@ export interface CityMap {
   attribution: string;
   roads: Road[];
   buildings: Building[];
-  water: Area[];
+  water: Water[];
   parks: Area[];
   beaches: Area[];
   plazas: Area[];
   signals: { x: number; z: number }[];
   graph: RoadGraph;
+  terrain: Terrain;
 }
 
 type Position = [number, number];
@@ -38,7 +46,7 @@ export interface CityGeoJson {
 }
 
 /** Turn a bundled district (GeoJSON, lon/lat) into metres around its centre: x east, z south. */
-export function parseCity(geo: CityGeoJson): CityMap {
+export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.properties.size / 2)): CityMap {
   const [lat0, lon0] = geo.properties.center;
   const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
   const kz = -110574;
@@ -48,7 +56,7 @@ export function parseCity(geo: CityGeoJson): CityMap {
     return out;
   };
   const rings = (coords: unknown) => (coords as Position[][]).map((r) => flat(r.slice(0, -1)));
-  const map: Omit<CityMap, 'graph'> = {
+  const map: Omit<CityMap, 'graph' | 'terrain'> = {
     half: geo.properties.size / 2, attribution: geo.properties.attribution,
     roads: [], buildings: [], water: [], parks: [], beaches: [], plazas: [], signals: [],
   };
@@ -64,11 +72,11 @@ export function parseCity(geo: CityGeoJson): CityMap {
         break;
       case 'building':
         map.buildings.push({
-          rings: rings(c), height: p.h as number, base: (p.mh as number) ?? 0, roof: p.r as Building['roof'],
+          rings: rings(c), y: (p.y as number) ?? 0, height: p.h as number, base: (p.mh as number) ?? 0, roof: p.r as Building['roof'],
           roofHeight: p.rh as number | undefined, color: p.c as string | undefined, name: p.n as string | undefined,
         });
         break;
-      case 'water': map.water.push({ rings: rings(c) }); break;
+      case 'water': map.water.push({ rings: rings(c), level: (p.lv as number) ?? 0 }); break;
       case 'park': map.parks.push({ rings: rings(c) }); break;
       case 'beach': map.beaches.push({ rings: rings(c) }); break;
       case 'plaza': map.plazas.push({ rings: rings(c) }); break;
@@ -78,10 +86,11 @@ export function parseCity(geo: CityGeoJson): CityMap {
       }
     }
   }
-  return { ...map, graph: new RoadGraph(map.roads, map.signals) };
+  return { ...map, terrain, graph: new RoadGraph(map.roads, map.signals) };
 }
 
 const files = import.meta.glob<string>('./cities/*.geojson', { query: '?url', import: 'default', eager: true });
+const heights = import.meta.glob<string>('./cities/*.terrain.json', { query: '?url', import: 'default', eager: true });
 const cache = new Map<CityId, Promise<CityMap>>();
 
 export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files;
@@ -90,10 +99,13 @@ export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files;
 export function loadCity(id: CityId): Promise<CityMap> {
   let job = cache.get(id);
   if (!job) {
-    job = fetch(files[`./cities/${id}.geojson`]).then(async (res) => {
+    const get = async <T>(url: string) => {
+      const res = await fetch(url);
       if (!res.ok) throw new Error(`The ${id} map could not be loaded (${res.status}).`);
-      return parseCity((await res.json()) as CityGeoJson);
-    });
+      return (await res.json()) as T;
+    };
+    job = Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
+      .then(([geo, terrain]) => parseCity(geo, parseTerrain(terrain)));
     job.catch(() => cache.delete(id));
     cache.set(id, job);
   }

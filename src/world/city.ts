@@ -7,7 +7,8 @@ import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeRng } from '../util';
 import { buildBuildings, type WallSpot } from './buildings';
 import { CollisionWorld } from './collision';
-import { buildGround, offsetSides } from './ground';
+import { buildGround, offsetSides, type Bank } from './ground';
+import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
 import { makeFacadeTextures, makeGroundTextures, makeNoiseTexture, makeSignTexture, type SurfaceSet } from './textures';
@@ -54,7 +55,7 @@ export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number
 export class City {
   readonly group = new THREE.Group();
   readonly world: CollisionWorld;
-  readonly ground: THREE.Mesh;
+  readonly ground: THREE.Group;
   readonly parked: ParkedCar[] = [];
   readonly coneMesh: THREE.InstancedMesh;
   /** Reference direction of each signalled node, used to split approaches in two groups. */
@@ -67,25 +68,29 @@ export class City {
   private lampHead: { y: number; reach: number };
   private coneColor = new THREE.Color();
   private lastNight = -1;
-  /** Shoreline samples as x, z pairs. */
+  /** Shoreline samples as x, z, water level. */
   private shorePoints: number[] = [];
 
   constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
     this.world = new CollisionWorld(map.half);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
-    this.ground = buildGround(map, config.american, tex.ground, reflection);
+    useTerrain(map.terrain);
+    const banks: Bank[] = [];
+    const shore = this.placeShore(banks);
+    const land = buildGround(map, config.american, tex.ground, reflection, banks);
+    this.ground = land.group;
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.group.add(this.ground, ...built.meshes);
-    this.disposables.push(this.ground.geometry, this.ground.material as THREE.Material, built.material, ...built.meshes.map((m) => m.geometry));
+    this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
 
     const propMat = makePropMaterial();
     const leafMat = makeLeafMaterial();
     this.disposables.push(propMat, leafMat, leafMat.map!);
-    const shore = this.placeShore();
     const street = this.placeStreet();
     const k = q.propScale;
-    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean) => {
+    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, onRoof = false) => {
+      if (!onRoof) for (const it of items) it.y += groundAt(it.x, it.z);
       const f = new InstanceField(geo, mat, items, radius, cap);
       // Every prop shares one shader, which reads a per-instance state.
       geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
@@ -109,8 +114,8 @@ export class City {
     const rng = makeRng(88);
     const roofItems = built.roofs.map((r): Placement => ({ x: r.x, y: r.y, z: r.z, yaw: r.yaw, sx: 0.8 + rng() * 0.9, sy: 0.8 + rng() * 0.8 }));
     const tanks = config.id === 'nyc' ? roofItems.filter((_, i) => i % 3 === 0) : [];
-    field(smallProps.aircon(), propMat, tanks.length ? roofItems.filter((_, i) => i % 3 !== 0) : roofItems, 380 * k, 260, false, false);
-    if (tanks.length) field(smallProps.tank(), propMat, tanks, 420 * k, 160, true, false);
+    field(smallProps.aircon(), propMat, tanks.length ? roofItems.filter((_, i) => i % 3 !== 0) : roofItems, 380 * k, 260, false, false, true);
+    if (tanks.length) field(smallProps.tank(), propMat, tanks, 420 * k, 160, true, false, true);
     this.addSigns(built.walls);
 
     // Cones of light under the lamps.
@@ -126,7 +131,7 @@ export class City {
   // ---- placement -------------------------------------------------------------------------------
 
   /** Sea walls where land meets water, and railings on bridges. Both are solid. */
-  private placeShore(): Placement[] {
+  private placeShore(banks: Bank[]): Placement[] {
     const { map, world } = this;
     const out: Placement[] = [];
     const lim = map.half - 1;
@@ -148,7 +153,8 @@ export class City {
             const b = [x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n];
             const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
             if (Math.abs(mx) > lim || Math.abs(mz) > lim) continue;
-            if (k % 5 === 0) this.shorePoints.push(mx, mz);
+            if (k % 5 === 0) this.shorePoints.push(mx, mz, w.level);
+            banks.push({ x0: a[0], z0: a[1], x1: b[0], z1: b[1], foot: w.level - 0.6 });
             if (map.graph.clearance(mx, mz, 6) < 2.2) continue;
             const beach = map.beaches.some((q) => pointInArea(mx + 6, mz, q) || pointInArea(mx - 6, mz, q) || pointInArea(mx, mz + 6, q) || pointInArea(mx, mz - 6, q));
             add(a[0], a[1], b[0], b[1], !beach);
@@ -165,6 +171,7 @@ export class City {
           for (let k = 0; k < n; k++) {
             const mx = x0 + ((x1 - x0) * (k + 0.5)) / n, mz = z0 + ((z1 - z0) * (k + 0.5)) / n;
             if (!wet(mx, mz) || map.graph.clearance(mx, mz, 4, e.id) < 0.8) continue;
+            banks.push({ x0: x0 + ((x1 - x0) * k) / n, z0: z0 + ((z1 - z0) * k) / n, x1: x0 + ((x1 - x0) * (k + 1)) / n, z1: z0 + ((z1 - z0) * (k + 1)) / n, thick: 0.9 });
             add(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n, x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n, true);
           }
         }
@@ -311,7 +318,7 @@ export class City {
     for (const w of walls) {
       const blade = rng() < 0.4;
       const width = Math.min(w.len * 0.6, 2.6 + rng() * 3);
-      const y = Math.min(w.height - 1, blade ? 5.4 + rng() * 2 : 4.7);
+      const y = w.y + Math.min(w.height - 1, blade ? 5.4 + rng() * 2 : 4.7);
       // Local +z is the wall's outward normal; blade signs stand at right angles to the wall.
       const yaw = Math.atan2(w.nx, w.nz) + (blade ? Math.PI / 2 : 0);
       const out = blade ? 1.35 : 0.05;
@@ -339,7 +346,7 @@ export class City {
   }
   private signField: { f: InstanceField; row: THREE.InstancedBufferAttribute; rows: number[] } | null = null;
 
-  /** Top-down map of the district: street-lamp light in red, darkening beside walls in green. */
+  /** Top-down map of the district: street-lamp light in red, darkening beside walls in green, water in blue. */
   private bakeLampMap(lamps: Placement[]): THREE.Texture {
     const n = this.q.lampMap;
     const k = n / (this.map.half * 2);
@@ -375,6 +382,15 @@ export class City {
     g.imageSmoothingEnabled = true;
     g.drawImage(small, 0, 0, n, n);
     g.globalCompositeOperation = 'lighter';
+    g.fillStyle = '#00f';
+    for (const w of this.map.water) {
+      g.beginPath();
+      for (const r of w.rings) {
+        for (let i = 0; i < r.length; i += 2) g[i ? 'lineTo' : 'moveTo']((r[i] + this.map.half) * k, (r[i + 1] + this.map.half) * k);
+        g.closePath();
+      }
+      g.fill('evenodd');
+    }
     const R = 17 * k;
     for (const l of lamps) {
       const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.map.half) * k;
@@ -391,11 +407,15 @@ export class City {
 
   // ---- per frame -------------------------------------------------------------------------------
 
-  /** True when water is close enough for its reflections to be seen. */
-  nearWater(x: number, z: number, r: number) {
-    if (!this.shorePoints.length) return false;
-    for (let i = 0; i < this.shorePoints.length; i += 2) if (Math.abs(this.shorePoints[i] - x) < r && Math.abs(this.shorePoints[i + 1] - z) < r) return true;
-    return false;
+  /** Level of the closest water whose reflections could be seen from here, or null. */
+  nearWater(x: number, z: number, r: number): number | null {
+    const s = this.shorePoints;
+    let level: number | null = null;
+    for (let i = 0; i < s.length; i += 3) {
+      const d = Math.max(Math.abs(s[i] - x), Math.abs(s[i + 1] - z));
+      if (d < r) [r, level] = [d, s[i + 2]];
+    }
+    return level;
   }
 
   update(cam: THREE.Vector3, time: number) {
@@ -439,7 +459,7 @@ export class City {
         .sort((a, b) => a[0] - b[0])
         .slice(0, mesh.instanceMatrix.count);
       for (const [d, l] of near) {
-        from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
+        from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, l.y + this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
         setCone(mesh, n++, from, down, this.lampHead.y + 0.3, 3.3, color, 0.2 * night * (1 - d / 190));
       }
     }

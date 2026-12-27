@@ -4,6 +4,7 @@ import { cityMaterial } from '../engine/cityMaterial';
 import { makeRng, pick, type Rng } from '../util';
 import type { CollisionWorld } from './collision';
 import { flatArea, triangulate } from './ground';
+import { groundAt } from './terrain';
 import { pointInArea, type Building, type CityMap } from './osmLoader';
 import { BAY, FACADE_BAYS, FLOOR, type SurfaceSet } from './textures';
 
@@ -15,6 +16,8 @@ const ROOF_TILE = 21;
 const ROOF_METAL = 22;
 
 class ChunkBuilder {
+  /** Height added to everything: the ground floor of the building being added. */
+  y0 = 0;
   pos: number[] = [];
   nor: number[] = [];
   uv: number[] = [];
@@ -24,7 +27,7 @@ class ChunkBuilder {
   idx: number[] = [];
 
   vert(x: number, y: number, z: number, n: number[], u: number, v: number, f: number[], c: THREE.Color) {
-    this.pos.push(x, y, z);
+    this.pos.push(x, y + this.y0, z);
     this.nor.push(n[0], n[1], n[2]);
     this.uv.push(u, v);
     this.fac.push(...f);
@@ -113,6 +116,8 @@ export interface WallSpot {
   /** Outward normal. */
   nx: number;
   nz: number;
+  /** Height of the pavement or ground floor in front of the wall. */
+  y: number;
   len: number;
   height: number;
 }
@@ -166,7 +171,7 @@ export function buildingMaterial(tex: SurfaceSet, interiors: boolean): THREE.Mes
         fMask = a.a;
         vec3 tint = shop ? vec3(1.0) : mix(diffuseColor.rgb, vec3(1.0), a.a);
         vec3 grime = texture2D(uNoise, vec2(vFUv.x * 0.09 + vFac.y, vCityPos.y / 31.0)).rgb;
-        diffuseColor.rgb = a.rgb * tint * (0.78 + 0.34 * grime.g) * (0.62 + 0.38 * smoothstep(0.0, 3.5, vCityPos.y));
+        diffuseColor.rgb = a.rgb * tint * (0.78 + 0.34 * grime.g) * (0.62 + 0.38 * smoothstep(0.0, 3.5, vCityAGL));
         vec2 cell = floor(cellUv) + vec2(vFac.y * 91.0, shop ? 57.0 : 0.0);
         float r = h12(cell), r2 = h12(cell + 17.3);
         float lit = step(1.0 - (shop ? 0.55 : vFac.w), r) * uNight;
@@ -261,6 +266,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
   const outer = rings[0];
   const area = Math.abs(flatArea(outer));
   const [x0, z0] = outer;
+  c.y0 = b.y;
   let cx = 0, cz = 0;
   for (let i = 0; i < outer.length; i += 2) {
     cx += outer[i];
@@ -300,6 +306,16 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
       const u = len < 2 ? 0.08 : Math.max(1, Math.round(len / BAY));
       const f = len < 2 ? [fac[0], fac[1], 0, 0] : fac;
       const k = [nx, 0, nz];
+      // On a slope, a blank plinth reaches from the ground floor down to the pavement.
+      const drop = b.base < 1 ? Math.min(groundAt(ax, az), groundAt(bx, bz), groundAt((ax + bx) / 2, (az + bz) / 2)) - b.y : 0;
+      if (drop < -0.02) {
+        const blank = [fac[0], fac[1], 0, 0];
+        const p0 = c.vert(ax, drop - 0.3, az, k, 0, 0, blank, tint);
+        c.vert(bx, drop - 0.3, bz, k, 0.08, 0, blank, tint);
+        c.vert(bx, b.base, bz, k, 0.08, 0.05, blank, tint);
+        c.vert(ax, b.base, az, k, 0, 0.05, blank, tint);
+        c.idx.push(p0, p0 + 1, p0 + 2, p0, p0 + 2, p0 + 3);
+      }
       const v0 = c.vert(ax, b.base, az, k, 0, yBottom, f, tint);
       c.vert(bx, b.base, bz, k, u, yBottom, f, tint);
       if (shop) {
@@ -319,7 +335,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
       if (solid && near) world.addSegment(ax, az, bx, bz);
       if (shop && len > 7 && near && rng() < city.signDensity * 0.6) {
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        if (map.graph.clearance(mx + nx * 3, mz + nz * 3, 16) < 13) walls.push({ x: mx, z: mz, nx, nz, len, height: wallTop });
+        if (map.graph.clearance(mx + nx * 3, mz + nz * 3, 16) < 13) walls.push({ x: mx, z: mz, nx, nz, y: Math.max(b.y, groundAt(mx, mz)), len, height: wallTop });
       }
     }
   }
@@ -370,7 +386,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
     }
   }
   capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
-  if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
+  if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
 }
 
 function capRoof(c: ChunkBuilder, rings: number[][], y: number, f: number[], color: THREE.Color) {
@@ -440,6 +456,7 @@ function addBackdrop(c: ChunkBuilder, map: CityMap, city: CityConfig) {
       const layer = pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
       const tint = new THREE.Color(pick(rng, city.wallTints));
       const f = [layer, Math.floor(rng() * 64), 0, city.litWindows * (0.5 + rng() * 0.8)];
+      c.y0 = Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => map.terrain.far.at(px + i * hw, pz + j * hl))) - 0.5;
       const q = [px - hw, pz - hl, px - hw, pz + hl, px + hw, pz + hl, px + hw, pz - hl];
       for (let i = 0; i < 8; i += 2) {
         const j = (i + 2) % 8;

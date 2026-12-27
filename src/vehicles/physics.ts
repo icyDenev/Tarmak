@@ -1,4 +1,5 @@
 import type { Body } from '../world/collision';
+import { groundSlope } from '../world/terrain';
 import { clamp, damp, lerp } from '../util';
 
 export interface DriveInput {
@@ -28,7 +29,7 @@ const G = 9.81;
 export const STEP = 1 / 120;
 
 /**
- * Arcade-sim car on a flat plane: a bicycle model whose cornering is limited by tyre grip, with
+ * Arcade-sim car, simulated from above with gravity pulling along the slope of the road: a bicycle model whose cornering is limited by tyre grip, with
  * separate front and rear behaviour under the handbrake.
  */
 export class Vehicle implements Body {
@@ -115,7 +116,9 @@ export class Vehicle implements Body {
     let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
     if (this.braking) decel += spec.brake * (input.handbrake && brake < 0.05 ? 0.42 : brake);
     if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
-    vf += drive * dt;
+    const hill = groundSlope(this.x, this.z);
+    const pull = -G * (hill.x * sin + hill.z * cos);
+    vf += (drive + pull) * dt;
     const stop = decel * dt;
     vf = Math.abs(vf) <= stop && drive === 0 ? 0 : vf - Math.sign(vf) * Math.min(stop, Math.abs(vf));
 
@@ -135,8 +138,8 @@ export class Vehicle implements Body {
 
     // Sideways grip pulls the slip back to zero, but only as hard as the tyres can.
     const rear = grip * (1 - slide * (0.58 + spec.drift * 0.18) - power * 0.38);
-    const pull = clamp(-vs * (slide ? 3 : 9), -rear, rear);
-    vs += pull * dt;
+    const hold = clamp(-vs * (slide ? 3 : 9), -rear, rear);
+    vs += hold * dt;
     const sliding = Math.abs(vs);
     // Sideways slides scrub off speed.
     vf -= Math.sign(vf) * Math.min(Math.abs(vf), sliding * 0.16 * dt * 3);

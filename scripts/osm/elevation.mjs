@@ -1,8 +1,8 @@
 /**
- * Bare-earth elevation for a district, plus a surface model (roofs included) where buildings lack heights.
+ * Bare-earth elevation for a district.
  *   US:       USGS 3D Elevation Program, public domain.
- *   Bulgaria: GEDTM30 (OpenGeoHub, CC BY 4.0) for the ground, Copernicus GLO-30 for the surface.
- * Returns { ground, surface? }, each { bbox: [west, south, east, north], w, h, data } with rows from north to south.
+ *   Bulgaria: GEDTM30 (OpenGeoHub, CC BY 4.0).
+ * Returns { ground: { bbox: [west, south, east, north], w, h, data } } with rows from north to south.
  */
 import { fromArrayBuffer, fromUrl } from 'geotiff';
 
@@ -47,10 +47,5 @@ export async function downloadElevation(city) {
     const [data] = await image.readRasters();
     return { ground: { bbox: box, w: image.getWidth(), h: image.getHeight(), data: round(data) } };
   }
-  const pad = (v, n) => String(Math.floor(v)).padStart(n, '0');
-  const tile = `Copernicus_DSM_COG_10_N${pad(city.center[0], 2)}_00_E${pad(city.center[1], 3)}_00_DEM`;
-  return {
-    ground: await window(GEDTM, box),
-    surface: await window(`https://copernicus-dem-30m.s3.amazonaws.com/${tile}/${tile}.tif`, box),
-  };
+  return { ground: await window(GEDTM, box) };
 }

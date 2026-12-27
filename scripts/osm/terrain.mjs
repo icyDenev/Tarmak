@@ -224,33 +224,16 @@ export function bakeTerrain(city, geo, elevation) {
     if (y) for (const f of g.fs) f.properties.y = y;
   }
 
-  const credits = [SOURCES[city.elevation]];
-  if (elevation.surface) credits.push('Building heights estimated with Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved');
   const steep = roads.flatMap(({ pts }) => pts.slice(1).map((b, i) => {
     const len = Math.hypot(b[0] - pts[i][0], b[1] - pts[i][1]);
     return len > 8 ? Math.abs(inner.at(...b) - inner.at(...pts[i])) / len : 0;
   })).sort((a, b) => a - b);
   return {
     terrain: {
-      attribution: credits.join('. '), datum,
+      attribution: SOURCES[city.elevation], datum,
       half: inner.half, step: inner.step, heights: pack(inner, datum),
       farHalf: far.half, farStep: far.step, farHeights: pack(far, datum),
     },
     stats: { low: Math.min(...inner.v), high: Math.max(...inner.v), grade95: steep[Math.floor(steep.length * 0.95)], gradeMax: steep.at(-1) },
-  };
-}
-
-/**
- * Rough building height from the difference between the surface and the bare ground. The rasters
- * are 30 m wide, so a cell mixes roofs with streets; `gain` corrects for that.
- */
-export function roofEstimator(city, elevation, gain) {
-  if (!elevation.surface) return null;
-  const ground = smooth(sampler(city, elevation.ground), 42);
-  const top = sampler(city, elevation.surface);
-  return (x, y) => {
-    let best = 0;
-    for (const [dx, dy] of [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12]]) best = Math.max(best, (top(x + dx, y + dy) ?? 0) - ground(x + dx, y + dy));
-    return best * gain;
   };
 }
