@@ -40,7 +40,7 @@ describe.each(CITIES.map((c) => c.id))('ground of %s', (id) => {
   const file = read(`${id}.terrain.json`);
   const map = parseCity(read(`${id}.geojson`), parseTerrain(file));
   it('covers the district and names its source', () => {
-    expect(file.attribution).toMatch(/USGS|GEDTM30/);
+    expect(file.attribution).toMatch(/Geological Survey|GEDTM30/);
     expect(file.heights).toHaveLength(map.terrain.grid.n ** 2);
     expect((map.terrain.grid.n - 1) * file.step).toBeCloseTo(map.half * 2);
   });
