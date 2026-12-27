@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
-import type { Area, CityMap } from './osmLoader';
+import { groundAt, groundSlope, type HeightGrid } from './terrain';
+import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { PUDDLE } from './puddles';
 import type { GraphEdge } from './roadGraph';
 import { GROUND, type SurfaceSet } from './textures';
@@ -58,84 +59,297 @@ export function offsetSides(pts: number[], w: number): number[] {
 const FLAG_CROSSING = 1;
 const FLAG_PARKING = 2;
 const FLAG_EDGE = 4;
+const FLAG_STEPS = 8;
+
+/**
+ * Surfaces are stacked in order without gaps between them. Each step up pulls a surface this
+ * fraction of its distance towards the camera, which settles the depth test without moving it on screen.
+ */
+const LIFT = 0.0004;
+/** Drawing order of the surfaces, bottom first. */
+const RANK = { land: 0, green: 1, plaza: 2, path: 3, sidewalk: 4, corner: 5, asphalt: 6 } as const;
+/** For marks and shadows that lie on top of every surface. */
+export const GROUND_LIFT = (1 - LIFT * 9).toFixed(5);
+/** Surfaces up to this rank stop where the water begins. */
+const DRY_RANK = 2;
+
+/** An upright face below the ground's edge: a quay (down to `foot`) or the side of a bridge deck (`thick`). */
+export interface Bank {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  foot?: number;
+  thick?: number;
+}
+
+/** x, z, across, along, past the start junction, past the end junction */
+type Corner = [number, number, number, number, number, number];
+const CHUNK = 500;
 
 class GroundBuilder {
   pos: number[] = [];
-  /** layer, half width, lanes (negative when one-way), flags */
+  nor: number[] = [];
+  /** layer + 8 * rank, half width, lanes (negative when one-way), flags */
   g: number[] = [];
   /** across, along, distance past the junction at the start, same at the end */
   r: number[] = [];
-  idx: number[] = [];
+  /** Triangles by square of the city, so that squares out of view are skipped. */
+  chunks = new Map<string, number[]>();
+  private seen = new Map<string, number>();
+  private slope = { x: 0, z: 0 };
 
-  private vert(x: number, z: number, g: number[], r: number[]) {
-    this.pos.push(x, 0, z);
+  constructor(private grid: HeightGrid) {}
+
+  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, g: number[], r: number[]) {
+    this.pos.push(x, y, z);
+    const l = Math.hypot(nx, ny, nz) || 1;
+    this.nor.push((nx / l) * 127, (ny / l) * 127, (nz / l) * 127, 0);
     this.g.push(...g);
     this.r.push(...r);
     return this.pos.length / 3 - 1;
   }
-  tri(a: number, b: number, c: number) {
-    const p = this.pos;
-    // Keep every triangle facing up.
-    const up = (p[b * 3 + 2] - p[a * 3 + 2]) * (p[c * 3] - p[a * 3]) - (p[b * 3] - p[a * 3]) * (p[c * 3 + 2] - p[a * 3 + 2]);
-    if (up > 0) this.idx.push(a, b, c);
-    else this.idx.push(a, c, b);
+  private draped(c: Corner, g: number[]) {
+    const key = `${Math.round(c[0] * 200)},${Math.round(c[1] * 200)},${Math.round(c[2] * 50)},${Math.round(c[3] * 20)}`;
+    let id = this.seen.get(key);
+    if (id === undefined) {
+      Object.assign(this.slope, groundSlope(c[0], c[1]));
+      id = this.vert(c[0], groundAt(c[0], c[1]), c[1], -this.slope.x, 1, -this.slope.z, g, [c[2], c[3], c[4], c[5]]);
+      this.seen.set(key, id);
+    }
+    return id;
   }
-  area(a: Area, layer: number) {
-    const base = this.pos.length / 3;
-    for (const r of a.rings) for (let i = 0; i < r.length; i += 2) this.vert(r[i], r[i + 1], [layer, 0, 0, 0], [99, 0, -1, -1]);
-    for (const [i, j, k] of triangulate(a.rings)) this.tri(base + i, base + j, base + k);
+  bucket(x: number, z: number) {
+    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    let list = this.chunks.get(k);
+    if (!list) this.chunks.set(k, (list = []));
+    return list;
   }
-  disc(x: number, z: number, radius: number, layer: number) {
-    const c = this.vert(x, z, [layer, 0, 0, 0], [99, 0, -1, -1]);
+
+  /** Start a surface: corners are shared only within it. */
+  begin() {
+    this.seen.clear();
+  }
+  /**
+   * Lay a triangle on the terrain. It is cut along the grid's rows, columns and diagonals, so every
+   * layer lies on exactly the same planes and none can poke through another.
+   */
+  tri(a: Corner, b: Corner, c: Corner, g: number[]) {
+    const { half, step } = this.grid;
+    const u = (p: Corner) => (p[0] + half) / step;
+    const w = (p: Corner) => (p[1] + half) / step;
+    const flip = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]) < 0;
+    for (const p of slice(flip ? [a, c, b] : [a, b, c], u))
+      for (const q of slice(p, w))
+        for (const s of slice(q, (v) => u(v) - w(v))) {
+          const ids = s.map((v) => this.draped(v, g));
+          const out = this.bucket(s[0][0], s[0][1]);
+          for (let i = 1; i < ids.length - 1; i++) if (ids[0] !== ids[i] && ids[i] !== ids[i + 1] && ids[i + 1] !== ids[0]) out.push(ids[0], ids[i], ids[i + 1]);
+        }
+  }
+  area(a: Area, layer: number, rank: number) {
+    const pts: Corner[] = [];
+    for (const r of a.rings) for (let i = 0; i < r.length; i += 2) pts.push([r[i], r[i + 1], 99, 0, -1, -1]);
+    this.begin();
+    for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, 0, 0, 0]);
+  }
+  disc(x: number, z: number, radius: number, layer: number, rank: number) {
     const n = 14;
-    for (let i = 0; i < n; i++) this.vert(x + Math.cos((i / n) * 6.28319) * radius, z + Math.sin((i / n) * 6.28319) * radius, [layer, 0, 0, 0], [99, 0, -1, -1]);
-    for (let i = 0; i < n; i++) this.tri(c, c + 1 + i, c + 1 + ((i + 1) % n));
+    const rim = Array.from({ length: n }, (_, i): Corner => [x + Math.cos((i / n) * 6.28319) * radius, z + Math.sin((i / n) * 6.28319) * radius, 99, 0, -1, -1]);
+    this.begin();
+    for (let i = 0; i < n; i++) this.tri([x, z, 99, 0, -1, -1], rim[i], rim[(i + 1) % n], [layer + 8 * rank, 0, 0, 0]);
   }
-  ribbon(e: GraphEdge, w: number, g: number[], startCut: number, endCut: number) {
+  ribbon(e: { pts: number[]; cum: number[]; len: number }, w: number, g: number[], startCut: number, endCut: number) {
     const side = offsetSides(e.pts, w);
-    let prev = -1;
+    this.begin();
+    let prev: [Corner, Corner] | null = null;
     for (let i = 0; i < e.cum.length; i++) {
       const s = e.cum[i];
-      const rest = [s, s - startCut, e.len - s - endCut];
-      const l = this.vert(side[i * 4], side[i * 4 + 1], g, [-w, ...rest]);
-      const r = this.vert(side[i * 4 + 2], side[i * 4 + 3], g, [w, ...rest]);
-      if (prev >= 0) {
-        this.tri(prev, l, r);
-        this.tri(prev, r, prev + 1);
+      const l: Corner = [side[i * 4], side[i * 4 + 1], -w, s, s - startCut, e.len - s - endCut];
+      const r: Corner = [side[i * 4 + 2], side[i * 4 + 3], w, s, s - startCut, e.len - s - endCut];
+      if (prev) {
+        this.tri(prev[0], l, r, g);
+        this.tri(prev[0], r, prev[1], g);
       }
-      prev = l;
+      prev = [l, r];
     }
+  }
+  /** Flat polygon at one height; not cut, not draped. */
+  level(a: Area, y: number, layer: number, bucket = this.bucket(1e6, 0), swim = false) {
+    const base = this.pos.length / 3;
+    for (const r of a.rings) for (let i = 0; i < r.length; i += 2) this.vert(r[i], y, r[i + 1], 0, 1, 0, [layer, swim ? 1 : 0, 0, 0], [99, 0, -1, -1]);
+    const out = bucket; // the default square is always drawn, for water that reaches past the horizon
+    const p = this.pos;
+    for (const t of triangulate(a.rings)) {
+      const [i, j, k] = t.map((v) => (base + v) * 3);
+      const up = (p[j + 2] - p[i + 2]) * (p[k] - p[i]) - (p[j] - p[i]) * (p[k + 2] - p[i + 2]) > 0;
+      out.push(i / 3, (up ? j : k) / 3, (up ? k : j) / 3);
+    }
+  }
+  /** Upright quad, seen from both sides. */
+  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number) {
+    const out = this.bucket((x0 + x1) / 2, (z0 + z1) / 2);
+    for (const s of [1, -1]) {
+      const [nx, nz] = [-(z1 - z0) * s, (x1 - x0) * s];
+      const g = [layer + 8 * (DRY_RANK + 1), 0, 0, 0];
+      const r = [99, 0, -1, -1];
+      const a = this.vert(x0, foot0, z0, nx, 0, nz, g, r);
+      this.vert(x1, foot1, z1, nx, 0, nz, g, r);
+      this.vert(x1, top1, z1, nx, 0, nz, g, r);
+      this.vert(x0, top0, z0, nx, 0, nz, g, r);
+      if (s > 0) out.push(a, a + 1, a + 2, a, a + 2, a + 3);
+      else out.push(a, a + 2, a + 1, a, a + 3, a + 2);
+    }
+  }
+  /** A free-standing wall along a line, with a flat top. */
+  fence(pts: number[], thick: number, top: (x: number, z: number) => number, layer: number) {
+    const side = offsetSides(pts, thick / 2);
+    const g = [layer + 8 * (DRY_RANK + 1), 0, 0, 0], r = [99, 0, -1, -1];
+    for (let i = 0; i + 7 < side.length; i += 4) {
+      const [ax, az, bx, bz, cx, cz, dx, dz] = side.slice(i, i + 8);
+      const t0 = top((ax + bx) / 2, (az + bz) / 2), t1 = top((cx + dx) / 2, (cz + dz) / 2);
+      for (const [x0, z0, x1, z1] of [[ax, az, cx, cz], [bx, bz, dx, dz]]) this.wall(x0, z0, x1, z1, t0, t1, groundAt(x0, z0) - 0.3, groundAt(x1, z1) - 0.3, layer);
+      const v = this.vert(ax, t0, az, 0, 1, 0, g, r);
+      this.vert(bx, t0, bz, 0, 1, 0, g, r);
+      this.vert(dx, t1, dz, 0, 1, 0, g, r);
+      this.vert(cx, t1, cz, 0, 1, 0, g, r);
+      this.bucket(ax, az).push(v, v + 1, v + 2, v, v + 2, v + 3);
+    }
+  }
+  /** The ground beyond the district, down to the horizon. */
+  scenery(far: HeightGrid, half: number) {
+    const { n, step, v } = far;
+    const ids = new Map<number, number>();
+    const at = (i: number, j: number) => {
+      const k = j * n + i;
+      let id = ids.get(k);
+      if (id === undefined) {
+        const x = -far.half + i * step, z = -far.half + j * step;
+        const rim = Math.max(Math.abs(x), Math.abs(z)) <= half + 0.01;
+        far.slope(x, z, this.slope);
+        id = this.vert(x, rim ? groundAt(x, z) : v[k], z, -this.slope.x, 1, -this.slope.z, [GROUND.concrete, 0, 0, 0], [99, 0, -1, -1]);
+        ids.set(k, id);
+      }
+      return id;
+    };
+    const out = this.bucket(1e6, 0);
+    for (let j = 0; j < n - 1; j++)
+      for (let i = 0; i < n - 1; i++) {
+        const x = -far.half + (i + 0.5) * step, z = -far.half + (j + 0.5) * step;
+        if (Math.max(Math.abs(x), Math.abs(z)) < half) continue;
+        const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+        out.push(a, c, d, a, d, b);
+      }
+    // A curtain round the district hides the steps between the fine and the coarse grid.
+    const m = Math.round((half * 2) / this.grid.step);
+    for (let i = 0; i < m; i++)
+      for (const [x0, z0, x1, z1] of [[0, 0, 1, 0], [0, 1, 1, 1], [0, 0, 0, 1], [1, 0, 1, 1]]) {
+        const p = (sx: number, sz: number, t: number) => (z0 === z1 ? [-half + ((i + t) * 2 * half) / m, sz ? half : -half] : [sx ? half : -half, -half + ((i + t) * 2 * half) / m]);
+        const [ax, az] = p(x0, z0, 0), [bx, bz] = p(x1, z1, 1);
+        this.wall(ax, az, bx, bz, groundAt(ax, az), groundAt(bx, bz), groundAt(ax, az) - 8, groundAt(bx, bz) - 8, GROUND.concrete);
+      }
   }
 }
 
-/**
- * All flat surfaces of a city in one mesh and one draw call. Triangles are stored bottom layer
- * first and drawn with the depth test set to "always", so overlapping layers never flicker.
- */
-export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection): THREE.Mesh {
-  const b = new GroundBuilder();
-  const R = map.half + 2700;
-  b.area({ rings: [[-R, -R, R, -R, R, R, -R, R]] }, GROUND.concrete);
-  for (const a of map.parks) b.area(a, GROUND.grass);
-  for (const a of map.beaches) b.area(a, GROUND.sand);
-  for (const a of map.water) b.area(a, GROUND.water);
-  for (const a of map.plazas) b.area(a, GROUND.cobble);
+/** Cut a convex polygon wherever `f` passes a whole number. */
+function slice(p: Corner[], f: (v: Corner) => number): Corner[][] {
+  const d = p.map(f);
+  let lo = Infinity, hi = -Infinity;
+  for (const v of d) {
+    lo = Math.min(lo, v);
+    hi = Math.max(hi, v);
+  }
+  const E = 1e-6;
+  const first = Math.floor(lo + E) + 1;
+  if (first >= hi - E) return [p];
+  const out: Corner[][] = [];
+  let rest = p, rd = d;
+  for (let c = first; c < hi - E; c++) {
+    const low: Corner[] = [], high: Corner[] = [], hd: number[] = [];
+    for (let i = 0; i < rest.length; i++) {
+      const j = (i + 1) % rest.length;
+      const a = rd[i] - c, b = rd[j] - c;
+      if (a <= E) low.push(rest[i]);
+      if (a >= -E) {
+        high.push(rest[i]);
+        hd.push(rd[i]);
+      }
+      if ((a < -E && b > E) || (a > E && b < -E)) {
+        const t = a / (a - b);
+        const m = rest[i].map((v, k) => v + (rest[j][k] - v) * t) as Corner;
+        low.push(m);
+        high.push(m);
+        hd.push(c);
+      }
+    }
+    if (low.length > 2) out.push(low);
+    rest = high;
+    rd = hd;
+    if (rest.length < 3) return out;
+  }
+  out.push(rest);
+  return out;
+}
 
-  const { graph } = map;
+/**
+ * Every surface of a city's ground, draped over its terrain. The meshes share one set of corners
+ * and one material; each covers a square of the city.
+ */
+export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[]): { group: THREE.Group; disposables: { dispose(): void }[] } {
+  const { graph, terrain } = map;
+  const b = new GroundBuilder(terrain.grid);
+  const R = map.half;
+  b.area({ rings: [[-R, -R, R, -R, R, R, -R, R]] }, GROUND.concrete, RANK.land);
+  b.scenery(terrain.far, R);
+  const special = map.parks.filter((a) => a.landmark);
+  for (const a of map.parks) {
+    // Gravel court with its lawn on top, or an ordinary lawn.
+    const [x, z] = a.rings[0];
+    const nested = !a.landmark && special.some((p) => pointInArea(x, z, p));
+    b.area(a, a.landmark ? GROUND.sand : GROUND.grass, nested ? RANK.plaza : RANK.green);
+  }
+  for (const a of map.beaches) b.area(a, GROUND.sand, RANK.green);
+  for (const a of map.water) b.level(a, a.level, GROUND.water);
+  for (const a of map.plazas) b.area(a, GROUND.cobble, RANK.plaza);
+  for (const s of banks) {
+    const [h0, h1] = [groundAt(s.x0, s.z0), groundAt(s.x1, s.z1)];
+    b.wall(s.x0, s.z0, s.x1, s.z1, h0, h1, s.foot ?? h0 - s.thick!, s.foot ?? h1 - s.thick!, GROUND.concrete);
+  }
+
+  for (const p of map.details.paths) {
+    const cum = [0];
+    for (let i = 2; i < p.pts.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1]));
+    b.ribbon({ pts: p.pts, cum, len: cum[cum.length - 1] }, p.width / 2, [GROUND.sidewalk + 8 * RANK.path, 0, 0, p.steps ? FLAG_STEPS : 0], 0, 0);
+  }
+  for (const p of map.details.pools) {
+    // A basin with a low rim, filled to one level.
+    const r = p.rings[0];
+    let top = -Infinity;
+    for (let i = 0; i < r.length; i += 2) top = Math.max(top, groundAt(r[i], r[i + 1]));
+    if (p.swim) {
+      // Paved deck.
+      const loop = [...r, r[0], r[1]];
+      const cum = [0];
+      for (let i = 2; i < loop.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(loop[i] - loop[i - 2], loop[i + 1] - loop[i - 1]));
+      b.ribbon({ pts: loop, cum, len: cum[cum.length - 1] }, 4.5, [GROUND.sidewalk + 8 * RANK.path, 0, 0, 0], 0, 0);
+    }
+    const rim = top + (p.swim ? 0.12 : 0.42);
+    b.level(p, rim - 0.1, GROUND.water, b.bucket(r[0], r[1]), p.swim);
+    b.fence([...r, r[0], r[1]], 0.36, () => rim, GROUND.sidewalk);
+  }
+  for (const w of map.details.walls) b.fence(w.pts, w.hedge ? 0.7 : 0.32, (x, z) => groundAt(x, z) + w.height, w.hedge ? GROUND.grass : GROUND.concrete);
+
   const inside = (e: GraphEdge) => e.road.kind !== 'w';
   for (const e of graph.edges) {
     const hw = e.road.width / 2;
-    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk, hw, 0, 0], 0, 0);
-    else b.ribbon(e, hw, [GROUND.cobble, 0, 0, 0], 0, 0);
-  }
-  for (const n of graph.nodes) {
-    if (graph.degree(n) < 1) continue;
-    const kinds = n.edges.map((i) => graph.edges[i].road).filter((r) => r.kind !== 'w');
-    b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2 + sidewalkWidth(r.kind))), GROUND.sidewalk);
+    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
+    else b.ribbon(e, hw, [GROUND.cobble + 8 * RANK.path, 0, 0, 0], 0, 0);
   }
   for (const n of graph.nodes) {
     const kinds = n.edges.map((i) => graph.edges[i].road).filter((r) => r.kind !== 'w');
-    if (kinds.length) b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2)), kinds.every((r) => r.cobble) ? GROUND.cobble : GROUND.asphalt);
+    if (!kinds.length) continue;
+    b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2 + sidewalkWidth(r.kind))), GROUND.sidewalk, RANK.sidewalk);
+    b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2)), kinds.every((r) => r.cobble) ? GROUND.cobble : GROUND.asphalt, RANK.corner);
   }
   for (const e of graph.edges) {
     if (!inside(e)) continue;
@@ -145,16 +359,15 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     if (r.kind !== 'r' || american) flags |= FLAG_CROSSING;
     if (r.parking) flags |= FLAG_PARKING;
     if (r.kind === 'm' || r.kind === 'p') flags |= FLAG_EDGE;
-    b.ribbon(e, r.width / 2, [r.cobble ? GROUND.cobble : GROUND.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, flags], cut(e.a), cut(e.b));
+    b.ribbon(e, r.width / 2, [(r.cobble ? GROUND.cobble : GROUND.asphalt) + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, flags], cut(e.a), cut(e.b));
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-  geo.setAttribute('aG', new THREE.Float32BufferAttribute(b.g, 4));
-  geo.setAttribute('aR', new THREE.Float32BufferAttribute(b.r, 4));
-  geo.setIndex(b.idx);
+  const position = new THREE.Float32BufferAttribute(b.pos, 3);
+  const normal = new THREE.BufferAttribute(new Int8Array(b.nor), 4, true);
+  const aG = new THREE.Float32BufferAttribute(b.g, 4);
+  const aR = new THREE.Float32BufferAttribute(b.r, 4);
 
-  const mat = cityMaterial(new THREE.MeshStandardMaterial({ depthFunc: THREE.AlwaysDepth }), {
+  const mat = cityMaterial(new THREE.MeshStandardMaterial(), {
     key: `ground-${american}`,
     uniforms: {
       ...reflection.uniforms,
@@ -162,13 +375,16 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uCenterLine: { value: new THREE.Color(american ? '#e8a800' : '#e9e9e4') },
       uSkyRef: { value: new THREE.Color() },
     },
-    beginNormal: 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);',
-    vertexPars: 'attribute vec4 aG; attribute vec4 aR; flat varying vec4 vG; varying vec4 vR;',
-    vertexMain: 'vG = aG; vR = aR;',
+    vertexPars: 'attribute vec4 aG; attribute vec4 aR; flat varying vec4 vG; flat varying float vRank; varying vec4 vR; varying vec3 vUp;',
+    vertexMain: 'vRank = floor(aG.x / 8.0); vG = vec4(aG.x - vRank * 8.0, aG.yzw); vR = aR; vUp = normal;',
+    project: `mvPosition.xyz *= 1.0 - ${LIFT} * vRank; gl_Position = projectionMatrix * mvPosition;`,
     fragmentPars: /* glsl */ `
       precision highp sampler2DArray;
       flat varying vec4 vG;
+      flat varying float vRank;
       varying vec4 vR;
+      varying vec3 vUp;
+      uniform vec4 uMirror;
       uniform sampler2DArray uGA, uGD;
       uniform sampler2D uReflect;
       uniform mat4 uReflectMatrix;
@@ -220,7 +436,10 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       float layer = vG.x;
       gWater = layer > 5.5;
       bool asphalt = layer < 0.5;
-      vec2 w2 = vCityPos.xz;
+      if (vRank < ${DRY_RANK}.5 && !gWater && max(abs(vCityPos.x), abs(vCityPos.z)) < uMapHalf && texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).b > 0.5) discard;
+      vec3 up = normalize(vUp);
+      // Walls are textured from the side.
+      vec2 w2 = up.y < 0.4 ? vec2(vCityPos.x + vCityPos.z, vCityPos.y) : vCityPos.xz;
       float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : 9.0;
       vec4 lowN = texture2D(uNoise, w2 / ${PUDDLE.broad}.0);
       vec4 g0 = vec4(0.0);
@@ -230,6 +449,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         vec2 c = texture(uGD, vec3(w2 / 9.0 - uTime * vec2(0.014, 0.019), 6.0)).rg;
         gDetail = vec4((a + c) * 0.5, 0.05, 0.0);
         diffuseColor.rgb = mix(vec3(0.012, 0.045, 0.06), vec3(0.02, 0.10, 0.13), 1.0 - uNight);
+        if (vG.y > 0.5) diffuseColor.rgb = vec3(0.05, 0.42, 0.52);
       } else {
         vec3 uvw = vec3(w2 / scale, layer);
         g0 = texture(uGA, uvw);
@@ -241,7 +461,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           float curb = 1.0 - smoothstep(0.26, 0.30, abs(vR.x) - vG.y);
           col = mix(col, vec3(0.40, 0.39, 0.37), curb);
         }
-        if (asphalt || layer < 2.5) {
+        if (vG.w > ${FLAG_STEPS - 1}.5) {
+          // Each tread ends in a light edge above a dark riser.
+          float t = fract(vR.y / 0.38);
+          float far = clamp(fwidth(vR.y) * 2.5, 0.0, 1.0);
+          col *= mix(0.45 + 0.75 * smoothstep(0.0, 0.3, t), 0.95, far);
+        } else if (asphalt || layer < 2.5) {
           vec2 m = clamp(markings(), 0.0, 1.0);
           float wear = smoothstep(0.18, 0.5, g0.a * 0.6 + lowN.g * 0.5);
           m *= 0.45 + 0.5 * wear;
@@ -251,12 +476,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           // Tyre-polished wheel tracks and darker patches of repaired road.
           col *= 0.86 + 0.28 * lowN.b;
         }
-        vec2 baked = texture2D(uLampMap, w2 / (2.0 * uMapHalf) + 0.5).rg;
+        vec2 baked = texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).rg;
         col *= 1.0 - 0.6 * baked.g;
         // Water collects in the low spots of the noise and along the kerb.
         float gutter = asphalt ? smoothstep(${PUDDLE.kerbWidth.toFixed(1)}, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * ${PUDDLE.kerb} : 0.0;
         float take = asphalt ? 1.0 : layer < 2.5 ? 0.75 : layer > 4.5 ? 0.6 : 0.0;
-        gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * uWet * take;
+        gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * uWet * take * smoothstep(${PUDDLE.steep}, ${PUDDLE.flat}, up.y);
         gDamp = uWet * (layer > 2.5 && layer < 4.5 ? 0.5 : 1.0);
         if (uSnow > 0.0) {
           // Traffic packs the snow into slush along the wheel tracks; the kerbs keep it.
@@ -266,7 +491,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
             float track = smoothstep(0.52, 0.18, abs(lane - 0.78) + (n - 0.5) * 0.17);
             driven = vG.y > 0.0 ? max(track, 0.42) * smoothstep(0.3, 1.3, vG.y - across) : 0.6;
           } else if (layer < 2.5) driven = 0.22 + 0.25 * smoothstep(0.5, 0.7, lowN.b);
-          gSnow = uSnow * (1.0 - smoothstep(0.25, 0.95, driven * (0.75 + n * 0.6)) * 0.92);
+          gSnow = uSnow * (1.0 - smoothstep(0.25, 0.95, driven * (0.75 + n * 0.6)) * 0.92) * smoothstep(0.35, 0.7, up.y);
           gDamp = max(gDamp, uSnow * driven);
         }
         col *= mix(1.0, 0.55, gDamp);
@@ -284,12 +509,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       // Ripples from drizzle.
       if (uWet > 0.6 && !gWater) bump += (texture(uGD, vec3(w2 / 1.7 + uTime * vec2(0.21, -0.17), 6.0)).rg - 0.5) * 0.05 * gPuddle;
       float fadeN = clamp(60.0 / length(vViewPosition), 0.15, 1.0);
-      vec3 worldN = normalize(vec3(bump.x * fadeN, 1.0, bump.y * fadeN));
+      vec3 worldN = up.y < 0.4 ? up : normalize(up + vec3(bump.x * fadeN, 0.0, bump.y * fadeN));
       normal = normalize((viewMatrix * vec4(worldN, 0.0)).xyz);`,
     output: /* glsl */ `
       if (uReflectOn > 0.5 && (gWater || gDamp > 0.05)) {
         vec4 rp = uReflectMatrix * vec4(vCityPos, 1.0);
-        vec2 ruv = rp.xy / rp.w + worldN.xz * (gWater ? vec2(0.35, 0.5) : vec2(0.10, 0.16));
+        vec2 ruv = rp.xy / rp.w + (worldN - up).xz * (gWater ? vec2(0.35, 0.5) : vec2(0.10, 0.16));
         float cosV = max(dot(normalize(cameraPosition - vCityPos), vec3(0.0, 1.0, 0.0)), 0.0);
         float fres = 0.03 + 0.97 * pow(1.0 - cosV, 4.0);
         float rough = gWater ? 0.8 : mix(3.4, 0.0, gPuddle);
@@ -302,13 +527,34 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         }
         refl *= 0.25;
         float k = gWater ? 0.12 + 0.88 * fres : gDamp * mix(0.10 + 0.42 * fres, 0.34 + 0.62 * fres, gPuddle) * (1.0 - gPaint * 0.35);
+        // Only ground close to the mirror's own plane can use its image.
+        k *= smoothstep(0.7, 0.15, abs(dot(vCityPos, uMirror.xyz) + uMirror.w));
         outgoingLight = outgoingLight * (1.0 - k * 0.75) + min(refl, vec3(12.0)) * k;
       }`,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -10;
-  mesh.name = 'ground';
-  return mesh;
+  const group = new THREE.Group();
+  group.name = 'ground';
+  const disposables: { dispose(): void }[] = [mat];
+  const v = new THREE.Vector3();
+  for (const [key, idx] of b.chunks) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', position);
+    geo.setAttribute('normal', normal);
+    geo.setAttribute('aG', aG);
+    geo.setAttribute('aR', aR);
+    geo.setIndex(idx);
+    const box = new THREE.Box3();
+    for (const i of idx) box.expandByPoint(v.fromBufferAttribute(position, i));
+    geo.boundingBox = box;
+    geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.frustumCulled = !key.startsWith('2000,');
+    // After buildings and cars, so that hidden road is never shaded.
+    mesh.renderOrder = 1;
+    group.add(mesh);
+    disposables.push(geo);
+  }
+  return { group, disposables };
 }

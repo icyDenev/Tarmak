@@ -27,9 +27,6 @@ export interface CityConfig {
   wallTints: string[];
   roofTints: string[];
   hipRoofs: boolean;
-  signs: string[];
-  signColors: string[];
-  signDensity: number;
   litWindows: number;
   taxi: string;
   taxiShare: number;
@@ -49,8 +46,6 @@ const miamiBase = {
   wallTints: ['#f4ead8', '#f7d9cf', '#cfe8e4', '#f6efb9', '#e3dcef', '#ffffff', '#d9e6ee'],
   roofTints: ['#b9b3a6', '#8f8c86', '#d8d4ca'],
   hipRoofs: false,
-  signs: ['HOTEL', 'BAR', 'CAFÉ', 'OCEAN', 'DINER', 'SURF', 'CLUB', 'OPEN'],
-  signColors: ['#ff2fa0', '#19e6e0', '#ff7a2f', '#8f5bff', '#ffe25a'],
   taxi: '#f2c21a',
   taxiShare: 0.05,
   lamp: '#ffc890',
@@ -65,12 +60,12 @@ export const CITIES: CityConfig[] = [
   {
     ...miamiBase, id: 'miami', district: 'Brickell and Biscayne Blvd', blurb: 'Glass towers, palms and the bay',
     facades: { low: [F.deco, F.deco, F.plaster, F.panel], mid: [F.panel, F.deco, F.grid, F.glass], tower: [F.glass, F.glass, F.grid, F.panel] },
-    signDensity: 0.55, litWindows: 0.42,
+    litWindows: 0.42,
   },
   {
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
     facades: { low: [F.deco, F.deco, F.deco, F.plaster], mid: [F.deco, F.panel], tower: [F.panel, F.grid] },
-    signDensity: 1, litWindows: 0.5,
+    litWindows: 0.5,
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',
@@ -78,8 +73,7 @@ export const CITIES: CityConfig[] = [
     facades: { low: [F.brick, F.brick, F.stone], mid: [F.brick, F.stone, F.stone, F.grid], tower: [F.glass, F.grid, F.stone, F.glass] },
     wallTints: ['#ffffff', '#e9dfd2', '#d8c9b8', '#cfd4d8', '#c7b8a6', '#e6e2da'],
     roofTints: ['#5d5a57', '#77716a', '#4a4a4c'], hipRoofs: false,
-    signs: ['PIZZA', 'DELI', 'PARKING', 'BROADWAY', 'LIVE', 'HOTEL', 'BAGELS', '24 HR'],
-    signColors: ['#ff3b30', '#ffb020', '#ffffff', '#3aa0ff', '#ff5fa8'], signDensity: 0.7, litWindows: 0.5,
+    litWindows: 0.5,
     taxi: '#f7b500', taxiShare: 0.38, lamp: '#ffd2a0',
     grade: {
       lift: [-0.012, -0.008, 0.002], gamma: [0.99, 0.99, 1.02], gain: [1.06, 1.01, 0.95],
@@ -93,8 +87,7 @@ export const CITIES: CityConfig[] = [
     facades: { low: [F.plaster, F.plaster, F.stone], mid: [F.plaster, F.stone, F.plaster, F.panel], tower: [F.panel, F.grid, F.glass] },
     wallTints: ['#f3dfb0', '#ecd0a0', '#f5ead2', '#dcc7a9', '#e9c9b4', '#d5d6c4'],
     roofTints: ['#a5492f', '#93422c', '#b25a3a', '#6f5a50'], hipRoofs: true,
-    signs: ['АПТЕКА', 'КАФЕ', 'ХОТЕЛ', 'БАНИЦА', 'КИНО', 'БАР', 'ОПЕРА', 'КНИГИ'],
-    signColors: ['#38e07b', '#ffb648', '#ff5a4a', '#ffe9c0', '#57b7ff'], signDensity: 0.4, litWindows: 0.36,
+    litWindows: 0.36,
     taxi: '#f5c400', taxiShare: 0.16, lamp: '#ffbf7a',
     grade: {
       lift: [0.006, 0.0, -0.008], gamma: [1.04, 1.01, 0.97], gain: [1.09, 1.02, 0.9],
@@ -108,8 +101,7 @@ export const CITIES: CityConfig[] = [
     facades: { low: [F.plaster, F.plaster, F.stone], mid: [F.plaster, F.panel, F.stone], tower: [F.panel, F.grid] },
     wallTints: ['#f2ead8', '#dfe6ea', '#f0d9b5', '#cddbe0', '#efe3c6', '#e7cfc0'],
     roofTints: ['#a84f33', '#9a4a33', '#b8623f', '#77675e'], hipRoofs: true,
-    signs: ['МОРЕ', 'КАФЕ', 'ХОТЕЛ', 'РИБА', 'АПТЕКА', 'БАР', 'ПОРТ', 'КИНО'],
-    signColors: ['#46c8ff', '#ffb55a', '#38e07b', '#ffffff', '#ff6a55'], signDensity: 0.4, litWindows: 0.34,
+    litWindows: 0.34,
     taxi: '#f5c400', taxiShare: 0.14, lamp: '#ffc98c',
     grade: {
       lift: [-0.004, 0.002, 0.012], gamma: [0.99, 1.01, 1.05], gain: [1.05, 1.02, 1.0],

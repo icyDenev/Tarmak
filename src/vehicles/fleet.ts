@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
+import { groundPose } from '../world/terrain';
+import { GROUND_LIFT } from '../world/ground';
 import { fleetGeometry, SURF, TRAFFIC_BODIES } from './carBuilder';
 import { type Bruises, unhurt } from './bruises';
 
@@ -21,6 +23,7 @@ export class Fleet {
   private material: THREE.MeshStandardMaterial;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private tip = new THREE.Quaternion();
   private e = new THREE.Euler();
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
@@ -113,7 +116,7 @@ export class Fleet {
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.shadow = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0); }',
+      vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; vec4 v = viewMatrix * instanceMatrix * vec4(position, 1.0); v.xyz *= ${GROUND_LIFT}; gl_Position = projectionMatrix * v; }`,
       fragmentShader: 'varying vec2 vUv; void main() { vec2 a = smoothstep(vec2(1.0), vec2(0.45), abs(vUv)); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.82 * a.x * a.y); }',
     }), 170);
     this.shadow.frustumCulled = false;
@@ -131,7 +134,7 @@ export class Fleet {
     const i = this.shadow.count;
     if (i >= this.shadow.instanceMatrix.count) return;
     this.shadow.count++;
-    this.m.compose(this.p.set(x, 0.025, z), this.q.setFromEuler(this.e.set(0, yaw, 0)), this.s.set(width * 1.35, 1, length * 1.16));
+    this.m.compose(this.p.set(x, groundPose(x, z, yaw, length * 0.3, width * 0.5, this.q) + 0.025, z), this.q, this.s.set(width * 1.35, 1, length * 1.16));
     this.shadow.setMatrixAt(i, this.m);
   }
 
@@ -140,12 +143,13 @@ export class Fleet {
     const i = mesh.count;
     if (i >= CAPACITY[id]) return;
     mesh.count++;
-    this.m.compose(this.p.set(x, 0, z), this.q.setFromEuler(this.e.set(pitch, yaw, roll, 'YXZ')), this.s.set(1, 1, 1));
+    const b = MODEL_BODY[id];
+    const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
+    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.set(1, 1, 1));
     mesh.setMatrixAt(i, this.m);
     mesh.setColorAt(i, color);
     this.info[id].setXYZW(i, brake, lights, spin, phase);
     this.hurt[id].setXYZW(i, ...hurt);
-    const b = MODEL_BODY[id];
     this.addShadow(x, z, yaw, b.length, b.width);
   }
 

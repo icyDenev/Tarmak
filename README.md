@@ -57,11 +57,15 @@ You are being busted while a police car is within 5 ft (1.524 m, bodywork to bod
 | Central Sofia | `sofia.geojson` |
 | Central Varna and Primorski Blvd | `varna.geojson` |
 
-They live in `src/world/cities/` and each covers about 2 × 2 km. The game never contacts a map server. To refresh them, run `npm run maps:fetch`, or `npm run maps:fetch -- varna` for one. The "Bake maps" GitHub Actions workflow does the same.
+Each has a `.terrain.json` beside it with the height of the ground. They live in `src/world/cities/` and each covers about 2 × 2 km. The game never contacts a map server. To refresh them, run `npm run maps:fetch`, or `npm run maps:fetch -- varna` for one. The "Bake maps" GitHub Actions workflow does the same.
 
-Where OpenStreetMap has no building height, the game estimates one. The ground is flat, and the blocks beyond the edge of each district are scenery.
+Trees, park paths, walls, pools, fountains and shops stand where OpenStreetMap has them. Real shop names never reach the game: `scripts/osm/parody.mjs` swaps them for invented ones while baking. `src/world/landmarks.ts` adds the finishing touches to Bryant Park, the library behind it and the Festival Complex in Varna.
+
+Where OpenStreetMap has no building height, the game estimates one. The ground follows real elevation data, smoothed a little along the streets so a coarse survey does not put bumps in the road. The blocks beyond the edge of each district are scenery.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Keep that credit visible if you publish the game.
+
+Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program) (public domain). Sofia and Varna are adapted from [GEDTM30](https://doi.org/10.5281/zenodo.18887460) by OpenGeoHub, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); that credit must stay visible too.
 
 ## Weather
 

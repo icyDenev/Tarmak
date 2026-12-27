@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { InstanceField, Placement } from '../engine/instancing';
 import { RigidPanel } from '../vehicles/damage';
 import type { BrokenPost, CollisionWorld, PostKind } from './collision';
-import { floorAt } from './floor';
 
 export interface Rule {
   /** Speed in m/s that breaks it, for a 1500 kg car. */
@@ -131,7 +130,7 @@ export class Breakables {
           done = Math.abs(f.rate) < 0.08;
         }
         this.q.setFromAxisAngle(f.axis, f.angle).multiply(this.q2.setFromAxisAngle(UP, o.item.yaw));
-        pose.compose(this.p.set(o.item.x, floorAt(o.item.x, o.item.z) + o.item.y, o.item.z), this.q, o.scale);
+        pose.compose(this.p.set(o.item.x, o.item.y, o.item.z), this.q, o.scale);
       } else {
         const b = o.body!;
         for (let i = 0; i < n && !b.asleep; i++) b.step(dt / n, this.world);
