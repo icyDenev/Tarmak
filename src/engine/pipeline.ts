@@ -1,0 +1,152 @@
+import * as THREE from 'three';
+import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
+import type { Grade, QualityConfig } from '../config';
+import { PlanarReflection } from './reflection';
+import { VolumetricPass } from './volumetrics';
+
+/** Lift / gamma / gain, contrast, saturation and vignette, applied after tone mapping. */
+class GradeEffect extends Effect {
+  constructor() {
+    super('GradeEffect', /* glsl */ `
+      uniform vec3 uLift, uGamma, uGain;
+      uniform float uContrast, uSaturation, uVignette, uPulse;
+      uniform vec3 uPulseColor;
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        // Grade in a perceptual space, where lift and contrast behave as they do in a colour suite.
+        vec3 c = pow(max(inputColor.rgb, 0.0), vec3(1.0 / 2.2));
+        c = c * uGain + uLift * (1.0 - c);
+        c = pow(max(c, 0.0), 1.0 / uGamma);
+        c = (c - 0.42) * uContrast + 0.42;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, uSaturation);
+        vec2 d = (uv - 0.5) * vec2(1.0, 0.86);
+        float edge = smoothstep(0.28, 0.78, length(d));
+        c *= 1.0 - edge * uVignette;
+        c += uPulseColor * uPulse * edge;
+        outputColor = vec4(pow(max(c, 0.0), vec3(2.2)), inputColor.a);
+      }`, {
+      blendFunction: BlendFunction.SRC,
+      uniforms: new Map<string, THREE.Uniform>([
+        ['uLift', new THREE.Uniform(new THREE.Vector3())],
+        ['uGamma', new THREE.Uniform(new THREE.Vector3(1, 1, 1))],
+        ['uGain', new THREE.Uniform(new THREE.Vector3(1, 1, 1))],
+        ['uContrast', new THREE.Uniform(1)],
+        ['uSaturation', new THREE.Uniform(1)],
+        ['uVignette', new THREE.Uniform(0.3)],
+        ['uPulse', new THREE.Uniform(0)],
+        ['uPulseColor', new THREE.Uniform(new THREE.Color())],
+      ]),
+    });
+  }
+  set(g: Grade) {
+    const u = this.uniforms;
+    u.get('uLift')!.value.set(...g.lift);
+    u.get('uGamma')!.value.set(...g.gamma);
+    u.get('uGain')!.value.set(...g.gain);
+    u.get('uContrast')!.value = g.contrast;
+    u.get('uSaturation')!.value = g.saturation;
+    u.get('uVignette')!.value = g.vignette;
+  }
+  pulse(amount: number, color?: THREE.Color) {
+    this.uniforms.get('uPulse')!.value = amount;
+    if (color) this.uniforms.get('uPulseColor')!.value.copy(color);
+  }
+}
+
+/** Owns the WebGL renderer and the HDR image chain. */
+export class Pipeline {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera = new THREE.PerspectiveCamera(62, 1, 0.25, 1600);
+  readonly reflection: PlanarReflection;
+  readonly volumetrics: VolumetricPass;
+  readonly grade = new GradeEffect();
+  readonly hdr: boolean;
+  /** Draw calls in the last frame, all passes included. */
+  drawCalls = 0;
+  private composer: EffectComposer;
+  private renderPass: RenderPass;
+  private bloom!: BloomEffect;
+  private aberration!: ChromaticAberrationEffect;
+  private finalPass: EffectPass | null = null;
+  private q!: QualityConfig;
+  /** Lowered automatically when frames take too long. */
+  private dynamicScale = 1;
+
+  constructor(canvas: HTMLCanvasElement) {
+    const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: 'high-performance' });
+    r.toneMapping = THREE.NoToneMapping;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.info.autoReset = false;
+    this.renderer = r;
+    // Some older phones can sample half-float textures but not draw to them.
+    this.hdr = r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
+    const type = this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.composer = new EffectComposer(r, { frameBufferType: type, multisampling: 0 });
+    this.reflection = new PlanarReflection(type);
+    this.renderPass = new RenderPass(new THREE.Scene(), this.camera);
+    this.volumetrics = new VolumetricPass(this.camera, type);
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.volumetrics);
+  }
+
+  setQuality(q: QualityConfig) {
+    this.q = q;
+    this.dynamicScale = 1;
+    this.composer.multisampling = q.msaa;
+    this.volumetrics.shafts = q.shafts;
+    this.volumetrics.setScale(q.volumetric);
+    if (this.finalPass) {
+      this.composer.removePass(this.finalPass);
+      this.finalPass.dispose();
+      this.bloom.dispose();
+      this.aberration.dispose();
+    }
+    this.bloom = new BloomEffect({
+      mipmapBlur: true, intensity: 1, radius: 0.72, levels: q.bloomLevels,
+      // Without HDR buffers nothing exceeds 1, so the threshold has to come down.
+      luminanceThreshold: this.hdr ? 1.05 : 0.82, luminanceSmoothing: 0.25, blendFunction: BlendFunction.ADD,
+    });
+    this.aberration = new ChromaticAberrationEffect({ offset: new THREE.Vector2(0.0009, 0.0006), radialModulation: true, modulationOffset: 0.25 });
+    const tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+    this.finalPass = q.aberration
+      ? new EffectPass(this.camera, this.aberration, this.bloom, tone, this.grade)
+      : new EffectPass(this.camera, this.bloom, tone, this.grade);
+    this.composer.addPass(this.finalPass);
+    this.resize();
+  }
+
+  setBloom(k: number) {
+    this.bloom.intensity = k;
+  }
+
+  resize() {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio) * this.dynamicScale);
+    this.renderer.setSize(w, h, true);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.reflection.configure(this.q.reflection, s.x, s.y);
+  }
+
+  /** Trade resolution for frame rate in small steps. */
+  adapt(fps: number) {
+    const next = fps < 42 ? Math.max(0.6, this.dynamicScale - 0.1) : fps > 57 ? Math.min(1, this.dynamicScale + 0.05) : this.dynamicScale;
+    if (Math.abs(next - this.dynamicScale) > 0.01) {
+      this.dynamicScale = next;
+      this.resize();
+    }
+  }
+
+  render(scene: THREE.Scene, dt: number, hideInMirror: THREE.Object3D[] = []) {
+    this.renderer.info.reset();
+    this.reflection.render(this.renderer, scene, this.camera, hideInMirror);
+    this.renderPass.mainScene = scene;
+    this.composer.render(dt);
+    this.drawCalls = this.renderer.info.render.calls;
+  }
+}

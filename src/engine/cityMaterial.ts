@@ -1,0 +1,140 @@
+import * as THREE from 'three';
+
+/**
+ * Lighting shared by every material in the city. Hundreds of street lamps are baked in one
+ * top-down light map, and the few moving lights (headlights, police strobes, the helicopter's
+ * searchlight) are evaluated here, so the cost per pixel stays the same however many lamps there are.
+ */
+export const POLICE_LIGHTS = 4;
+
+export const cityUniforms = {
+  uTime: { value: 0 },
+  uNight: { value: 1 },
+  uWet: { value: 1 },
+  uLampMap: { value: null as THREE.Texture | null },
+  uMapHalf: { value: 1000 },
+  uLampColor: { value: new THREE.Color('#ffc890') },
+  uHeadPos: { value: new THREE.Vector3() },
+  uHeadDir: { value: new THREE.Vector3(0, 0, 1) },
+  uHeadPower: { value: 0 },
+  uPolice: { value: Array.from({ length: POLICE_LIGHTS }, () => new THREE.Vector4(0, -99, 0, 0)) },
+  uPoliceColor: { value: Array.from({ length: POLICE_LIGHTS }, () => new THREE.Color()) },
+  /** xyz where the helicopter's beam meets the ground, w brightness. */
+  uSpot: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uHaze: { value: new THREE.Color() },
+  uHazeDensity: { value: 0.001 },
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  uSunHaze: { value: new THREE.Color() },
+  uNoise: { value: null as THREE.Texture | null },
+};
+
+const VERT_PARS = /* glsl */ `
+varying vec3 vCityPos;
+`;
+const VERT_MAIN = /* glsl */ `
+#include <project_vertex>
+vec4 cityPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  cityPos = instanceMatrix * cityPos;
+#endif
+vCityPos = (modelMatrix * cityPos).xyz;
+`;
+export const HAZE_GLSL = /* glsl */ `
+uniform vec3 uHaze;
+uniform float uHazeDensity;
+uniform vec3 uSunDir;
+uniform vec3 uSunHaze;
+vec3 applyHaze(vec3 color, vec3 pos) {
+  vec3 ray = pos - cameraPosition;
+  float dist = length(ray);
+  // Haze thins with height, so towers rise out of it.
+  float lift = exp(-max(pos.y, 0.0) * 0.006);
+  float f = 1.0 - exp(-dist * uHazeDensity * mix(0.45, 1.0, lift));
+  float toward = pow(max(dot(ray / max(dist, 0.001), uSunDir), 0.0), 8.0);
+  return mix(color, uHaze + uSunHaze * toward, f);
+}
+`;
+const FRAG_PARS = /* glsl */ `
+varying vec3 vCityPos;
+uniform float uTime;
+uniform float uNight;
+uniform float uWet;
+uniform sampler2D uLampMap;
+uniform sampler2D uNoise;
+uniform float uMapHalf;
+uniform vec3 uLampColor;
+uniform vec3 uHeadPos;
+uniform vec3 uHeadDir;
+uniform float uHeadPower;
+uniform vec4 uPolice[${POLICE_LIGHTS}];
+uniform vec3 uPoliceColor[${POLICE_LIGHTS}];
+uniform vec4 uSpot;
+${HAZE_GLSL}
+vec3 cityLight(vec3 p, vec3 n) {
+  vec2 uv = (p.xz + n.xz * 2.0) / (2.0 * uMapHalf) + 0.5;
+  float lamp = texture2D(uLampMap, uv).r;
+  lamp *= lamp * 4.6 * (0.45 + 0.55 * max(n.y, 0.0)) * exp(-max(p.y - 5.0, 0.0) * 0.2);
+  vec3 sum = uLampColor * lamp * uNight;
+  if (uHeadPower > 0.0) {
+    vec3 d = p - uHeadPos;
+    float r = length(d);
+    vec3 l = d / max(r, 0.01);
+    float cone = smoothstep(0.78, 0.985, dot(l, uHeadDir));
+    float ndl = max(dot(n, -l), 0.0);
+    // Real beams are aimed low; lift grazing light on the road so it reads from the chase camera.
+    sum += vec3(1.0, 0.95, 0.86) * uHeadPower * cone * (ndl + 0.10 * max(n.y, 0.0)) * 9.0 / (1.0 + 0.012 * r * r);
+  }
+  for (int i = 0; i < ${POLICE_LIGHTS}; i++) {
+    if (uPolice[i].w <= 0.0) continue;
+    vec3 d = uPolice[i].xyz - p;
+    float r2 = dot(d, d);
+    sum += uPoliceColor[i] * uPolice[i].w * (max(dot(n, d) / sqrt(r2 + 0.01), 0.0) * 0.8 + 0.2) / (1.0 + 0.05 * r2);
+  }
+  if (uSpot.w > 0.0) sum += vec3(0.85, 0.93, 1.0) * uSpot.w * smoothstep(8.0, 5.0, distance(p.xz, uSpot.xz)) * max(n.y, 0.15);
+  return sum;
+}
+`;
+
+export interface PatchOptions {
+  vertexPars?: string;
+  /** Runs before the position is projected; may change `transformed`. */
+  vertexMain?: string;
+  fragmentPars?: string;
+  /** Replaces the base colour step; `diffuseColor` is in scope. */
+  color?: string;
+  roughness?: string;
+  metalness?: string;
+  /** Runs after the view-space `normal` is known. */
+  normal?: string;
+  emissive?: string;
+  /** Runs on `outgoingLight` before haze. */
+  output?: string;
+  beginNormal?: string;
+  uniforms?: Record<string, THREE.IUniform>;
+  key: string;
+}
+
+/** Add the shared city lighting and haze, plus optional extra steps, to a standard material. */
+export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: PatchOptions): T {
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, cityUniforms, o.uniforms);
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\n${VERT_PARS}\n${o.vertexPars ?? ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vertexMain ?? ''}`)
+      .replace('#include <project_vertex>', VERT_MAIN);
+    if (o.beginNormal) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', o.beginNormal);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.roughness ?? ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.directDiffuse += diffuseColor.rgb * cityLight(vCityPos, inverseTransformDirection(normal, viewMatrix));`)
+      .replace('#include <opaque_fragment>', `${o.output ?? ''}\n#include <opaque_fragment>`)
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyHaze(gl_FragColor.rgb, vCityPos);');
+  };
+  mat.customProgramCacheKey = () => o.key;
+  return mat;
+}

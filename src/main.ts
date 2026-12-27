@@ -1,0 +1,397 @@
+import '@fontsource-variable/overpass';
+import './ui/style.css';
+import { registerSW } from 'virtual:pwa-register';
+import { GameAudio } from './audio/audio';
+import { CARS, CITIES, carById, cityById, QUALITY, type TimeId } from './config';
+import { CAMERA_NAMES } from './engine/cameraRig';
+import { cityUniforms } from './engine/cityMaterial';
+import { Pipeline } from './engine/pipeline';
+import { Game } from './game';
+import { InputManager } from './input/input';
+import { TILT_MESSAGES } from './input/tilt';
+import { isTouch, loadSettings, saveSettings, type Settings } from './settings';
+import { h, icon, toast } from './ui/dom';
+import { GarageUI } from './ui/garage';
+import { GarageScene } from './ui/garage3d';
+import { Hud } from './ui/hud';
+import { settingsPanel } from './ui/settingsPanel';
+import { hasCity, loadCity } from './world/osmLoader';
+import * as THREE from 'three';
+
+type State = 'garage' | 'loading' | 'driving' | 'paused' | 'busted';
+
+const settings = loadSettings();
+if (!hasCity(settings.city)) settings.city = CITIES.find((c) => hasCity(c.id))?.id ?? settings.city;
+const ui = document.getElementById('ui')!;
+const canvas = document.getElementById('view') as HTMLCanvasElement;
+const input = new InputManager();
+const audio = new GameAudio();
+audio.volume = settings.volume;
+
+let state: State = 'garage';
+let game: Game | null = null;
+let hud: Hud | null = null;
+let modal: { el: HTMLElement; tick?: () => void } | null = null;
+let slow = 1;
+
+let pipeline: Pipeline;
+try {
+  pipeline = new Pipeline(canvas);
+} catch (err) {
+  ui.append(h('div.fatal', {}, h('h2', {}, 'This browser cannot show the game'), h('p', {}, 'Tarmak needs WebGL 2. Update your browser, or turn on hardware acceleration in its settings.')));
+  throw err;
+}
+pipeline.setQuality(QUALITY[settings.quality]);
+const studio = new GarageScene(pipeline.renderer, pipeline.reflection);
+
+// ---- settings -----------------------------------------------------------------------------------
+
+/** Ask for tilt from inside a tap. Falls back to buttons, with a message, when it cannot work. */
+async function enableTilt(): Promise<boolean> {
+  const result = await input.tilt.enable();
+  if (result === 'ok') return true;
+  settings.steering = 'buttons';
+  applySetting('steering');
+  toast(TILT_MESSAGES[result]);
+  garageUI.refresh();
+  return false;
+}
+
+function applySetting(key: keyof Settings) {
+  switch (key) {
+    case 'steering':
+      input.mode = settings.steering;
+      input.touch.wheel = 0;
+      if (settings.steering !== 'tilt') input.tilt.disable();
+      hud?.setSteering(settings.steering);
+      break;
+    case 'sensitivity':
+      input.tilt.filter.sensitivity = settings.sensitivity;
+      break;
+    case 'quality':
+      pipeline.setQuality(QUALITY[settings.quality]);
+      game?.setQuality(settings.quality);
+      break;
+    case 'volume':
+      audio.setVolume(settings.volume);
+  }
+  saveSettings(settings);
+}
+input.mode = settings.steering;
+input.tilt.filter.sensitivity = settings.sensitivity;
+const hooks = { settings, input, enableTilt, changed: applySetting };
+
+// ---- garage -------------------------------------------------------------------------------------
+
+const garageUI = new GarageUI({
+  ...hooks,
+  onCar: () => {
+    showCar();
+    saveSettings(settings);
+  },
+  onCity: () => {
+    void showCity();
+    saveSettings(settings);
+  },
+  onDrive: () => void drive(),
+});
+
+function showCar() {
+  const c = carById(settings.car);
+  studio.setCar(c, settings.colors[c.id] ?? c.colors[0]);
+}
+async function showCity() {
+  const id = settings.city;
+  try {
+    const map = await loadCity(id);
+    if (settings.city === id) studio.setCity(map, cityById(id).american ? '#ffcf5a' : '#fff0cf');
+  } catch {
+    toast('That city map did not load. Check the connection and try again.');
+  }
+}
+
+function enterGarage() {
+  state = 'garage';
+  closeModal();
+  leaveGame();
+  studio.enter(pipeline.reflection);
+  pipeline.camera.far = 200;
+  pipeline.grade.set({ lift: [0, 0, 0.004], gamma: [1, 1, 1], gain: [1.03, 1.01, 1], contrast: 1.06, saturation: 1.06, vignette: 0.3 });
+  pipeline.grade.pulse(0);
+  pipeline.setBloom(0.55);
+  pipeline.volumetrics.shaftColor.setRGB(0, 0, 0);
+  showCar();
+  ui.replaceChildren(garageUI.el);
+  garageUI.refresh();
+}
+function leaveGame() {
+  input.enabled = false;
+  input.release();
+  audio.setActive(false);
+  audio.stopEngine();
+  game?.dispose();
+  game = null;
+  hud = null;
+  slow = 1;
+}
+
+let dragX: number | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (state === 'garage') dragX = e.clientX;
+});
+window.addEventListener('pointermove', (e) => {
+  if (dragX === null) return;
+  studio.drag(e.clientX - dragX);
+  dragX = e.clientX;
+});
+window.addEventListener('pointerup', () => {
+  dragX = null;
+  studio.release();
+});
+
+// ---- driving ------------------------------------------------------------------------------------
+
+/** Full screen and a screen lock make tilt steering usable; neither is essential. */
+function holdScreen() {
+  if (!isTouch()) return;
+  const root = document.documentElement;
+  if (!document.fullscreenElement && !matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches)
+    void root.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+  void navigator.wakeLock?.request('screen').catch(() => {});
+}
+
+async function drive() {
+  if (state === 'loading') return;
+  // Everything that needs the tap itself comes first, before anything asynchronous.
+  audio.unlock();
+  const tilt = settings.steering === 'tilt' ? enableTilt() : null;
+  holdScreen();
+  leaveGame();
+  state = 'loading';
+  closeModal();
+  const cfg = cityById(settings.city);
+  const bar = h('i');
+  const label = h('p', {}, 'Unfolding the map');
+  ui.replaceChildren(h('div.loading', {}, h('h2', {}, cfg.name), h('p.where', {}, cfg.district), h('div.bar', {}, bar), label));
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const map = await loadCity(settings.city);
+    bar.style.transform = 'scaleX(0.2)';
+    const car = carById(settings.car);
+    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0], settings.mode, settings.time, settings.quality, (f, text) => {
+      bar.style.transform = `scaleX(${f})`;
+      label.textContent = text;
+    });
+    await tilt;
+  } catch (err) {
+    console.error(err);
+    toast('The city could not be loaded. Please try again.');
+    enterGarage();
+    return;
+  }
+  game.rig.mode = settings.camera;
+  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits }, settings.mode === 'wanted');
+  hud.setSteering(settings.steering);
+  ui.replaceChildren(hud.el);
+  if (isTouch()) ui.append(rotateHint());
+  audio.unlock();
+  audio.startEngine(carById(settings.car));
+  audio.setActive(true);
+  input.tilt.recenter();
+  input.release();
+  input.enabled = true;
+  state = 'driving';
+  if (settings.mode === 'wanted') hud.flash('Heat 1: get moving', true, 2.6);
+  else if (!isTouch()) hud.flash('W A S D to drive, Space to drift', false, 3.5);
+}
+
+function rotateHint() {
+  const el = h('div.rotate', {}, h('p', {}, 'Turn your phone sideways for a wider view.'), h('button', { type: 'button', ariaLabel: 'Dismiss', onclick: () => el.remove() }, icon('close')));
+  setTimeout(() => el.remove(), 9000);
+  return el;
+}
+
+function nextCamera() {
+  if (!game) return;
+  settings.camera = game.rig.mode = (game.rig.mode + 1) % CAMERA_NAMES.length;
+  hud?.showCamera(game.rig.mode);
+  saveSettings(settings);
+}
+function nextTime() {
+  if (!game) return;
+  const order: TimeId[] = ['day', 'golden', 'night'];
+  settings.time = order[(order.indexOf(game.time) + 1) % 3];
+  game.setTime(settings.time);
+  hud?.showTime(settings.time);
+  saveSettings(settings);
+}
+function switchUnits() {
+  settings.units = settings.units === 'kmh' ? 'mph' : 'kmh';
+  saveSettings(settings);
+}
+
+// ---- pause and results --------------------------------------------------------------------------
+
+function closeModal() {
+  modal?.el.remove();
+  modal = null;
+}
+function openModal(el: HTMLElement, tick?: () => void) {
+  closeModal();
+  modal = { el, tick };
+  ui.append(el);
+  el.querySelector<HTMLElement>('button.primary')?.focus();
+}
+
+function pause() {
+  if (state === 'paused') return resume();
+  if (state !== 'driving') return;
+  state = 'paused';
+  input.enabled = false;
+  input.release();
+  audio.setActive(false);
+  const panel = settingsPanel(hooks);
+  openModal(h('div.modal', { role: 'dialog', ariaLabel: 'Paused', ariaModal: 'true' }, h('div.box', {},
+    h('h2', {}, 'Paused'),
+    h('div.actions', {},
+      h('button.primary', { type: 'button', onclick: resume }, 'Resume'),
+      h('button', { type: 'button', onclick: () => { game?.session.resetToRoad(); resume(); } }, 'Back to road'),
+      h('button', { type: 'button', onclick: enterGarage }, 'Quit to garage')),
+    panel.el)), panel.tick);
+}
+function resume() {
+  if (state !== 'paused') return;
+  closeModal();
+  state = 'driving';
+  audio.unlock();
+  audio.setActive(true);
+  input.enabled = true;
+}
+
+function showBusted() {
+  if (!game) return;
+  const st = game.session.stats;
+  const s = Math.floor(st.seconds);
+  const mph = settings.units === 'mph';
+  const row = (k: string, v: string) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
+  const toGarage = (tab: number) => () => {
+    enterGarage();
+    garageUI.el.querySelectorAll<HTMLButtonElement>('.tabs button')[tab].click();
+  };
+  openModal(h('div.modal.summary', { role: 'dialog', ariaLabel: 'Run summary', ariaModal: 'true' }, h('div.box', {},
+    h('h2', {}, 'Busted'),
+    h('dl', {},
+      row('Survival time', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`),
+      row('Peak heat level', String(st.peakHeat)),
+      row('Distance driven', mph ? `${(st.metres / 1609.34).toFixed(2)} mi` : `${(st.metres / 1000).toFixed(2)} km`)),
+    h('div.actions', {},
+      h('button.primary', { type: 'button', onclick: () => void drive() }, 'Retry'),
+      h('button', { type: 'button', onclick: toGarage(0) }, 'Change car'),
+      h('button', { type: 'button', onclick: toGarage(1) }, 'Change city')))));
+}
+
+input.onAction = (a) => {
+  if (a === 'pause') pause();
+  else if (state !== 'driving') return;
+  else if (a === 'camera') nextCamera();
+  else if (a === 'time') nextTime();
+  else if (a === 'units') switchUnits();
+  else if (a === 'reset') game?.session.resetToRoad();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause();
+});
+
+// ---- main loop ----------------------------------------------------------------------------------
+
+const RED = new THREE.Color(0.9, 0.03, 0.05);
+const BLUE = new THREE.Color(0.04, 0.16, 1);
+let last = performance.now();
+let bustedAt = 0;
+let fpsFrames = 0;
+let fpsTime = 0;
+let settle = 0;
+const auto = !new URLSearchParams(location.search).has('fixed');
+
+/** One frame. `real` is the elapsed wall-clock time in seconds. */
+function frame(real: number) {
+  if (state === 'garage') {
+    cityUniforms.uTime.value += real;
+    const portrait = window.innerWidth < window.innerHeight;
+    studio.update(real, pipeline.camera, portrait ? 0 : 0.09, portrait ? 0.07 : 0.1);
+    pipeline.render(studio.scene, real, [studio.floor]);
+    garageUI.tick();
+    return;
+  }
+  if (!game || !hud || state === 'loading') return;
+  if (state === 'paused') {
+    modal?.tick?.();
+    return;
+  }
+  const { session } = game;
+  slow = state === 'busted' ? Math.max(0.12, slow - real * 1.6) : 1;
+  const dt = real * slow;
+  game.update(dt, real, input.update(real));
+  for (const e of session.events) {
+    if (e.type === 'impact') audio.thud(e.strength);
+    else if (e.type === 'heat') {
+      audio.cue('heat');
+      hud.flash(`Heat ${e.level}`, true, 2.4);
+    } else {
+      state = 'busted';
+      bustedAt = performance.now();
+      input.enabled = false;
+      input.release();
+      audio.cue('busted');
+      hud.el.classList.add('over');
+      hud.flash('BUSTED', true, 3);
+    }
+  }
+  session.events.length = 0;
+  const p = session.busted.progress;
+  if (state === 'busted') {
+    const t = (performance.now() - bustedAt) / 1000;
+    pipeline.grade.pulse(0.55 + 0.35 * Math.sin(t * 9), Math.sin(t * 4.5) > 0 ? RED : BLUE);
+    if (t > 2.3 && !modal) showBusted();
+  } else pipeline.grade.pulse(p > 0.65 ? (p - 0.65) * 0.9 : 0, Math.sin(session.time * 11) > 0 ? RED : BLUE);
+  hud.update(real, session, settings.units);
+  const units = session.police.units.filter((u) => u.role !== 'block' || u.car.speed > 0).map((u) => ({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz, phase: u.phase }));
+  audio.update(session.player, game.car, cityUniforms.uWet.value > 0.6 ? 1 : 0, units, session.police.heli, session.time);
+  game.render(real);
+}
+
+function loop(now: number) {
+  requestAnimationFrame(loop);
+  const real = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  frame(real);
+  // Measure over two-second windows and adjust the resolution, but only while driving.
+  if (state === 'driving' && auto) {
+    fpsFrames++;
+    fpsTime += real;
+    settle += real;
+    if (fpsTime > 2) {
+      if (settle > 5) pipeline.adapt(fpsFrames / fpsTime);
+      fpsFrames = fpsTime = 0;
+    }
+  } else fpsFrames = fpsTime = settle = 0;
+}
+
+window.addEventListener('resize', () => pipeline.resize());
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  toast('The graphics driver stopped. Reloading.');
+  setTimeout(() => location.reload(), 1200);
+});
+// Older iOS versions still zoom on a pinch even when the viewport forbids it.
+for (const type of ['gesturestart', 'contextmenu', 'dblclick']) document.addEventListener(type, (e) => e.preventDefault());
+
+enterGarage();
+void showCity().then(() => garageUI.loadThumbs());
+requestAnimationFrame(loop);
+
+registerSW({ immediate: true });
+// "Active" means every map, font and script is in the cache, because precaching is part of installing.
+navigator.serviceWorker?.ready.then(() => garageUI.setOffline()).catch(() => {});
+
+if (import.meta.env.DEV) Object.assign(window, { tarmak: { studio, CARS, pipeline, settings, input, drive, frame, get game() { return game; }, get state() { return state; } } });
