@@ -1,3 +1,4 @@
+import credits from '../audio/sounds/credits.json';
 import type { InputManager } from '../input/input';
 import { TILT_DEADZONE, TILT_MAX } from '../input/tiltMath';
 import type { Settings } from '../settings';
@@ -10,6 +11,15 @@ export interface SettingsHooks {
   /** Called from the tap itself, so iOS can show its permission prompt. */
   enableTilt: () => Promise<boolean>;
   changed: (key: keyof Settings) => void;
+}
+
+/** Who recorded the sounds, as their licences ask. */
+function soundCredits() {
+  const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+  const licence = (url: string) => (url.includes('/zero/') ? 'CC0' : `CC BY ${url.match(/by\/([\d.]+)/)?.[1]}`);
+  return h('details.credits', {}, h('summary', {}, 'Sound credits'),
+    h('p.hint', {}, 'Recordings from Freesound, cut, filtered, looped and pitched for the game.'),
+    h('ul', {}, ...credits.map((c) => h('li', {}, link(c.url, c.title), ` by ${c.author}, `, link(c.licence, licence(c.licence))))));
 }
 
 /** Steering, calibration, graphics and sound. Used in the garage and on the pause screen. */
@@ -49,7 +59,7 @@ export function settingsPanel(o: SettingsHooks) {
     group('Graphics', segmented('Graphics quality', [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] as const, s.quality, (v) => { s.quality = v; o.changed('quality'); }).el,
       h('p.hint', {}, 'Resolution, reflections and light change at once. Street detail changes on the next drive.')),
     group('Speed units', segmented('Speed units', [['kmh', 'km/h'], ['mph', 'mph']] as const, s.units, (v) => { s.units = v; o.changed('units'); }).el),
-    group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); })),
+    group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); }), soundCredits()),
     group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['C', 'camera'], ['T', 'time of day'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
   );
   refresh();

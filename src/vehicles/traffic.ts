@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CityConfig } from '../config';
+import { Horn, threatens } from '../gameplay/horn';
 import { clamp, damp, makeRng, pick, wrapAngle } from '../util';
 import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city';
 import type { Body, Obb } from '../world/collision';
@@ -40,6 +41,7 @@ export class TrafficCar implements Body {
   next: { edge: GraphEdge; dir: 1 | -1 } | null = null;
   turn: Turn | null = null;
   cruise = 10;
+  readonly horn = new Horn();
 
   constructor(readonly model: ModelId, readonly color: THREE.Color, readonly phase: number) {
     const b = MODEL_BODY[model];
@@ -54,6 +56,8 @@ const LIMIT = { m: 20, p: 15, s: 13.5, t: 11, r: 8, w: 4 };
 /** Civilian cars that follow lanes, stop at red lights, keep their distance and react to crashes. */
 export class Traffic {
   readonly cars: TrafficCar[] = [];
+  /** Honks that started since the owner last emptied this list. */
+  readonly honks: { car: TrafficCar; long: boolean }[] = [];
   private graph: RoadGraph;
   private rng = makeRng(Date.now() & 0xffff);
   private at = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -145,7 +149,12 @@ export class Traffic {
         continue;
       }
       if (c.crashed >= 0) this.slideWreck(c, dt);
-      else this.drive(c, dt, time, player, others, sirens);
+      else {
+        this.drive(c, dt, time, player, others, sirens);
+        if (threatens(player, c)) c.horn.alarm(0.12 + c.phase * 0.3);
+      }
+      const honk = c.horn.update(dt);
+      if (honk) this.honks.push({ car: c, long: honk === 'long' });
     }
     this.spawnTimer -= dt;
     if (cars.length < this.count && this.spawnTimer <= 0) {

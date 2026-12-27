@@ -27,6 +27,7 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const input = new InputManager();
 const audio = new GameAudio();
 audio.volume = settings.volume;
+audio.preload();
 
 let state: State = 'garage';
 let game: Game | null = null;
@@ -333,7 +334,8 @@ function frame(real: number) {
   const dt = real * slow;
   game.update(dt, real, input.update(real));
   for (const e of session.events) {
-    if (e.type === 'impact') audio.thud(e.strength);
+    if (e.type === 'impact') audio.crash(e.strength);
+    else if (e.type === 'honk') audio.honk(e.car, e.long, session.player);
     else if (e.type === 'heat') {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);
@@ -355,8 +357,8 @@ function frame(real: number) {
     if (t > 2.3 && !modal) showBusted();
   } else pipeline.grade.pulse(p > 0.65 ? (p - 0.65) * 0.9 : 0, Math.sin(session.time * 11) > 0 ? RED : BLUE);
   hud.update(real, session, settings.units);
-  const units = session.police.units.filter((u) => u.role !== 'block' || u.car.speed > 0).map((u) => ({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz, phase: u.phase }));
-  audio.update(session.player, game.car, cityUniforms.uWet.value > 0.6 ? 1 : 0, units, session.police.heli, session.time);
+  const units = session.police.units.filter((u) => u.role !== 'block' || u.car.speed > 0).map((u) => ({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz }));
+  audio.update(session.player, game.car, cityUniforms.uWet.value > 0.6 ? 1 : 0, units, session.police.heli);
   game.render(real);
 }
 
