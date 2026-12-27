@@ -54,7 +54,7 @@ export class GarageUI {
         this.body,
         h('button.drive', { type: 'button', onclick: o.onDrive }, h('span', {}, 'Drive')),
       ),
-      h('footer', {}, h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'Map data © OpenStreetMap contributors')),
+      h('footer', {}, h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'Map data © OpenStreetMap contributors'), '\u00a0·\u00a0', h('a', { href: 'https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept', target: '_blank', rel: 'noopener' }, 'Vento: Car Concept © Darmstadt Graphics Group, CC BY 4.0, modified')),
     );
     this.show('car');
     this.refreshCar();

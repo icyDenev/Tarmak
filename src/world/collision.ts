@@ -45,7 +45,8 @@ export interface Contact {
   x: number;
   z: number;
 }
-const contact: Contact = { nx: 0, nz: 0, depth: 0, x: 0, z: 0 };
+/** Contact of the last `obbOverlap`, and so of the last `collideBodies` that returned a speed. */
+export const contact: Contact = { nx: 0, nz: 0, depth: 0, x: 0, z: 0 };
 
 /** Separating-axis overlap test. Returns a shared Contact object, or null. */
 export function obbOverlap(a: Obb, b: Obb): Contact | null {
@@ -163,6 +164,8 @@ export class CollisionWorld {
   private postGrid = new Map<number, number[]>();
   private stamp = new Map<number, number>();
   private tick = 0;
+  /** Where and how `resolve` last found its strongest contact. The normal points at the body. */
+  readonly last = { x: 0, z: 0, nx: 0, nz: 0, post: false };
 
   constructor(public half: number) {
     const h = half;
@@ -232,14 +235,17 @@ export class CollisionWorld {
     const r = b.hw;
     const reach = b.hl - r;
     let impact = 0;
-    const hit = (ox: number, oz: number, nx: number, nz: number, depth: number, soft: number) => {
+    const hit = (ox: number, oz: number, nx: number, nz: number, depth: number, soft: number, post: boolean) => {
       b.x += nx * depth;
       b.z += nz * depth;
       const vx = b.vx + b.yawRate * oz;
       const vz = b.vz - b.yawRate * ox;
       const vn = vx * nx + vz * nz;
       if (vn >= 0) return;
-      impact = Math.max(impact, -vn);
+      if (-vn > impact) {
+        impact = -vn;
+        Object.assign(this.last, { x: b.x + ox - nx * r, z: b.z + oz - nz * r, nx, nz, post });
+      }
       const inertia = (b.hl * b.hl + b.hw * b.hw) / 3;
       const t = oz * nx - ox * nz;
       const j = (-(1 + soft) * vn) / (1 + (t * t) / inertia);
@@ -266,13 +272,13 @@ export class CollisionWorld {
         const nx = px - dx * t;
         const nz = pz - dz * t;
         const d = Math.hypot(nx, nz);
-        if (d < r && d > 1e-6) hit(ox, oz, nx / d, nz / d, r - d, 0.15);
+        if (d < r && d > 1e-6) hit(ox, oz, nx / d, nz / d, r - d, 0.15, false);
       }, (i) => {
         const nx = b.x + ox - this.posts[i];
         const nz = b.z + oz - this.posts[i + 1];
         const d = Math.hypot(nx, nz);
         const rr = r + this.posts[i + 2];
-        if (d < rr && d > 1e-6) hit(ox, oz, nx / d, nz / d, rr - d, 0.05);
+        if (d < rr && d > 1e-6) hit(ox, oz, nx / d, nz / d, rr - d, 0.05, true);
       });
     }
     // Hard guarantee: nobody leaves the district.

@@ -2,7 +2,7 @@
 
 A 3D city driving game for phones that installs as a web app and works in Airplane Mode. You drive real streets in Miami, New York, Sofia and Varna, either freely or with the police after you.
 
-Built with Vite, TypeScript, Three.js (WebGL2), `postprocessing` and `vite-plugin-pwa`. Cars, textures and sounds are all generated in code. The maps are real OpenStreetMap data stored in this repository.
+Built with Vite, TypeScript, Three.js (WebGL2), `postprocessing` and `vite-plugin-pwa`. Textures, sounds and most cars are generated in code; the Vento is a 3D model (see [Credits](#credits)). The maps are real OpenStreetMap data stored in this repository.
 
 ## Run it
 
@@ -25,7 +25,7 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | `Space` | Handbrake |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
-| `R` | Back to the road |
+| `R` | Back to the road, repaired |
 | `Esc` | Pause |
 
 ## Put it online
@@ -63,13 +63,23 @@ Where OpenStreetMap has no building height, the game estimates one. The ground i
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Keep that credit visible if you publish the game.
 
+## Crash damage
+
+Hits dent the bodywork where they land: a pole leaves a notch, a wall flattens the whole nose. Glass and lamps crack or fall out, panels work loose and tear off, and wheels bend. Bent wheels pull to one side and cost some power, but the car always stays drivable. "Back to road" repairs it. The model lives in `src/vehicles/damage.ts`.
+
+## Credits
+
+The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one in the garage, if you publish the game.
+
+To rebuild `src/vehicles/models/vento.glb`, run `scripts/cars/convert_concept.py` (needs `pip install bpy`) and then `scripts/cars/compress.mjs`. Each file explains its own use.
+
 ## Where things are
 
 | Folder | Contents |
 | --- | --- |
 | `src/engine` | Renderer, post-processing, reflections, light cones, instancing |
 | `src/world` | Map loader, road graph, buildings, textures |
-| `src/vehicles` | Physics, car builder, traffic, police |
+| `src/vehicles` | Physics, car models and damage, traffic, police |
 | `src/gameplay` | Modes, heat levels, busted meter |
 | `src/input` | Tilt, touch and keyboard, merged into one input |
 | `src/audio` | Synthesised engine, tyres, crashes and sirens |

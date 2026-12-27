@@ -98,7 +98,7 @@ const garageUI = new GarageUI({
 
 function showCar() {
   const c = carById(settings.car);
-  studio.setCar(c, settings.colors[c.id] ?? c.colors[0]);
+  studio.setCar(c, settings.colors[c.id] ?? c.colors[0]).catch(() => toast('That car did not load. Check the connection and try again.'));
 }
 async function showCity() {
   const id = settings.city;
