@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { groundAt } from '../world/terrain';
+import { GROUND_LIFT } from '../world/ground';
 import { makeSoftDot } from '../world/textures';
 import { cityUniforms, HAZE_GLSL } from './cityMaterial';
 import type { Vehicle } from '../vehicles/physics';
@@ -22,7 +24,7 @@ export class TyreMarks {
     g.setIndex(idx);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
-      vertexShader: 'attribute float aA; varying float vA; void main() { vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      vertexShader: `attribute float aA; varying float vA; void main() { vA = aA; vec4 v = modelViewMatrix * vec4(position, 1.0); v.xyz *= ${GROUND_LIFT}; gl_Position = projectionMatrix * v; }`,
       fragmentShader: 'varying float vA; void main() { gl_FragColor = vec4(vec3(0.006), vA); }',
     }));
     this.mesh.frustumCulled = false;
@@ -52,7 +54,8 @@ export class TyreMarks {
         const nx = (-dz / d) * w, nz = (dx / d) * w;
         const i = this.head;
         this.head = (this.head + 1) % MARKS;
-        this.pos.set([l[0] - nx, 0.012, l[1] - nz, l[0] + nx, 0.012, l[1] + nz, x - nx, 0.012, z - nz, x + nx, 0.012, z + nz], i * 12);
+        [[l[0] - nx, l[1] - nz], [l[0] + nx, l[1] + nz], [x - nx, z - nz], [x + nx, z + nz]].forEach(([px, pz], k) =>
+          this.pos.set([px, groundAt(px, pz) + 0.012, pz], i * 12 + k * 3));
         this.alpha.fill(0.25 + 0.5 * v.skid, i * 4, i * 4 + 4);
         this.mesh.geometry.getAttribute('position').needsUpdate = true;
         this.mesh.geometry.getAttribute('aA').needsUpdate = true;
@@ -103,7 +106,7 @@ export class Particles {
   private spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, kind: number) {
     const i = this.head;
     this.head = (this.head + 1) % PUFFS;
-    this.pos.set([x, y, z], i * 3);
+    this.pos.set([x, groundAt(x, z) + y, z], i * 3);
     this.vel.set([vx, vy, vz], i * 3);
     this.life[i] = this.span[i] = life;
     this.kind[i] = kind;
@@ -134,7 +137,7 @@ export class Particles {
       const spark = this.kind[i] === 1;
       if (spark) this.vel[i * 3 + 1] -= 11 * dt;
       for (let a = 0; a < 3; a++) this.pos[i * 3 + a] += this.vel[i * 3 + a] * dt;
-      this.pos[i * 3 + 1] = Math.max(0.03, this.pos[i * 3 + 1]);
+      this.pos[i * 3 + 1] = Math.max(groundAt(this.pos[i * 3], this.pos[i * 3 + 2]) + 0.03, this.pos[i * 3 + 1]);
       this.info.set(spark ? [0.07, 1 - k, 1, 1] : [0.5 + k * (wet > 0.5 ? 1.3 : 2.4), (1 - k) * (wet > 0.5 ? 0.13 : 0.3), wet > 0.5 ? 0.6 : 0.75, 0], i * 4);
     }
     this.points.geometry.getAttribute('position').needsUpdate = true;

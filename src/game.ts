@@ -16,6 +16,7 @@ import { Fleet, type ModelId } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
 import { City } from './world/city';
+import { groundAt, groundNormal } from './world/terrain';
 import type { CityMap } from './world/osmLoader';
 import { makePropMaterial, part } from './world/propModels';
 
@@ -182,8 +183,10 @@ export class Game {
     const range = 95;
     const texel = (range * 2) / Math.max(1, this.shadowSize);
     const sx = Math.round((v.x + Math.sin(v.yaw) * 45) / texel) * texel, sz = Math.round((v.z + Math.cos(v.yaw) * 45) / texel) * texel;
-    this.sun.target.position.set(sx, 0, sz);
-    this.sun.position.set(sx, 0, sz).addScaledVector(cityUniforms.uSunDir.value, 420);
+    // Heights snap as well, in steps coarse enough not to shimmer.
+    const sy = Math.round(groundAt(v.x, v.z) / 4) * 4;
+    this.sun.target.position.set(sx, sy, sz);
+    this.sun.position.set(sx, sy, sz).addScaledVector(cityUniforms.uSunDir.value, 420);
     const sc = this.sun.shadow.camera;
     if (sc.right !== range) {
       sc.left = sc.bottom = -range;
@@ -202,9 +205,10 @@ export class Game {
       if (e.type === 'wheel') continue;
       const at = e.type === 'glass' ? e.at : damage.model.parts[PARTS.indexOf(e.id)].center;
       const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
-      if (e.type === 'panel') this.shards.burst(x, at.y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
-      else if (e.id === 'windshield') this.shards.burst(x, at.y, z, v.vx, v.vz, 8, 'glass');
-      else this.shards.burst(x, at.y, z, v.vx, v.vz, e.id.startsWith('tail') ? 10 : e.id.startsWith('head') ? 12 : 34, e.id.startsWith('tail') ? 'red' : 'glass');
+      const y = groundAt(x, z) + at.y;
+      if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
+      else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
+      else this.shards.burst(x, y, z, v.vx, v.vz, e.id.startsWith('tail') ? 10 : e.id.startsWith('head') ? 12 : 34, e.id.startsWith('tail') ? 'red' : 'glass');
     }
     damage.events.length = 0;
   }
@@ -223,13 +227,13 @@ export class Game {
       }
       const t = (time * 2.1 + e.u.phase) % 1;
       const quick = (t * 6) % 1 > 0.35 ? 1 : 0.25;
-      slot.set(e.u.car.x, 1.9, e.u.car.z, 1.9 * quick * (0.35 + 0.65 * cityUniforms.uNight.value));
+      slot.set(e.u.car.x, groundAt(e.u.car.x, e.u.car.z) + 1.9, e.u.car.z, 1.9 * quick * (0.35 + 0.65 * cityUniforms.uNight.value));
       cityUniforms.uPoliceColor.value[i].copy(t < 0.5 ? RED : BLUE);
     }
     for (const { u, d } of near.slice(0, 10)) {
       if (d > 160) break;
       const a = time * 7.5 + u.phase * 6.28;
-      const y = u.suv ? 1.95 : 1.62;
+      const y = groundAt(u.car.x, u.car.z) + (u.suv ? 1.95 : 1.62);
       for (const k of [0, 1]) {
         const b = a + k * Math.PI;
         this.v.set(u.car.x, y, u.car.z);
@@ -248,13 +252,14 @@ export class Game {
     cityUniforms.uSpot.value.w = 0;
     this.spotCone.count = 0;
     if (!h.active) return;
-    this.heli.position.set(h.x, h.y, h.z);
+    const hy = h.y + groundAt(h.x, h.z);
+    this.heli.position.set(h.x, hy, h.z);
     this.heli.rotation.set(h.tilt, h.yaw, 0, 'YXZ');
     this.rotor.rotation.y += dt * 27;
     const k = 0.25 + 0.75 * cityUniforms.uNight.value;
     cityUniforms.uSpot.value.set(h.spotX, 0, h.spotZ, 2.6 * k);
-    this.v.set(h.x, h.y - 1.3, h.z);
-    this.d.set(h.spotX - h.x, -h.y + 1.3, h.spotZ - h.z);
+    this.v.set(h.x, hy - 1.3, h.z);
+    this.d.set(h.spotX - h.x, groundAt(h.spotX, h.spotZ) - hy + 1.3, h.spotZ - h.z);
     const len = this.d.length();
     setCone(this.spotCone, 0, this.v, this.d.normalize(), len * 1.25, 7 * 1.25, SPOT, 0.55 * k);
     this.spotCone.count = 1;
@@ -264,7 +269,14 @@ export class Game {
 
   render(dt: number) {
     const cam = this.pipeline.camera.position;
-    this.pipeline.reflection.idle = cityUniforms.uWet.value < 0.2 && !this.city.nearWater(cam.x, cam.z, 240);
+    const { reflection } = this.pipeline;
+    const v = this.session.player;
+    const wetRoad = cityUniforms.uWet.value >= 0.2;
+    const water = wetRoad ? null : this.city.nearWater(cam.x, cam.z, 240);
+    reflection.idle = !wetRoad && water === null;
+    // A wet street mirrors along its own slope; on dry days the only mirror is the water.
+    if (wetRoad) reflection.setMirror(this.v.set(v.x, groundAt(v.x, v.z), v.z), groundNormal(v.x, v.z, this.d));
+    else if (water !== null) reflection.setMirror(this.v.set(0, water, 0), this.d.set(0, 1, 0));
     // On dry days only open water mirrors, and traffic is never close enough to show in it.
     const unseen = [this.city.ground, this.marks.mesh];
     this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...unseen, this.fleet.group] : unseen);
