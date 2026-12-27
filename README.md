@@ -59,6 +59,8 @@ You are being busted while a police car is within 5 ft (1.524 m, bodywork to bod
 
 Each has a `.terrain.json` beside it with the height of the ground. They live in `src/world/cities/` and each covers about 2 × 2 km. The game never contacts a map server. To refresh them, run `npm run maps:fetch`, or `npm run maps:fetch -- varna` for one. The "Bake maps" GitHub Actions workflow does the same.
 
+Trees, park paths, walls, pools, fountains and shops stand where OpenStreetMap has them. Real shop names never reach the game: `scripts/osm/parody.mjs` swaps them for invented ones while baking. `src/world/landmarks.ts` adds the finishing touches to Bryant Park, the library behind it and the Festival Complex in Varna.
+
 Where OpenStreetMap has no building height, the game estimates one. The ground follows real elevation data, smoothed a little along the streets so a coarse survey does not put bumps in the road. The blocks beyond the edge of each district are scenery.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Keep that credit visible if you publish the game.

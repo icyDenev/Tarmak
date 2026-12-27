@@ -65,7 +65,7 @@ const BRANDS = [
   // Pharmacies and chemists
   [/^cvs/i, 'CVEE YES', '#a81e26', '#ffffff'],
   [/^duane reade/i, 'DRAIN READ', '#1c3f7c', '#ffffff'],
-  [/^walgreens/i, 'WALLGREENS & CO', '#b0202e', '#ffffff'],
+  [/^walgreens/i, 'WALLFLOWERS', '#b0202e', '#ffffff'],
   [/^sopharmacy/i, 'СОФАРМАСИЯ', '#1c7a4c', '#ffffff'],
   [/^марешки/i, 'НАРЕШКИ', '#1f7a35', '#ffffff'],
   [/^фрамар/i, 'ФРАМБОАЗ', '#1b6c8c', '#ffffff'],
@@ -118,9 +118,9 @@ const BRANDS = [
 
 const GENERIC = {
   en: {
-    book: ['PAGE ONE BOOKS', 'DOG-EAR BOOKS'], cafe: ['GRIND HOUSE', 'SECOND CUP', 'BEAN COUNTER', 'SLOW DRIP', 'CORNER COFFEE'], bar: ['THE LAST ROUND', 'LOW GEAR', 'THE BRASS TAP', 'NIGHTCAP', 'THE CROOKED PINT'],
+    book: ['PAGE ZERO BOOKS', 'DOG-EAR BOOKS'], cafe: ['GRIND HOUSE', 'THIRD CUP', 'BEAN COUNTER', 'SLOW DRIP', 'CORNER COFFEE'], bar: ['THE LAST ROUND', 'LOW GEAR', 'THE BRASS TAP', 'NIGHTCAP', 'THE CROOKED PINT'],
     food: ['NOODLE BAR', 'TRATTORIA', 'BLUE PLATE', 'THE GRILL', 'SUSHI', 'TAQUERIA', 'BISTRO', 'RAMEN', 'STEAKHOUSE', 'OYSTER BAR', 'THAI KITCHEN'], fast: ['PIZZA', 'BAGELS', 'DELI', 'BURGERS', 'HOT CHICKEN', 'TACOS', 'SALAD DAYS'],
-    pharmacy: ['PHARMACY', 'DRUGSTORE'], bank: ['CORNER SAVINGS', 'CREDIT UNION'], hotel: ['HOTEL METRO', 'THE ALBION', 'PALM COURT', 'HOTEL MERIDIAN', 'THE LANGFORD'], show: ['THEATRE', 'CINEMA'], museum: ['MUSEUM', 'GALLERY'],
+    pharmacy: ['PHARMACY', 'DRUGSTORE'], bank: ['CORNER SAVINGS', 'CREDIT UNION'], hotel: ['HOTEL ROTUNDA', 'THE GULLWING', 'PALM & TIDE', 'HOTEL ALMANAC', 'THE LANGFIELD'], show: ['THEATRE', 'CINEMA'], museum: ['MUSEUM', 'GALLERY'],
     clothes: ['THREADBARE', 'LOOSE FIT', 'HEM & HAW', 'BUTTON UP', 'WARDROBE', 'STITCH'], beauty: ['SALON', 'BARBER', 'NAILS', 'THE FRINGE'], grocery: ['MARKET', 'GROCERY', 'DELI & MARKET', 'FRESH CORNER'], bakery: ['BAKERY', 'CRUMBS', 'SWEET TOOTH'],
     jewelry: ['CARAT', 'JEWELER', 'TIMEPIECE'], phone: ['PHONE REPAIR', 'ELECTRONICS'], wine: ['WINE & LIQUOR', 'CORKED'], flowers: ['FLOWERS'], optician: ['EYE LEVEL'], home: ['HARDWARE', 'HOME GOODS', 'FURNITURE'], other: ['GIFTS', 'SOUVENIRS', 'NEWS', 'SMOKE SHOP', 'DRY CLEANING', 'TAILOR', 'PRINT SHOP'],
   },
