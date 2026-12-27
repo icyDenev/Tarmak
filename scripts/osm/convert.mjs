@@ -38,6 +38,14 @@ way[place=square];relation[type=multipolygon][place=square];
 way[natural=coastline];way[natural=water];relation[type=multipolygon][natural=water];
 way[waterway=riverbank];
 );out geom;`,
+    detail: `[out:json][timeout:180][bbox:${box(500)}];(
+node[natural=tree];way[natural=tree_row];
+way[barrier~"^(retaining_wall|city_wall|wall|hedge)$"];way[natural=cliff];way[highway=steps];
+way[leisure=swimming_pool];nwr[leisure=sports_centre];
+nwr[shop][name];nwr[amenity~"^(restaurant|cafe|bar|pub|fast_food|pharmacy|bank|theatre|cinema|ice_cream)$"][name];nwr[tourism~"^(hotel|hostel|museum|artwork)$"];
+nwr[amenity=fountain];nwr[historic~"^(monument|memorial)$"];
+way[highway~"^(footway|path|cycleway)$"];
+);out geom;`,
   };
 }
 

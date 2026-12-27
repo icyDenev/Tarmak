@@ -8,6 +8,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { CITIES } from './osm/cities.mjs';
+import { downloadElevation } from './osm/elevation.mjs';
 import { convert, overpassQueries } from './osm/convert.mjs';
 
 const ENDPOINTS = (process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : [
@@ -43,15 +44,15 @@ async function overpass(query) {
   throw last;
 }
 
-async function cached(name, query) {
+async function cached(name, query, download = overpass) {
   const file = `${CACHE}${name}.json`;
   try {
     const hit = JSON.parse(await readFile(file, 'utf8'));
-    if (hit.query === query) return hit.data;
+    if (JSON.stringify(hit.query) === JSON.stringify(query)) return hit.data;
   } catch {
     // Not downloaded yet.
   }
-  const data = await overpass(query);
+  const data = await download(query);
   await writeFile(file, JSON.stringify({ query, data }));
   await wait(5000); // one request at a time, with a pause: these are shared community servers
   return data;
@@ -65,7 +66,10 @@ for (const city of CITIES.filter((c) => !only.length || only.includes(c.id))) {
   const q = overpassQueries(city);
   const district = await cached(`${city.id}-district`, q.district);
   const water = await cached(`${city.id}-water`, q.water);
+  const detail = await cached(`${city.id}-detail`, q.detail);
+  const elevation = await cached(`${city.id}-elevation`, { center: city.center, source: city.elevation, v: 1 }, () => downloadElevation(city));
   const geo = convert(city, district, water);
+  console.log(`  ${detail.elements.length} details, elevation ${elevation.ground.w} x ${elevation.ground.h}`);
   const count = (t) => geo.features.filter((f) => f.properties.t === t).length;
   if (count('road') < 50 || count('building') < 100) throw new Error(`${city.id}: the download looks incomplete`);
   const text = JSON.stringify(geo);

@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --ignore-scripts
       - uses: actions/cache/restore@v4
         with:
           path: .osm-cache
@@ -29,6 +30,13 @@ jobs:
         with:
           path: .osm-cache
           key: osm-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raw-map-data
+          path: .osm-cache
+          include-hidden-files: true
+          retention-days: 5
       - name: Commit the maps
         run: |
           git config user.name "github-actions[bot]"
