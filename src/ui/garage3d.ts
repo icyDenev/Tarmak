@@ -4,6 +4,7 @@ import { flatTerrain, useTerrain } from '../world/terrain';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
 import type { CityMap } from '../world/osmLoader';
+import { getCarModel } from '../vehicles/carFormat';
 import { PlayerCar } from '../vehicles/playerCar';
 import { drawCityMap } from './mapDrawing';
 import { makeNoiseTexture } from '../world/textures';
@@ -115,13 +116,19 @@ export class GarageScene {
     for (const p of u.uPolice.value) p.w = 0;
   }
 
-  setCar(cfg: CarConfig, color: string) {
+  private wanted = '';
+
+  /** Shows the car as soon as its model is ready; a later choice wins. */
+  async setCar(cfg: CarConfig, color: string) {
+    this.wanted = cfg.id + color;
     if (this.car?.config === cfg) {
       this.car.setColor(color);
       return;
     }
+    const model = await getCarModel(cfg);
+    if (this.wanted !== cfg.id + color) return;
     this.car?.dispose();
-    this.car = new PlayerCar(cfg, color);
+    this.car = new PlayerCar(cfg, model, color);
     this.car.pose(0.4, 0.38, 0, 0, 0);
     this.car.setLights(1, false);
     this.scene.add(this.car.root);

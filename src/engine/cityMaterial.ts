@@ -102,6 +102,14 @@ vec3 cityLight(vec3 p, vec3 n) {
 }
 `;
 
+const OCCLUSION = /* glsl */ `
+  float bakedAo = AO;
+  reflectedLight.indirectDiffuse *= bakedAo;
+  reflectedLight.indirectSpecular *= bakedAo * bakedAo;
+  #ifdef USE_CLEARCOAT
+    clearcoatSpecularIndirect *= bakedAo;
+  #endif`;
+
 export interface PatchOptions {
   vertexPars?: string;
   /** Runs before the position is projected; may change `transformed`. */
@@ -116,6 +124,10 @@ export interface PatchOptions {
   /** Runs after the view-space `normal` is known. */
   normal?: string;
   emissive?: string;
+  /** Runs once the physical `material` is set up, e.g. to vary the clearcoat. */
+  physical?: string;
+  /** GLSL expression for baked ambient occlusion, 0..1. */
+  occlusion?: string;
   /** Runs on `outgoingLight` before haze. */
   output?: string;
   beginNormal?: string;
@@ -140,7 +152,9 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        reflectedLight.directDiffuse += diffuseColor.rgb * cityLight(vCityPos, inverseTransformDirection(normal, viewMatrix));`)
+        reflectedLight.directDiffuse += ${o.occlusion ? 'material.diffuseColor' : 'diffuseColor.rgb'} * cityLight(vCityPos, inverseTransformDirection(normal, viewMatrix))${o.occlusion ? ` * (${o.occlusion})` : ''};`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${o.physical ?? ''}`)
+      .replace('#include <aomap_fragment>', o.occlusion ? OCCLUSION.replace('AO', o.occlusion) : '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', `${o.output ?? ''}\n#include <opaque_fragment>`)
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyHaze(gl_FragColor.rgb, vCityPos);');
   };

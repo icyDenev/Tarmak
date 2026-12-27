@@ -57,7 +57,8 @@ export class GarageUI {
       h('footer', {}, h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'Map data © OpenStreetMap contributors'),
         ' · ',
         h('a', { href: 'https://doi.org/10.5281/zenodo.18887460', target: '_blank', rel: 'noopener' }, 'Terrain: GEDTM30 © OpenGeoHub, CC BY 4.0'),
-        ', USGS 3DEP',
+        ', USGS 3DEP · ',
+        h('a', { href: 'https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept', target: '_blank', rel: 'noopener' }, 'Vento: Car Concept © Darmstadt Graphics Group, CC BY 4.0, modified'),
       ),
     );
     this.show('car');

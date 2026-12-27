@@ -60,6 +60,8 @@ export class Vehicle implements Body {
   pitch = 0;
   roll = 0;
   heave = 0;
+  /** What crash damage does to the driving: a steady pull (steering, -1..1) and a share of the power. */
+  handicap = { pull: 0, power: 1 };
   private pitchV = 0;
   private rollV = 0;
   private lastForward = 0;
@@ -111,7 +113,7 @@ export class Vehicle implements Body {
       const k = clamp(vf / top, 0, 1);
       drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
       if (this.shift > 0) drive *= 0.25;
-      drive *= throttle;
+      drive *= throttle * this.handicap.power;
     }
     let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
     if (this.braking) decel += spec.brake * (input.handbrake && brake < 0.05 ? 0.42 : brake);
@@ -124,7 +126,7 @@ export class Vehicle implements Body {
 
     // Steering: less lock at speed, quick to respond.
     const lock = lerp(0.62, 0.085, clamp(abs / 52, 0, 1) ** 0.62);
-    this.steerAngle = damp(this.steerAngle, clamp(input.steer, -1, 1) * lock, 13, dt);
+    this.steerAngle = damp(this.steerAngle, clamp(input.steer + this.handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
     const slide = input.handbrake && abs > 4 ? 1 : 0;
     const power = clamp((throttle - 0.6) / 0.4, 0, 1) * spec.drift * clamp(Math.abs(input.steer) * 1.4 - 0.4, 0, 1) * clamp(abs / 12, 0, 1);
     const grip = spec.grip * G;

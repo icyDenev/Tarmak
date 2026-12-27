@@ -182,9 +182,9 @@ export const CARS: CarConfig[] = [
     topKmh: 325, accel: 10.8, brake: 13.5, grip: 1.36, drift: 0.35, mass: 1390, redline: 8600, cylinders: 10, gears: 7,
     colors: ['#e8c500', '#c5121b', '#0c8f6a', '#f4f5f6', '#5b2bb5', '#111317'],
     body: {
-      length: 4.52, width: 1.98, height: 1.17, wheelbase: 2.66, wheelRadius: 0.355, ground: 0.13,
+      length: 4.5, width: 2.08, height: 1.18, wheelbase: 2.88, wheelRadius: 0.395, ground: 0.1,
       profile: [[-1, 0.8, 0.83, 0.88], [-0.93, 0.88, 0.94, 0.97], [-0.6, 0.88, 1.0, 1], [-0.25, 0.8, 0.95, 0.97], [0.05, 0.7, 0.82, 0.94], [0.4, 0.81, 0.77, 0.985], [0.68, 0.82, 0.7, 0.99], [0.92, 0.6, 0.58, 0.95], [1, 0.46, 0.49, 0.86]],
-      belt: { z0: -1.35, z1: 1.2, w: 0.78, y: 0.74 }, roof: { z0: -0.5, z1: 0.2, w: 0.52 }, spoiler: 'wing', spokes: 7,
+      belt: { z0: -1.9, z1: 1.35, w: 0.8, y: 0.8 }, roof: { z0: -0.5, z1: 0.2, w: 0.52 }, spoiler: 'none', spokes: 7,
     },
   },
   {

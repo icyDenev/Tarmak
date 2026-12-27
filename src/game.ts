@@ -4,12 +4,14 @@ import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type Q
 import { CameraRig } from './engine/cameraRig';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
 import { makeRain, Particles, TyreMarks } from './engine/effects';
+import { Shards } from './engine/shards';
 import type { Pipeline } from './engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from './engine/sky';
 import { NO_REFLECT } from './engine/reflection';
 import { makeConeMesh, setCone } from './engine/volumetrics';
 import { Session } from './gameplay/session';
 import { makeRng, pick } from './util';
+import { getCarModel, PARTS } from './vehicles/carFormat';
 import { Fleet, type ModelId } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
@@ -34,6 +36,7 @@ export class Game {
   private fleet!: Fleet;
   private marks!: TyreMarks;
   private particles!: Particles;
+  private shards!: Shards;
   private rain: THREE.LineSegments | null = null;
   private sky = makeSky();
   private sun = new THREE.DirectionalLight();
@@ -78,12 +81,14 @@ export class Game {
     g.scene.add(g.city.group);
     progress(0.7, 'Parking the traffic');
     await nextFrame();
-    g.session = new Session(g.city, cityConfig, car, mode, q);
+    const model = await getCarModel(car);
+    g.session = new Session(g.city, cityConfig, car, model, mode, q);
     g.fleet = new Fleet();
-    g.playerCar = new PlayerCar(car, color);
+    g.playerCar = new PlayerCar(car, model, color);
     g.marks = new TyreMarks();
     g.particles = new Particles();
-    g.scene.add(g.fleet.group, g.playerCar.root, g.marks.mesh, g.particles.points);
+    g.shards = new Shards();
+    g.scene.add(g.shards.mesh, g.fleet.group, g.playerCar.root, g.marks.mesh, g.particles.points);
     if (q.rain) {
       g.rain = makeRain(q.rain);
       g.rain.layers.set(NO_REFLECT);
@@ -148,7 +153,9 @@ export class Game {
         if (e.strength > 4) this.particles.sparks(e.x, e.z, e.strength);
       }
 
-    this.playerCar.update(v, dt, night);
+    this.scatter();
+    this.playerCar.update(v, dt, night, session.damage, city.world);
+    this.shards.update(dt);
     this.rig.update(dt, real, v, car.body, city.world, session.busted.busted);
     const inside = this.rig.mode !== 0 && !session.busted.busted;
     this.playerCar.root.visible = !inside;
@@ -188,6 +195,22 @@ export class Game {
       sc.far = 800;
       sc.updateProjectionMatrix();
     }
+  }
+
+  /** Glass, lens and trim fragments for whatever broke this frame. */
+  private scatter() {
+    const { damage, player: v } = this.session;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
+    for (const e of damage.events) {
+      if (e.type === 'wheel') continue;
+      const at = e.type === 'glass' ? e.at : damage.model.parts[PARTS.indexOf(e.id)].center;
+      const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
+      const y = groundAt(x, z) + at.y;
+      if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
+      else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
+      else this.shards.burst(x, y, z, v.vx, v.vz, e.id.startsWith('tail') ? 10 : e.id.startsWith('head') ? 12 : 34, e.id.startsWith('tail') ? 'red' : 'glass');
+    }
+    damage.events.length = 0;
   }
 
   private updatePoliceLights(time: number) {
@@ -266,6 +289,7 @@ export class Game {
     this.playerCar.dispose();
     this.marks.dispose();
     this.particles.dispose();
+    this.shards.dispose();
     this.rain?.geometry.dispose();
     (this.rain?.material as THREE.Material | undefined)?.dispose();
     for (const m of [this.policeCones, this.spotCone]) {
