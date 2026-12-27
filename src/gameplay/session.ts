@@ -5,9 +5,10 @@ import { Police } from '../vehicles/police';
 import type { CarModel } from '../vehicles/carFormat';
 import { CarDamage, type HitKind } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
-import { Traffic } from '../vehicles/traffic';
+import { bruise, type Bruises } from '../vehicles/bruises';
+import { Traffic, type TrafficCar } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { collideBodies, contact, obbDistance, type WallHit } from '../world/collision';
+import { type Body, collideBodies, contact, obbDistance, type WallHit } from '../world/collision';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
@@ -135,7 +136,10 @@ export class Session {
       const l = city.world.last;
       this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall', l.wall);
     }
-    for (const c of cops) city.world.resolve(c);
+    for (const c of cops) {
+      const v = city.world.resolve(c);
+      if (v > 2) bruise(this.bruisesOf(c), c, city.world.last.x, city.world.last.z, v);
+    }
     for (const i of city.world.woken) {
       const p = city.parked[i];
       if (p.gone) continue;
@@ -148,18 +152,30 @@ export class Session {
     for (const c of cops) {
       const v = collideBodies(player, c);
       if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
+      bruise(this.bruisesOf(c), c, contact.x, contact.z, v);
     }
-    for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) collideBodies(cops[i], cops[j]);
+    for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) this.bump(cops[i], cops[j]);
     for (const t of cars) {
       const v = collideBodies(player, t);
       if (v > 0.4) {
         t.crashed = Math.max(0, t.crashed);
+        bruise(t.bruises, t, contact.x, contact.z, v);
         if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
         if (this.mode === 'wanted' && v > 5) this.heat.add(2);
       }
-      for (const c of cops) if (collideBodies(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
-      if (t.crashed >= 0) for (const o of cars) if (o !== t && collideBodies(t, o) > 0.6) o.crashed = Math.max(0, o.crashed);
+      for (const c of cops) if (this.bump(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
+      if (t.crashed >= 0) for (const o of cars) if (o !== t && this.bump(t, o) > 0.6) o.crashed = Math.max(0, o.crashed);
     }
+  }
+
+  /** Two cars that are not the player's. */
+  private bump(a: Body, b: Body) {
+    const v = collideBodies(a, b);
+    if (v > 2) for (const c of [a, b]) bruise(this.bruisesOf(c), c, contact.x, contact.z, v);
+    return v;
+  }
+  private bruisesOf(c: Body): Bruises {
+    return c instanceof Vehicle ? c.bruises : (c as TrafficCar).bruises;
   }
 
   /** `nx`, `nz` is the direction the player was pushed. */

@@ -71,7 +71,7 @@ Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a w
 
 Hits dent the bodywork where they land: a pole leaves a notch, a wall flattens the whole nose. Glass and lamps crack or fall out, panels work loose and tear off, and wheels bend. Bent wheels pull to one side and cost some power, but the car always stays drivable. "Back to road" repairs it. The model lives in `src/vehicles/damage.ts`.
 
-Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
+Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. Traffic, parked and police cars fold in on the side that was hit and lose paint and lamps (`src/vehicles/bruises.ts`). How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
 
 ## Credits
 

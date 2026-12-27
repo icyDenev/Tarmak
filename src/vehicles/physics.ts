@@ -1,5 +1,6 @@
 import type { Body } from '../world/collision';
 import { clamp, damp, lerp } from '../util';
+import { unhurt } from './bruises';
 
 export interface DriveInput {
   /** -1 (left) .. 1 (right) */
@@ -63,6 +64,8 @@ export class Vehicle implements Body {
   handicap = { pull: 0, power: 1 };
   /** Grip of the road compared with dry asphalt. */
   road = 1;
+  /** Dents of cars drawn by the fleet; the player's own damage is kept in detail elsewhere. */
+  readonly bruises = unhurt();
   private pitchV = 0;
   private rollV = 0;
   private lastForward = 0;

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import { fleetGeometry, SURF, TRAFFIC_BODIES } from './carBuilder';
+import { type Bruises, unhurt } from './bruises';
 
+const NONE = unhurt();
 export type ModelId = 'sedan' | 'suv' | 'van' | 'taxi' | 'police' | 'policeSuv';
 export const MODEL_BODY = {
   sedan: TRAFFIC_BODIES.sedan, suv: TRAFFIC_BODIES.suv, van: TRAFFIC_BODIES.van, taxi: TRAFFIC_BODIES.sedan,
@@ -14,6 +16,7 @@ export class Fleet {
   readonly group = new THREE.Group();
   private meshes = {} as Record<ModelId, THREE.InstancedMesh>;
   private info = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
+  private hurt = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
   private shadow: THREE.InstancedMesh;
   private material: THREE.MeshStandardMaterial;
   private m = new THREE.Matrix4();
@@ -25,7 +28,7 @@ export class Fleet {
   constructor() {
     this.material = cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1 }), {
       key: 'fleet',
-      vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
+      vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; varying float vDent; flat varying vec2 vLampOut; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
       beginNormal: /* glsl */ `
         #include <beginnormal_vertex>
         float spinS = sin(iCar.z), spinC = cos(iCar.z);
@@ -37,15 +40,34 @@ export class Fleet {
           vec2 r = transformed.yz - aSurf.yz;
           transformed.yz = aSurf.yz + vec2(r.x * spinC - r.y * spinS, r.x * spinS + r.y * spinC);
         }
+        // Struck sides fold in: most at the very end, with a buckle in the metal behind it.
+        vDent = 0.0; vLampOut = iHurt.xy;
+        if (!isWheel && dot(iHurt, vec4(1.0)) > 0.0) {
+          float lump = 0.72 + 0.28 * sin(position.x * 7.3 + position.y * 5.1 + iCar.w * 9.0) * cos(position.z * 6.1 + position.y * 3.0);
+          vec4 near = smoothstep(vec4(0.5, 0.5, 0.35, 0.35), vec4(1.0), vec4(aEnds.x, -aEnds.x, aEnds.y, -aEnds.y));
+          // Crumpling gets weaker towards the stiff cabin roof, and along the doors away from the middle.
+          vec4 push = iHurt * near * lump * vec4(vec2(1.0 - 0.45 * smoothstep(0.7, 1.3, position.y)), vec2((1.0 - aEnds.x * aEnds.x * 0.8) * (1.0 - 0.7 * smoothstep(0.9, 1.4, position.y))));
+          transformed.z += (push.y - push.x) * 0.62;
+          transformed.x += (push.w - push.z) * 0.34;
+          transformed.y += (push.x + push.y) * (1.0 - max(near.x, near.y)) * 0.9 * step(0.55, position.y) - (push.x + push.y) * 0.05;
+          vDent = clamp(dot(iHurt, near), 0.0, 1.0);
+        }
         #ifdef USE_INSTANCING_COLOR
           // Only the paintwork takes the instance colour.
           if (vSurf > 0.5) vColor.rgb = color;
         #endif`,
       // iCar: x brake lights, y 0 parked / 1 lights on / 2 police, z wheel angle, w strobe phase.
-      fragmentPars: 'flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
+      fragmentPars: 'flat varying float vSurf; varying vec4 vCar; varying vec3 vBody; varying float vDent; flat varying vec2 vLampOut;',
       color: /* glsl */ `
         // Black-and-white livery: dark bonnet and boot, white doors and roof.
         if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);
+        if (vDent > 0.03 && vSurf < 0.5) {
+          vec4 g = texture2D(uNoise, vBody.zy * 1.9 + vBody.x * 1.3 + vCar.w);
+          float lost = vDent * 0.75 + (g.a - 0.5) * 0.9 + (g.g - 0.5) * 0.5;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.125, 0.12), smoothstep(0.62, 0.8, lost) * 0.7);
+        }
+        // Crazed glass.
+        if (abs(vSurf - 2.0) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.46, 0.47), smoothstep(0.25, 0.5, vDent) * smoothstep(0.35, 0.7, texture2D(uNoise, vBody.xy * 2.7 + vBody.z).a) * 0.8);
         // Road film on the sills and around the wheels, thicker on wet days and different on every car.
         float film = smoothstep(0.75, 0.2, vBody.y + (texture2D(uNoise, vBody.zy * 0.7 + vCar.w).g - 0.5) * 0.5) * (0.25 + 0.5 * max(uWet, uSnow)) * step(vSurf, 1.5);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.105, 0.085), film);`,
@@ -53,11 +75,13 @@ export class Fleet {
       snow: 'smoothstep(0.55, 0.85, snowUp + (texture2D(uNoise, vBody.xz * 0.4 + vCar.w).g - 0.5) * 0.4) * (vCar.y < 0.5 ? 1.0 : 0.75 * smoothstep(1.2, 1.35, vBody.y))',
       roughness: 'roughnessFactor = vSurf < 0.5 ? 0.28 - 0.14 * uWet : abs(vSurf - 2.0) < 0.5 ? 0.05 : abs(vSurf - 7.0) < 0.5 ? 0.3 : 0.7;',
       metalness: 'metalnessFactor = vSurf < 0.5 ? 0.35 : abs(vSurf - 7.0) < 0.5 ? 0.9 : 0.0;',
+      // Creases too fine for the mesh.
+      normal: 'if (vDent > 0.03) normal = normalize(normal + (texture2D(uNoise, vBody.zy * 0.55 + vBody.x * 0.6).agb - 0.5) * vDent * 2.6);',
       emissive: /* glsl */ `
         int surf = int(vSurf + 0.5);
         float on = step(0.5, vCar.y) * step(0.2, uNight);
-        if (surf == ${SURF.head}) totalEmissiveRadiance += vec3(1.0, 0.95, 0.85) * on * 7.0;
-        else if (surf == ${SURF.tail}) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (on * 1.3 + vCar.x * 6.0);
+        if (surf == ${SURF.head}) totalEmissiveRadiance += vec3(1.0, 0.95, 0.85) * on * 7.0 * step(vLampOut.x, 0.45);
+        else if (surf == ${SURF.tail}) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (on * 1.3 + vCar.x * 6.0) * step(vLampOut.y, 0.45);
         else if (surf == ${SURF.white} && vCar.y < 1.5) totalEmissiveRadiance += vec3(1.0, 0.85, 0.5) * on * 1.6;
         else if (vCar.y > 1.5 && (surf == ${SURF.red} || surf == ${SURF.blue})) {
           float t = fract(uTime * 2.1 + vCar.w);
@@ -73,6 +97,13 @@ export class Fleet {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
       this.info[id] = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
       geo.setAttribute('iCar', this.info[id]);
+      this.hurt[id] = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
+      geo.setAttribute('iHurt', this.hurt[id]);
+      // Where a vertex sits between the ends (x) and the sides (y) of its car, -1..1.
+      const p = geo.getAttribute('position');
+      const ends = new Float32Array(p.count * 2);
+      for (let i = 0; i < p.count; i++) ends.set([(p.getZ(i) * 2) / MODEL_BODY[id].length, (p.getX(i) * 2) / MODEL_BODY[id].width], i * 2);
+      geo.setAttribute('aEnds', new THREE.BufferAttribute(ends, 2));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.meshes[id] = mesh;
@@ -104,7 +135,7 @@ export class Fleet {
     this.shadow.setMatrixAt(i, this.m);
   }
 
-  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0) {
+  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE) {
     const mesh = this.meshes[id];
     const i = mesh.count;
     if (i >= CAPACITY[id]) return;
@@ -113,6 +144,7 @@ export class Fleet {
     mesh.setMatrixAt(i, this.m);
     mesh.setColorAt(i, color);
     this.info[id].setXYZW(i, brake, lights, spin, phase);
+    this.hurt[id].setXYZW(i, ...hurt);
     const b = MODEL_BODY[id];
     this.addShadow(x, z, yaw, b.length, b.width);
   }
@@ -125,6 +157,7 @@ export class Fleet {
       m.instanceMatrix.needsUpdate = true;
       m.instanceColor!.needsUpdate = true;
       this.info[id].needsUpdate = true;
+      this.hurt[id].needsUpdate = true;
     }
     this.shadow.instanceMatrix.needsUpdate = true;
   }

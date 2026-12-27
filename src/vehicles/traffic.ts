@@ -5,6 +5,7 @@ import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city
 import type { Body, Obb } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
 import { MODEL_BODY, type ModelId } from './fleet';
+import { unhurt } from './bruises';
 
 const COLORS = ['#c9ccd0', '#8a9097', '#14161a', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50', '#26282c', '#93a4b3'].map((c) => new THREE.Color(c));
 
@@ -29,6 +30,7 @@ export class TrafficCar implements Body {
   braking = 0;
   /** Seconds since a crash; negative while the car is driving normally. */
   crashed = -1;
+  readonly bruises = unhurt();
   waiting = 0;
   edge!: GraphEdge;
   /** +1 when driving from node a to node b. */

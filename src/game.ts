@@ -172,6 +172,10 @@ export class Game {
       if (e.type === 'impact') {
         this.rig.bump(e.strength);
         if (e.strength > 4 && !e.wall) this.particles.sparks(e.x, e.z, e.strength);
+        if (e.kind === 'car' && e.strength > 5) {
+          this.shards.burst(e.x, 0.6 + floorAt(e.x, e.z), e.z, v.vx * 0.6, v.vz * 0.6, Math.min(16, e.strength), 'plastic');
+          if (e.strength > 9) this.shards.burst(e.x, 0.8 + floorAt(e.x, e.z), e.z, v.vx * 0.6, v.vz * 0.6, 12, 'glass');
+        }
         if (e.wall && e.strength > 5) {
           const { nx, nz, shop } = e.wall;
           this.scars.add(e.x, floorAt(e.x, e.z), e.z, e.wall, e.strength);
@@ -199,8 +203,8 @@ export class Game {
       const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
       if (dx * dx + dz * dz < 150 * 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0);
     });
-    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase);
-    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll);
+    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
+    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
     fleet.end();
 
     this.updatePoliceLights(time);
