@@ -325,6 +325,13 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     const r = p.rings[0];
     let top = -Infinity;
     for (let i = 0; i < r.length; i += 2) top = Math.max(top, groundAt(r[i], r[i + 1]));
+    if (p.swim) {
+      // Paved deck.
+      const loop = [...r, r[0], r[1]];
+      const cum = [0];
+      for (let i = 2; i < loop.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(loop[i] - loop[i - 2], loop[i + 1] - loop[i - 1]));
+      b.ribbon({ pts: loop, cum, len: cum[cum.length - 1] }, 4.5, [GROUND.sidewalk + 8 * RANK.path, 0, 0, 0], 0, 0);
+    }
     const rim = top + (p.swim ? 0.12 : 0.42);
     b.level(p, rim - 0.1, GROUND.water, b.bucket(r[0], r[1]), p.swim);
     b.fence([...r, r[0], r[1]], 0.36, () => rim, GROUND.sidewalk);

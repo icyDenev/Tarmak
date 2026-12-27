@@ -289,7 +289,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
   const cls = total > 55 ? 'tower' : total > 21 ? 'mid' : 'low';
   const usual = pick(rng, city.facades[cls]);
   const layer = b.landmark === 'festival' ? FACADE.glass : b.landmark === 'nypl' ? FACADE.stone : b.kind ? { c: FACADE.stone, k: FACADE.plaster, g: FACADE.glass, b: FACADE.brick, s: FACADE.stone, p: FACADE.panel }[b.kind] : usual;
-  const tint = new THREE.Color(b.color ?? (layer === FACADE.glass ? pick(rng, ['#ffffff', '#cfe3ee', '#dfe8e2', '#b9cfe0']) : pick(rng, city.wallTints)));
+  const tint = new THREE.Color(b.color ?? (b.landmark ? '#f6f1e6' : layer === FACADE.glass ? pick(rng, ['#ffffff', '#cfe3ee', '#dfe8e2', '#b9cfe0']) : pick(rng, city.wallTints)));
   const seed = Math.floor(rng() * 64);
   const roofColor = new THREE.Color(pick(rng, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
