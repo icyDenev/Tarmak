@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { CITIES } from './osm/cities.mjs';
 import { downloadElevation } from './osm/elevation.mjs';
 import { bakeTerrain } from './osm/terrain.mjs';
+import { convertDetail } from './osm/detail.mjs';
 import { convert, overpassQueries } from './osm/convert.mjs';
 
 const ENDPOINTS = (process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : [
@@ -70,10 +71,12 @@ for (const city of CITIES.filter((c) => !only.length || only.includes(c.id))) {
   const detail = await cached(`${city.id}-detail`, q.detail);
   const elevation = await cached(`${city.id}-elevation`, { center: city.center, source: city.elevation, v: 1 }, () => downloadElevation(city));
   const geo = convert(city, district, water);
+  geo.features.push(...convertDetail(city, detail, district, water));
   const { terrain, stats } = bakeTerrain(city, geo, elevation);
   console.log(`  ${detail.elements.length} details, elevation ${elevation.ground.w} x ${elevation.ground.h}`);
   const count = (t) => geo.features.filter((f) => f.properties.t === t).length;
   if (count('road') < 50 || count('building') < 100) throw new Error(`${city.id}: the download looks incomplete`);
+  console.log(`  ${['path', 'wall', 'pool', 'jet', 'statue', 'shop'].map((t) => `${count(t)} ${t}`).join(', ')}, landmarks: ${geo.features.map((f) => f.properties.lm).filter(Boolean).join(' ')}`);
   const text = JSON.stringify(geo);
   await writeFile(`${OUT}${city.id}.geojson`, text);
   await writeFile(`${OUT}${city.id}.terrain.json`, JSON.stringify(terrain));

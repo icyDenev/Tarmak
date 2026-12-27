@@ -1,4 +1,5 @@
 import { clipLine, clipRing, coastToSea, joinLines, pointInRing, pointSegDist, projector, ringArea, simplify, simplifyRing } from './geo.mjs';
+import { landmarkKey } from './detail.mjs';
 
 /** How far past the playable square water is kept, so the sea reaches the horizon. */
 export const WATER_MARGIN = 2600;
@@ -63,9 +64,22 @@ const hash = (n) => {
   return s - Math.floor(s);
 };
 
+/** What a building is or is made of, where that changes how it looks: church, kiosk, glass, brick, concrete, hotel, shop. */
+function buildingKind(tags) {
+  const type = tags.building ?? '';
+  if (/^(church|cathedral|chapel|mosque|synagogue|temple)$/.test(type) || tags.amenity === 'place_of_worship') return 'c';
+  if (/^(kiosk|hut|shed|garage|garages|roof|service|container)$/.test(type)) return 'k';
+  const wall = tags['building:material'] ?? tags['building:facade:material'] ?? '';
+  if (/glass|mirror/.test(wall)) return 'g';
+  if (/brick/.test(wall)) return 'b';
+  if (/stone|marble|limestone|sandstone/.test(wall)) return 's';
+  if (/concrete|metal/.test(wall)) return 'p';
+  return undefined;
+}
+
 /**
  * Convert raw Overpass responses to the compact GeoJSON the game bundles.
- * Feature types (`t`): road, building, water, park, beach, plaza, signal.
+ * Feature types (`t`): road, building, water, park, beach, plaza, signal. See detail.mjs for the smaller things.
  */
 export function convert(city, district, water) {
   const { toLocal, toLonLat } = projector(city.center);
@@ -128,7 +142,8 @@ export function convert(city, district, water) {
         roof: ['dome', 'onion'].includes(shape) ? 'd' : ['pyramidal', 'cone'].includes(shape) ? 'y' : ['hipped', 'gabled', 'half-hipped', 'mansard'].includes(shape) ? 'h' : undefined,
         rh: metres(tags['roof:height']),
         color: tags['building:colour'],
-        name: tags.name,
+        landmark: landmarkKey(city, tags),
+        kind: buildingKind(tags),
       });
     }
   }
@@ -243,7 +258,8 @@ export function convert(city, district, water) {
     if (b.roof) props.r = b.roof;
     if (b.rh) props.rh = +b.rh.toFixed(1);
     if (b.color && /^#[0-9a-f]{6}$/i.test(b.color)) props.c = b.color;
-    if (b.name) props.n = b.name;
+    if (b.landmark) props.lm = b.landmark;
+    if (b.kind) props.b = b.kind;
     pushPolygon(b, props, half + 60, 0.25, 3);
   }
 
@@ -252,7 +268,8 @@ export function convert(city, district, water) {
     const tags = el.tags ?? {};
     if (tags.building || tags['building:part'] || tags.highway) continue;
     const t = tags.natural === 'beach' ? 'beach' : tags.place === 'square' ? 'plaza' : tags.leisure || tags.landuse === 'grass' ? 'park' : null;
-    if (t) for (const p of polygons(el)) pushPolygon(p, { t }, half, 0.6, 80);
+    const lm = landmarkKey(city, tags);
+    if (t) for (const p of polygons(el)) pushPolygon(p, lm ? { t, lm } : { t }, half, 0.6, 80);
   }
 
   // ---- water -----------------------------------------------------------------------------------
