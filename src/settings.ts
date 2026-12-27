@@ -1,0 +1,45 @@
+import type { CityId, ModeId, QualityId, SteeringId, TimeId } from './config';
+
+export interface Settings {
+  car: string;
+  colors: Record<string, string>;
+  city: CityId;
+  time: TimeId;
+  mode: ModeId;
+  quality: QualityId;
+  steering: SteeringId;
+  sensitivity: number;
+  units: 'kmh' | 'mph';
+  volume: number;
+  camera: number;
+}
+
+export const isTouch = () => matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+
+function guessQuality(): QualityId {
+  const cores = navigator.hardwareConcurrency || 4;
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 6;
+  if (!isTouch()) return 'high';
+  return cores >= 6 && memory >= 4 ? 'medium' : 'low';
+}
+
+const KEY = 'tarmak-settings';
+
+export function loadSettings(): Settings {
+  const base: Settings = {
+    car: 'norda', colors: {}, city: 'sofia', time: 'night', mode: 'drive', quality: guessQuality(),
+    steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0,
+  };
+  try {
+    return { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>) };
+  } catch {
+    return base;
+  }
+}
+export function saveSettings(s: Settings) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    // Private browsing: settings last for this visit only.
+  }
+}

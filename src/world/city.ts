@@ -1,0 +1,456 @@
+import * as THREE from 'three';
+import type { CityConfig, QualityConfig } from '../config';
+import { cityMaterial, cityUniforms } from '../engine/cityMaterial';
+import { InstanceField, type Placement } from '../engine/instancing';
+import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
+import { makeConeMesh, setCone } from '../engine/volumetrics';
+import { makeRng } from '../util';
+import { buildBuildings, type WallSpot } from './buildings';
+import { CollisionWorld } from './collision';
+import { buildGround, offsetSides } from './ground';
+import { pointInArea, type Area, type CityMap } from './osmLoader';
+import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
+import { makeFacadeTextures, makeGroundTextures, makeNoiseTexture, makeSignTexture, type SurfaceSet } from './textures';
+
+export interface ParkedCar {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+interface SharedTextures {
+  ground: SurfaceSet;
+  facade: SurfaceSet;
+  facadeSize: number;
+}
+let shared: SharedTextures | null = null;
+/** Textures are made once and reused by every city. */
+export function getTextures(q: QualityConfig): SharedTextures {
+  if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
+  if (!shared || shared.facadeSize !== q.facade) {
+    if (shared) for (const s of [shared.facade, shared.ground]) {
+      s.albedo.dispose();
+      s.detail.dispose();
+    }
+    shared = { ground: makeGroundTextures(512), facade: makeFacadeTextures(q.facade), facadeSize: q.facade };
+  }
+  return shared;
+}
+
+export const SIGNAL_GREEN = 11;
+export const SIGNAL_AMBER = 2.6;
+export const SIGNAL_ALL_RED = 1.4;
+const HALF_CYCLE = SIGNAL_GREEN + SIGNAL_AMBER + SIGNAL_ALL_RED;
+
+/** 0 red, 1 amber, 2 green, for the approach group (0 or 1) of a node at a given time. */
+export function signalState(node: number, group: number, time: number): 0 | 1 | 2 {
+  const t = (time + ((node * 7.3) % (HALF_CYCLE * 2)) + group * HALF_CYCLE) % (HALF_CYCLE * 2);
+  return t < SIGNAL_GREEN ? 2 : t < SIGNAL_GREEN + SIGNAL_AMBER ? 1 : 0;
+}
+/** Approaches that point roughly the same way share a green light. */
+export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number) => (Math.abs(dx * axisX + dz * axisZ) > 0.707 ? 0 : 1);
+
+/** Everything that stands still in a district. */
+export class City {
+  readonly group = new THREE.Group();
+  readonly world: CollisionWorld;
+  readonly ground: THREE.Mesh;
+  readonly parked: ParkedCar[] = [];
+  readonly coneMesh: THREE.InstancedMesh;
+  /** Reference direction of each signalled node, used to split approaches in two groups. */
+  readonly axes = new Map<number, [number, number]>();
+  private fields: InstanceField[] = [];
+  private lamps!: InstanceField;
+  private signals!: InstanceField;
+  private signalInfo: { node: number; group: number }[] = [];
+  private disposables: { dispose(): void }[] = [];
+  private lampHead: { y: number; reach: number };
+  private coneColor = new THREE.Color();
+  private lastNight = -1;
+  /** Shoreline samples as x, z pairs. */
+  private shorePoints: number[] = [];
+
+  constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
+    this.world = new CollisionWorld(map.half);
+    this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
+    const tex = getTextures(q);
+    this.ground = buildGround(map, config.american, tex.ground, reflection);
+    const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
+    this.group.add(this.ground, ...built.meshes);
+    this.disposables.push(this.ground.geometry, this.ground.material as THREE.Material, built.material, ...built.meshes.map((m) => m.geometry));
+
+    const propMat = makePropMaterial();
+    const leafMat = makeLeafMaterial();
+    this.disposables.push(propMat, leafMat, leafMat.map!);
+    const shore = this.placeShore();
+    const street = this.placeStreet();
+    const k = q.propScale;
+    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean) => {
+      const f = new InstanceField(geo, mat, items, radius, cap);
+      // Every prop shares one shader, which reads a per-instance state.
+      geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
+      f.mesh.castShadow = shadow;
+      f.mesh.receiveShadow = true;
+      if (!mirror) f.mesh.layers.set(NO_REFLECT);
+      this.group.add(f.mesh);
+      this.fields.push(f);
+      this.disposables.push(geo, f.mesh);
+      return f;
+    };
+    this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true);
+    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true);
+    field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true);
+    if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false);
+    field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false);
+    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false);
+    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false);
+    field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
+    field(smallProps.railing(), propMat, shore, 260, 420, false, false);
+    const rng = makeRng(88);
+    const roofItems = built.roofs.map((r): Placement => ({ x: r.x, y: r.y, z: r.z, yaw: r.yaw, sx: 0.8 + rng() * 0.9, sy: 0.8 + rng() * 0.8 }));
+    const tanks = config.id === 'nyc' ? roofItems.filter((_, i) => i % 3 === 0) : [];
+    field(smallProps.aircon(), propMat, tanks.length ? roofItems.filter((_, i) => i % 3 !== 0) : roofItems, 380 * k, 260, false, false);
+    if (tanks.length) field(smallProps.tank(), propMat, tanks, 420 * k, 160, true, false);
+    this.addSigns(built.walls);
+
+    // Cones of light under the lamps.
+    this.coneMesh = makeConeMesh(110, 0.05);
+    this.disposables.push(this.coneMesh, this.coneMesh.geometry, this.coneMesh.material as THREE.Material);
+
+    const old = cityUniforms.uLampMap.value;
+    cityUniforms.uLampMap.value = this.bakeLampMap(street.lamps);
+    cityUniforms.uMapHalf.value = map.half;
+    old?.dispose();
+  }
+
+  // ---- placement -------------------------------------------------------------------------------
+
+  /** Sea walls where land meets water, and railings on bridges. Both are solid. */
+  private placeShore(): Placement[] {
+    const { map, world } = this;
+    const out: Placement[] = [];
+    const lim = map.half - 1;
+    const add = (x0: number, z0: number, x1: number, z1: number, visible: boolean) => {
+      world.addSegment(x0, z0, x1, z1);
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (visible && len > 0.8) out.push({ x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, yaw: Math.atan2(-(z1 - z0), x1 - x0), sx: len / 3, sy: 1 });
+    };
+    const STEP = 3;
+    for (const w of map.water)
+      for (const r of w.rings)
+        for (let i = 0; i < r.length; i += 2) {
+          const j = (i + 2) % r.length;
+          const [x0, z0, x1, z1] = [r[i], r[i + 1], r[j], r[j + 1]];
+          if (Math.min(x0, x1) > lim || Math.max(x0, x1) < -lim || Math.min(z0, z1) > lim || Math.max(z0, z1) < -lim) continue;
+          const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / STEP));
+          for (let k = 0; k < n; k++) {
+            const a = [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n];
+            const b = [x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n];
+            const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+            if (Math.abs(mx) > lim || Math.abs(mz) > lim) continue;
+            if (k % 5 === 0) this.shorePoints.push(mx, mz);
+            if (map.graph.clearance(mx, mz, 6) < 2.2) continue;
+            const beach = map.beaches.some((q) => pointInArea(mx + 6, mz, q) || pointInArea(mx - 6, mz, q) || pointInArea(mx, mz + 6, q) || pointInArea(mx, mz - 6, q));
+            add(a[0], a[1], b[0], b[1], !beach);
+          }
+        }
+    const wet = (x: number, z: number) => map.water.some((w) => pointInArea(x, z, w));
+    for (const e of map.graph.edges) {
+      const off = e.road.width / 2 + (e.road.kind === 'w' ? 0 : 1.9);
+      const side = offsetSides(e.pts, off);
+      for (let i = 0; i < e.cum.length - 1; i++)
+        for (const s of [0, 2]) {
+          const [x0, z0, x1, z1] = [side[i * 4 + s], side[i * 4 + s + 1], side[i * 4 + 4 + s], side[i * 4 + 5 + s]];
+          const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / STEP));
+          for (let k = 0; k < n; k++) {
+            const mx = x0 + ((x1 - x0) * (k + 0.5)) / n, mz = z0 + ((z1 - z0) * (k + 0.5)) / n;
+            if (!wet(mx, mz) || map.graph.clearance(mx, mz, 4, e.id) < 0.8) continue;
+            add(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n, x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n, true);
+          }
+        }
+    }
+    return out;
+  }
+
+  private placeStreet() {
+    const { map, world, config } = this;
+    const { graph } = map;
+    const rng = makeRng(2024);
+    const lamps: Placement[] = [], trees: Placement[] = [], parkTrees: Placement[] = [], signals: Placement[] = [];
+    const bollards: Placement[] = [], bins: Placement[] = [], extras: Placement[] = [], barriers: Placement[] = [];
+    const lim = map.half - 4;
+    const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
+    /** Free spot: not on a road, in a wall or in water. */
+    const free = (x: number, z: number, room: number, roadGap: number) =>
+      Math.abs(x) < lim && Math.abs(z) < lim && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
+    const at = { x: 0, z: 0, dx: 0, dz: 0 };
+
+    for (const e of graph.edges) {
+      const r = e.road;
+      const hw = r.width / 2;
+      const walk = r.kind === 'w';
+      const off = walk ? hw - 0.8 : hw + 0.75;
+      const cutA = graph.degree(graph.nodes[e.a]) >= 3 ? graph.nodes[e.a].radius + 2 : 2;
+      const cutB = graph.degree(graph.nodes[e.b]) >= 3 ? graph.nodes[e.b].radius + 2 : 2;
+      const spacing = 28;
+      const n = Math.floor((e.len - cutA - cutB) / spacing + 0.6);
+      const wide = hw > 6;
+      for (let i = 0; i < n; i++)
+        for (const s of wide ? [1, -1] : [i % 2 ? 1 : -1]) {
+          graph.at(e, cutA + (i + 0.5) * ((e.len - cutA - cutB) / n), at);
+          const [rx, rz] = [-at.dz * s, at.dx * s];
+          const x = at.x + rx * off, z = at.z + rz * off;
+          if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
+          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1 });
+          world.addPost(x, z, 0.13);
+        }
+      // Trees and small props share the kerb line, between the lamps.
+      for (let s0 = cutA + 5; s0 < e.len - cutB - 3; s0 += 9.5 + rng() * 5)
+        for (const s of [1, -1]) {
+          graph.at(e, s0, at);
+          const [rx, rz] = [-at.dz * s, at.dx * s];
+          const w = walk ? hw - 1 : hw + 1.15;
+          const x = at.x + rx * w, z = at.z + rz * w;
+          const roll = rng();
+          const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
+          if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
+            if (!free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
+            const sc = 0.8 + rng() * 0.45;
+            trees.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint() });
+            world.addPost(x, z, 0.2);
+          } else if (roll < 0.62 && free(x, z, 0.5, 0.3)) bins.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
+          else if (roll < 0.72 && free(x, z, 0.9, 0.5)) extras.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
+          else if (roll < 0.8 && r.kind !== 'r') for (let b = 0; b < 4; b++) {
+            const bx = x + at.dx * b * 1.7, bz = z + at.dz * b * 1.7;
+            if (free(bx, bz, 0.3, 0.25)) bollards.push({ x: bx, y: 0, z: bz, yaw: 0, sx: 1, sy: 1 });
+          }
+        }
+      if (r.parking)
+        for (let s0 = cutA + 9; s0 < e.len - cutB - 8; s0 += 6)
+          for (const s of [1, -1]) {
+            if (rng() > 0.52) continue;
+            graph.at(e, s0 + 1.8, at);
+            const [rx, rz] = [-at.dz * s, at.dx * s];
+            const x = at.x + rx * (hw - 1.12), z = at.z + rz * (hw - 1.12);
+            if (Math.abs(x) > lim || Math.abs(z) > lim || world.distance(x, z, 2.6) < 1.2 || graph.clearance(x, z, 4, e.id) < 2.4) continue;
+            const yaw = Math.atan2(at.dx, at.dz) + (!r.oneway && s < 0 ? Math.PI : 0) + (rng() - 0.5) * 0.04;
+            this.parked.push({ x, z, yaw });
+            world.addBox({ x, z, yaw, hl: 2.15, hw: 0.88 });
+          }
+    }
+
+    for (const node of graph.nodes) {
+      if (Math.max(Math.abs(node.x), Math.abs(node.z)) > map.half - 0.6 && node.edges.length === 1) {
+        // The road leaves the district here: close it off.
+        const e = graph.edges[node.edges[0]];
+        const end = e.a === node.id;
+        graph.at(e, end ? 3 : e.len - 3, at);
+        const count = Math.ceil((e.road.width + 1) / 3.3);
+        for (let i = 0; i < count; i++) {
+          const o = (i - (count - 1) / 2) * 3.3;
+          const x = at.x - at.dz * o, z = at.z + at.dx * o;
+          const yaw = Math.atan2(at.dx, at.dz);
+          barriers.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
+          world.addBox({ x, z, yaw, hl: 0.35, hw: 1.6 });
+        }
+      }
+      if (!node.signal || graph.degree(node) < 3) continue;
+      let axis: [number, number] | null = null;
+      for (const id of node.edges) {
+        const e = graph.edges[id];
+        if (e.road.kind === 'w') continue;
+        const start = e.a === node.id;
+        const back = Math.min(node.radius + 1.6, e.len * 0.45);
+        graph.at(e, start ? back : e.len - back, at);
+        // Direction of travel for cars arriving at the node.
+        const dx = start ? -at.dx : at.dx, dz = start ? -at.dz : at.dz;
+        axis ??= [dx, dz];
+        this.axes.set(node.id, axis);
+        if (e.road.oneway && start) continue;
+        const o = e.road.width / 2 + 0.8;
+        const x = at.x - dz * o, z = at.z + dx * o;
+        if (graph.clearance(x, z, 6) < 0.15 || Math.abs(x) > lim || Math.abs(z) > lim) continue;
+        this.signalInfo.push({ node: node.id, group: signalGroup(dx, dz, axis[0], axis[1]) });
+        // Local -z faces the traffic, and local +x reaches back over the road.
+        signals.push({ x, y: 0, z, yaw: Math.atan2(dx, dz), sx: 1, sy: 1 });
+        world.addPost(x, z, 0.16);
+      }
+    }
+
+    const target = config.tree === 'palm' ? parkTrees : trees;
+    const scatter = (a: Area, density: number, cap: number) => {
+      const r = a.rings[0];
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let i = 0; i < r.length; i += 2) {
+        x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]);
+      }
+      const n = Math.min(cap, (x1 - x0) * (z1 - z0) * density);
+      for (let i = 0; i < n; i++) {
+        const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+        if (!pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
+        const sc = 0.9 + rng() * 0.75;
+        const it: Placement = { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.3), color: leafTint() };
+        if (config.tree === 'palm' && rng() < 0.45) trees.push(it);
+        else target.push(it);
+        world.addPost(x, z, 0.22 * sc);
+      }
+    };
+    for (const p of map.parks) scatter(p, 0.0075, 1500);
+    return { lamps, trees, parkTrees, signals, bollards, bins, extras, barriers };
+  }
+
+  private addSigns(walls: WallSpot[]) {
+    const { signs, signColors } = this.config;
+    if (!walls.length) return;
+    const rng = makeRng(501);
+    const tex = makeSignTexture(signs, signColors);
+    const geo = new THREE.BoxGeometry(1, 1, 0.12);
+    geo.translate(0, 0, 0.06);
+    const items: Placement[] = [];
+    const rows: number[] = [];
+    for (const w of walls) {
+      const blade = rng() < 0.4;
+      const width = Math.min(w.len * 0.6, 2.6 + rng() * 3);
+      const y = Math.min(w.height - 1, blade ? 5.4 + rng() * 2 : 4.7);
+      // Local +z is the wall's outward normal; blade signs stand at right angles to the wall.
+      const yaw = Math.atan2(w.nx, w.nz) + (blade ? Math.PI / 2 : 0);
+      const out = blade ? 1.35 : 0.05;
+      items.push({ x: w.x + w.nx * out, y, z: w.z + w.nz * out, yaw, sx: blade ? 2.3 : width, sy: blade ? 0.6 : width / 4 });
+      rows.push(Math.floor(rng() * signs.length));
+    }
+    const mat = cityMaterial(new THREE.MeshStandardMaterial({ roughness: 0.4 }), {
+      key: 'sign',
+      uniforms: { uSigns: { value: tex }, uRows: { value: signs.length } },
+      vertexPars: 'attribute float iRow; varying vec3 vSign; uniform float uRows;',
+      vertexMain: 'vSign = vec3(uv.x, 1.0 - (iRow + 1.0 - uv.y) / uRows, abs(normal.z));',
+      fragmentPars: 'varying vec3 vSign; uniform sampler2D uSigns; vec3 signC;',
+      color: 'signC = vSign.z > 0.5 ? texture2D(uSigns, vSign.xy).rgb : vec3(0.03); diffuseColor.rgb = signC * 0.6;',
+      emissive: /* glsl */ `
+        float bright = max(signC.r, max(signC.g, signC.b));
+        float flick = step(0.04, fract(sin(floor(uTime * 9.0) * 12.9 + floor(vCityPos.x)) * 43758.5)) ;
+        totalEmissiveRadiance += signC * smoothstep(0.15, 0.6, bright) * mix(0.35, 3.6 * mix(1.0, flick, 0.25), uNight);`,
+    });
+    const f = new InstanceField(geo, mat, items, 300 * this.q.propScale, 220);
+    const row = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1);
+    geo.setAttribute('iRow', row);
+    this.signField = { f, row, rows };
+    this.group.add(f.mesh);
+    this.disposables.push(tex, geo, mat, f.mesh);
+  }
+  private signField: { f: InstanceField; row: THREE.InstancedBufferAttribute; rows: number[] } | null = null;
+
+  /** Top-down map of the district: street-lamp light in red, darkening beside walls in green. */
+  private bakeLampMap(lamps: Placement[]): THREE.Texture {
+    const n = this.q.lampMap;
+    const k = n / (this.map.half * 2);
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d')!;
+    const spot = document.createElement('canvas');
+    spot.width = spot.height = 64;
+    const sg = spot.getContext('2d')!;
+    const grd = sg.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,0,0,0.72)');
+    grd.addColorStop(0.25, 'rgba(255,0,0,0.5)');
+    grd.addColorStop(0.6, 'rgba(255,0,0,0.16)');
+    grd.addColorStop(1, 'rgba(255,0,0,0)');
+    sg.fillStyle = grd;
+    sg.fillRect(0, 0, 64, 64);
+    // Occlusion: footprints drawn small and scaled up, which blurs them on every browser.
+    const small = document.createElement('canvas');
+    small.width = small.height = n / 4;
+    const s = small.getContext('2d')!;
+    s.fillStyle = '#0f0';
+    for (const b of this.map.buildings) {
+      if (b.base > 3) continue;
+      s.beginPath();
+      for (const r of b.rings) {
+        for (let i = 0; i < r.length; i += 2) s[i ? 'lineTo' : 'moveTo'](((r[i] + this.map.half) * k) / 4, ((r[i + 1] + this.map.half) * k) / 4);
+        s.closePath();
+      }
+      s.fill('evenodd');
+    }
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, n, n);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(small, 0, 0, n, n);
+    g.globalCompositeOperation = 'lighter';
+    const R = 17 * k;
+    for (const l of lamps) {
+      const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.map.half) * k;
+      const z = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
+      g.drawImage(spot, x - R, z - R, R * 2, R * 2);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.flipY = false;
+    t.colorSpace = THREE.NoColorSpace;
+    t.generateMipmaps = false;
+    t.minFilter = THREE.LinearFilter;
+    return t;
+  }
+
+  // ---- per frame -------------------------------------------------------------------------------
+
+  /** True when water is close enough for its reflections to be seen. */
+  nearWater(x: number, z: number, r: number) {
+    if (!this.shorePoints.length) return false;
+    for (let i = 0; i < this.shorePoints.length; i += 2) if (Math.abs(this.shorePoints[i] - x) < r && Math.abs(this.shorePoints[i + 1] - z) < r) return true;
+    return false;
+  }
+
+  update(cam: THREE.Vector3, time: number) {
+    leafTime.uTimeV.value = time;
+    let lampsMoved = false;
+    for (const f of this.fields) {
+      const changed = f.update(cam.x, cam.z);
+      if (f === this.lamps) lampsMoved = changed;
+    }
+    const sf = this.signField;
+    if (sf?.f.update(cam.x, cam.z)) {
+      sf.f.live.forEach((i, k) => sf.row.setX(k, sf.rows[i]));
+      sf.row.needsUpdate = true;
+    }
+    const state = this.signals.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
+    let dirty = false;
+    this.signals.live.forEach((i, k) => {
+      const v = signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
+      if (state.getX(k) !== v) {
+        state.setX(k, v);
+        dirty = true;
+      }
+    });
+    if (dirty) state.needsUpdate = true;
+    const night = cityUniforms.uNight.value;
+    if (lampsMoved || night !== this.lastNight) this.placeCones(cam, night);
+  }
+
+  private placeCones(cam: THREE.Vector3, night: number) {
+    this.lastNight = night;
+    const mesh = this.coneMesh;
+    const color = this.coneColor.copy(cityUniforms.uLampColor.value);
+    const from = new THREE.Vector3();
+    const down = new THREE.Vector3(0, -1, 0);
+    let n = 0;
+    if (night > 0.2) {
+      const near = this.lamps.live
+        .map((i) => this.lamps.items[i])
+        .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)
+        .filter(([d]) => d < 190)
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, mesh.instanceMatrix.count);
+      for (const [d, l] of near) {
+        from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
+        setCone(mesh, n++, from, down, this.lampHead.y + 0.3, 3.3, color, 0.2 * night * (1 - d / 190));
+      }
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor!.needsUpdate = true;
+  }
+
+  dispose() {
+    for (const d of this.disposables) d.dispose();
+    this.group.removeFromParent();
+    this.coneMesh.removeFromParent();
+  }
+}

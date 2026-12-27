@@ -1,0 +1,316 @@
+import { clamp } from '../util';
+
+/** An oriented box on the ground: centre, heading (forward = (sin, cos)), half length and half width. */
+export interface Obb {
+  x: number;
+  z: number;
+  yaw: number;
+  hl: number;
+  hw: number;
+}
+
+export interface Body extends Obb {
+  vx: number;
+  vz: number;
+  yawRate: number;
+  mass: number;
+}
+
+function corners(b: Obb, out: number[]) {
+  const s = Math.sin(b.yaw);
+  const c = Math.cos(b.yaw);
+  let i = 0;
+  for (const [f, r] of CORNERS) {
+    out[i++] = b.x + s * b.hl * f + c * b.hw * r;
+    out[i++] = b.z + c * b.hl * f - s * b.hw * r;
+  }
+  return out;
+}
+const CORNERS = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
+const ca: number[] = new Array(8).fill(0);
+const cb: number[] = new Array(8).fill(0);
+
+function pointSeg(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const t = clamp(((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+}
+
+export interface Contact {
+  /** Unit normal pointing from a to b. */
+  nx: number;
+  nz: number;
+  depth: number;
+  x: number;
+  z: number;
+}
+const contact: Contact = { nx: 0, nz: 0, depth: 0, x: 0, z: 0 };
+
+/** Separating-axis overlap test. Returns a shared Contact object, or null. */
+export function obbOverlap(a: Obb, b: Obb): Contact | null {
+  const rr = Math.hypot(a.hl, a.hw) + Math.hypot(b.hl, b.hw);
+  if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 > rr * rr) return null;
+  corners(a, ca);
+  corners(b, cb);
+  let depth = Infinity;
+  for (const yaw of [a.yaw, a.yaw + Math.PI / 2, b.yaw, b.yaw + Math.PI / 2]) {
+    let ax = Math.sin(yaw);
+    let az = Math.cos(yaw);
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (let i = 0; i < 8; i += 2) {
+      const p = ca[i] * ax + ca[i + 1] * az;
+      const q = cb[i] * ax + cb[i + 1] * az;
+      a0 = Math.min(a0, p); a1 = Math.max(a1, p);
+      b0 = Math.min(b0, q); b1 = Math.max(b1, q);
+    }
+    const o = Math.min(a1, b1) - Math.max(a0, b0);
+    if (o <= 0) return null;
+    if (o < depth) {
+      depth = o;
+      if ((b.x - a.x) * ax + (b.z - a.z) * az < 0) [ax, az] = [-ax, -az];
+      contact.nx = ax;
+      contact.nz = az;
+    }
+  }
+  // Contact point: average of the corners of each box that lie inside the other.
+  let n = 0;
+  contact.x = contact.z = 0;
+  const add = (c: number[], o: Obb) => {
+    const s = Math.sin(o.yaw);
+    const k = Math.cos(o.yaw);
+    for (let i = 0; i < 8; i += 2) {
+      const dx = c[i] - o.x;
+      const dz = c[i + 1] - o.z;
+      if (Math.abs(dx * s + dz * k) <= o.hl + 0.02 && Math.abs(dx * k - dz * s) <= o.hw + 0.02) {
+        contact.x += c[i];
+        contact.z += c[i + 1];
+        n++;
+      }
+    }
+  };
+  add(ca, b);
+  add(cb, a);
+  if (n) {
+    contact.x /= n;
+    contact.z /= n;
+  } else {
+    contact.x = (a.x + b.x) / 2;
+    contact.z = (a.z + b.z) / 2;
+  }
+  contact.depth = depth;
+  return contact;
+}
+
+/** Shortest surface-to-surface distance between two oriented boxes, in metres. 0 when they touch or overlap. */
+export function obbDistance(a: Obb, b: Obb): number {
+  if (obbOverlap(a, b)) return 0;
+  corners(a, ca);
+  corners(b, cb);
+  let best = Infinity;
+  for (let i = 0; i < 8; i += 2)
+    for (let j = 0; j < 8; j += 2) {
+      const k = (j + 2) % 8;
+      best = Math.min(best,
+        pointSeg(ca[i], ca[i + 1], cb[j], cb[j + 1], cb[k], cb[k + 1]),
+        pointSeg(cb[i], cb[i + 1], ca[j], ca[j + 1], ca[k], ca[k + 1]));
+    }
+  return best;
+}
+
+/** Push two bodies apart and exchange momentum. Returns the closing speed at the contact, in m/s. */
+export function collideBodies(a: Body, b: Body, restitution = 0.18): number {
+  const c = obbOverlap(a, b);
+  if (!c) return 0;
+  const { nx, nz } = c;
+  const ima = 1 / a.mass;
+  const imb = 1 / b.mass;
+  const sum = ima + imb;
+  const push = Math.min(c.depth, 0.6) * 0.8;
+  a.x -= nx * push * (ima / sum);
+  a.z -= nz * push * (ima / sum);
+  b.x += nx * push * (imb / sum);
+  b.z += nz * push * (imb / sum);
+  const rax = c.x - a.x, raz = c.z - a.z, rbx = c.x - b.x, rbz = c.z - b.z;
+  // yaw is measured from +z towards +x, so a positive yaw rate moves a point (rx, rz) by (rz, -rx).
+  const vx = b.vx + b.yawRate * rbz - a.vx - a.yawRate * raz;
+  const vz = b.vz - b.yawRate * rbx - a.vz + a.yawRate * rax;
+  const vn = vx * nx + vz * nz;
+  if (vn >= 0) return 0;
+  const ia = (a.mass * (a.hl * a.hl + a.hw * a.hw)) / 3;
+  const ib = (b.mass * (b.hl * b.hl + b.hw * b.hw)) / 3;
+  const ta = raz * nx - rax * nz;
+  const tb = rbz * nx - rbx * nz;
+  const j = (-(1 + restitution) * vn) / (sum + (ta * ta) / ia + (tb * tb) / ib);
+  a.vx -= j * nx * ima;
+  a.vz -= j * nz * ima;
+  a.yawRate -= (j * ta) / ia;
+  b.vx += j * nx * imb;
+  b.vz += j * nz * imb;
+  b.yawRate += (j * tb) / ib;
+  a.yawRate = clamp(a.yawRate, -5, 5);
+  b.yawRate = clamp(b.yawRate, -5, 5);
+  return -vn;
+}
+
+const CELL = 24;
+
+/** Solid scenery: wall segments and round posts, in a uniform grid. */
+export class CollisionWorld {
+  private segs: number[] = [];
+  private posts: number[] = [];
+  private segGrid = new Map<number, number[]>();
+  private postGrid = new Map<number, number[]>();
+  private stamp = new Map<number, number>();
+  private tick = 0;
+
+  constructor(public half: number) {
+    const h = half;
+    this.addSegment(-h, -h, h, -h);
+    this.addSegment(h, -h, h, h);
+    this.addSegment(h, h, -h, h);
+    this.addSegment(-h, h, -h, -h);
+  }
+
+  private cell(cx: number, cz: number) {
+    return (cx + 2048) * 4096 + cz + 2048;
+  }
+
+  addSegment(x0: number, z0: number, x1: number, z1: number) {
+    const id = this.segs.length / 4;
+    this.segs.push(x0, z0, x1, z1);
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.max(1, Math.ceil(len / (CELL / 3)));
+    let last = NaN;
+    for (let i = 0; i <= n; i++) {
+      const c = this.cell(Math.floor((x0 + ((x1 - x0) * i) / n) / CELL), Math.floor((z0 + ((z1 - z0) * i) / n) / CELL));
+      if (c === last) continue;
+      last = c;
+      const list = this.segGrid.get(c);
+      if (list) list.push(id);
+      else this.segGrid.set(c, [id]);
+    }
+  }
+
+  addBox(b: Obb) {
+    const c = corners(b, []);
+    for (let i = 0; i < 8; i += 2) this.addSegment(c[i], c[i + 1], c[(i + 2) % 8], c[(i + 3) % 8]);
+  }
+
+  addPost(x: number, z: number, r: number) {
+    const id = this.posts.length / 3;
+    this.posts.push(x, z, r);
+    const c = this.cell(Math.floor(x / CELL), Math.floor(z / CELL));
+    const list = this.postGrid.get(c);
+    if (list) list.push(id);
+    else this.postGrid.set(c, [id]);
+  }
+
+  private each(x: number, z: number, r: number, seg: (i: number) => void, post?: (i: number) => void) {
+    this.tick++;
+    // Segments are rasterised by sampling, so look one third of a cell further than the radius.
+    const m = r + CELL / 3;
+    for (let cx = Math.floor((x - m) / CELL); cx <= Math.floor((x + m) / CELL); cx++)
+      for (let cz = Math.floor((z - m) / CELL); cz <= Math.floor((z + m) / CELL); cz++) {
+        const c = this.cell(cx, cz);
+        for (const i of this.segGrid.get(c) ?? []) {
+          if (this.stamp.get(i) === this.tick) continue;
+          this.stamp.set(i, this.tick);
+          seg(i * 4);
+        }
+        if (post) for (const i of this.postGrid.get(c) ?? []) post(i * 3);
+      }
+  }
+
+  /**
+   * Resolve a body against the scenery. The body is covered by three circles along its length.
+   * Returns the strongest impact speed, in m/s.
+   */
+  resolve(b: Body): number {
+    const s = Math.sin(b.yaw);
+    const c = Math.cos(b.yaw);
+    const r = b.hw;
+    const reach = b.hl - r;
+    let impact = 0;
+    const hit = (ox: number, oz: number, nx: number, nz: number, depth: number, soft: number) => {
+      b.x += nx * depth;
+      b.z += nz * depth;
+      const vx = b.vx + b.yawRate * oz;
+      const vz = b.vz - b.yawRate * ox;
+      const vn = vx * nx + vz * nz;
+      if (vn >= 0) return;
+      impact = Math.max(impact, -vn);
+      const inertia = (b.hl * b.hl + b.hw * b.hw) / 3;
+      const t = oz * nx - ox * nz;
+      const j = (-(1 + soft) * vn) / (1 + (t * t) / inertia);
+      b.vx += j * nx;
+      b.vz += j * nz;
+      b.yawRate = clamp(b.yawRate + (j * t) / inertia, -4, 4);
+      // Scraping friction along the wall.
+      const tx = -nz, tz = nx;
+      const vt = b.vx * tx + b.vz * tz;
+      const f = clamp(vt, -j * 0.18, j * 0.18);
+      b.vx -= tx * f;
+      b.vz -= tz * f;
+    };
+    for (let k = -1; k <= 1; k++) {
+      const ox = s * reach * k;
+      const oz = c * reach * k;
+      this.each(b.x + ox, b.z + oz, r, (i) => {
+        const S = this.segs;
+        const dx = S[i + 2] - S[i];
+        const dz = S[i + 3] - S[i + 1];
+        const px = b.x + ox - S[i];
+        const pz = b.z + oz - S[i + 1];
+        const t = clamp((px * dx + pz * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const nx = px - dx * t;
+        const nz = pz - dz * t;
+        const d = Math.hypot(nx, nz);
+        if (d < r && d > 1e-6) hit(ox, oz, nx / d, nz / d, r - d, 0.15);
+      }, (i) => {
+        const nx = b.x + ox - this.posts[i];
+        const nz = b.z + oz - this.posts[i + 1];
+        const d = Math.hypot(nx, nz);
+        const rr = r + this.posts[i + 2];
+        if (d < rr && d > 1e-6) hit(ox, oz, nx / d, nz / d, rr - d, 0.05);
+      });
+    }
+    // Hard guarantee: nobody leaves the district.
+    const lim = this.half - b.hw;
+    b.x = clamp(b.x, -lim, lim);
+    b.z = clamp(b.z, -lim, lim);
+    return impact;
+  }
+
+  /** True when nothing solid crosses the straight line between two points. */
+  clear(x0: number, z0: number, x1: number, z1: number) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const steps = Math.max(1, Math.ceil(len / CELL));
+    let open = true;
+    for (let i = 0; i <= steps && open; i++) {
+      this.each(x0 + ((x1 - x0) * i) / steps, z0 + ((z1 - z0) * i) / steps, CELL / 2, (k) => {
+        if (!open) return;
+        const S = this.segs;
+        const d = (ax: number, az: number, bx: number, bz: number, px: number, pz: number) => (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        const d1 = d(S[k], S[k + 1], S[k + 2], S[k + 3], x0, z0);
+        const d2 = d(S[k], S[k + 1], S[k + 2], S[k + 3], x1, z1);
+        const d3 = d(x0, z0, x1, z1, S[k], S[k + 1]);
+        const d4 = d(x0, z0, x1, z1, S[k + 2], S[k + 3]);
+        if (d1 * d2 < 0 && d3 * d4 < 0) open = false;
+      });
+    }
+    return open;
+  }
+
+  /** Distance to the nearest solid thing, capped at `r`. */
+  distance(x: number, z: number, r: number) {
+    let best = r;
+    this.each(x, z, r, (i) => {
+      const S = this.segs;
+      best = Math.min(best, pointSeg(x, z, S[i], S[i + 1], S[i + 2], S[i + 3]));
+    }, (i) => {
+      best = Math.min(best, Math.hypot(x - this.posts[i], z - this.posts[i + 1]) - this.posts[i + 2]);
+    });
+    return best;
+  }
+}

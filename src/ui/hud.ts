@@ -1,0 +1,213 @@
+import type { CityConfig, SteeringId, TimeId } from '../config';
+import type { Session } from '../gameplay/session';
+import type { InputManager } from '../input/input';
+import { CAMERA_NAMES } from '../engine/cameraRig';
+import { isTouch } from '../settings';
+import { clamp } from '../util';
+import type { CityMap } from '../world/osmLoader';
+import { h, icon } from './dom';
+import { drawCityMap } from './mapDrawing';
+
+export interface HudHooks {
+  input: InputManager;
+  onPause: () => void;
+  onCamera: () => void;
+  onTime: () => void;
+  onUnits: () => void;
+}
+const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', night: 'Night, wet roads' };
+
+/** In-game overlay: speed, map, street name, heat, busted bar and touch controls. */
+export class Hud {
+  readonly el: HTMLElement;
+  private speed = h('b', {}, '0');
+  private unit = h('span', {}, 'km/h');
+  private gear = h('i', {}, 'N');
+  private map = h('canvas.minimap', { width: 240, height: 240 });
+  private street = h('p.street');
+  private note = h('p.note');
+  private heat: HTMLElement;
+  private pips: HTMLElement[];
+  private clock = h('span.clock', {}, '0:00');
+  private busted: HTMLElement;
+  private bustedFill = h('i');
+  private pads: HTMLElement;
+  private left: HTMLElement;
+  private wheel: HTMLElement;
+  private sheet: HTMLCanvasElement;
+  private lastStreet = '';
+  private streetTimer = 0;
+  private noteTimer = 0;
+  private wheelTurn = 0;
+
+  constructor(private map2: CityMap, city: CityConfig, private o: HudHooks, wanted: boolean) {
+    this.sheet = drawCityMap(map2, 1600, { land: '#15181b', water: '#17456b', park: '#1d3324', building: '#22262a', casing: '#0c0e10', road: '#a9aaa3', walk: '#5d5a68', minWidth: 3 });
+    this.pips = [1, 2, 3, 4, 5].map(() => h('i'));
+    this.heat = h('div.heat', { hidden: !wanted, role: 'img', ariaLabel: 'Heat level 1' }, h('span', {}, 'Heat'), h('div', {}, ...this.pips), this.clock);
+    this.busted = h('div.busted', { role: 'progressbar', ariaLabel: 'Busted', 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', {}, 'BUSTED'), h('div', {}, this.bustedFill));
+    this.street.style.background = city.sign.bg;
+    this.street.style.color = city.sign.fg;
+
+    const { touch } = o.input;
+    const hold = (cls: string, label: string, key: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake', content: Node | string) => {
+      const b = h('button', { type: 'button', ariaLabel: label, className: `pad ${cls}` }, content);
+      const set = (on: boolean) => {
+        touch[key] = on;
+        b.classList.toggle('on', on);
+      };
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        b.setPointerCapture(e.pointerId);
+        set(true);
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(ev, () => set(false));
+      return b;
+    };
+    this.left = h('div.steer', {}, hold('arrow', 'Steer left', 'left', icon('left')), hold('arrow', 'Steer right', 'right', icon('right')));
+    this.wheel = this.makeWheel();
+    this.pads = h('div.touch', { hidden: !isTouch() }, this.left, this.wheel,
+      h('div.pedals', {}, hold('hand', 'Handbrake', 'handbrake', 'Drift'), hold('brake', 'Brake and reverse', 'brake', 'Brake'), hold('gas', 'Throttle', 'throttle', 'Gas')));
+    const btn = (label: string, i: Parameters<typeof icon>[0], fn: () => void) => h('button.round', { type: 'button', ariaLabel: label, title: label, onclick: fn }, icon(i));
+    this.el = h('div.hud', {},
+      h('div.corner', {}, this.map, this.street),
+      this.heat,
+      h('div.tools', {}, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
+      this.note,
+      h('button.speed', { type: 'button', ariaLabel: 'Switch speed units', onclick: o.onUnits }, this.speed, h('div', {}, this.unit, this.gear)),
+      this.pads, this.busted);
+  }
+
+  private makeWheel() {
+    const w = h('div.wheel', { role: 'slider', ariaLabel: 'Steering wheel', 'aria-valuemin': -100, 'aria-valuemax': 100 }, h('i'), h('b'));
+    let id = -1;
+    let last = 0;
+    const angle = (e: PointerEvent) => {
+      const r = w.getBoundingClientRect();
+      return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2);
+    };
+    w.addEventListener('pointerdown', (e) => {
+      if (id >= 0) return;
+      id = e.pointerId;
+      w.setPointerCapture(id);
+      last = angle(e);
+    });
+    w.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== id) return;
+      let d = angle(e) - last;
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      last += d;
+      this.wheelTurn = clamp(this.wheelTurn + d / 1.9, -1, 1);
+      this.o.input.touch.wheel = this.wheelTurn;
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId === id) id = -1;
+    };
+    w.addEventListener('pointerup', end);
+    w.addEventListener('pointercancel', end);
+    this.wheelFree = () => id < 0;
+    return w;
+  }
+  private wheelFree = () => true;
+
+  setSteering(mode: SteeringId) {
+    this.left.hidden = mode !== 'buttons';
+    this.wheel.hidden = mode !== 'wheel';
+  }
+  showTime(t: TimeId) {
+    this.flash(TIME_NAMES[t]);
+  }
+  showCamera(i: number) {
+    this.flash(`${CAMERA_NAMES[i]} camera`);
+  }
+  flash(text: string, alert = false, seconds = 1.8) {
+    this.note.textContent = text;
+    this.note.className = `note on${alert ? ' alert' : ''}`;
+    this.noteTimer = seconds;
+  }
+
+  update(dt: number, s: Session, units: 'kmh' | 'mph') {
+    const v = s.player;
+    this.speed.textContent = String(Math.round(v.speedKmh * (units === 'mph' ? 0.621371 : 1)));
+    this.unit.textContent = units === 'mph' ? 'mph' : 'km/h';
+    this.gear.textContent = v.reversing || v.forwardSpeed < -0.5 ? 'R' : v.speed < 0.3 && v.throttle < 0.05 ? 'N' : String(v.gear);
+    if (this.noteTimer > 0 && (this.noteTimer -= dt) <= 0) this.note.className = 'note';
+
+    if (this.wheelFree() && this.wheelTurn) {
+      this.wheelTurn *= Math.exp(-9 * dt);
+      if (Math.abs(this.wheelTurn) < 0.01) this.wheelTurn = 0;
+      this.o.input.touch.wheel = this.wheelTurn;
+    }
+    if (!this.wheel.hidden) this.wheel.style.transform = `rotate(${this.wheelTurn * 109}deg)`;
+
+    this.streetTimer -= dt;
+    if (this.streetTimer <= 0) {
+      this.streetTimer = 0.35;
+      const p = this.map2.graph.nearest(v.x, v.z, 22, (e) => !!e.road.name);
+      const r = p && this.map2.graph.edges[p.edge].road;
+      const name = r ? r.localName || r.name : '';
+      if (name && name !== this.lastStreet) this.street.textContent = this.lastStreet = name;
+      this.street.classList.toggle('on', !!name);
+    }
+
+    if (s.mode === 'wanted') {
+      const lv = s.heat.level;
+      this.pips.forEach((p, i) => {
+        p.className = i < lv ? 'on' : '';
+        p.style.setProperty('--next', i === lv ? String(s.heat.toNext) : '0');
+      });
+      this.heat.setAttribute('aria-label', `Heat level ${lv}`);
+      const t = Math.floor(s.stats.seconds);
+      this.clock.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    }
+    const p = s.busted.progress;
+    this.busted.classList.toggle('on', p > 0);
+    this.busted.classList.toggle('urgent', p > 0.65);
+    this.bustedFill.style.transform = `scaleX(${p})`;
+    this.busted.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+    // The pulse quickens as the bar fills.
+    this.busted.style.setProperty('--beat', `${(0.62 - clamp((p - 0.65) / 0.35, 0, 1) * 0.4).toFixed(2)}s`);
+    this.drawMap(s);
+  }
+
+  private drawMap(s: Session) {
+    const g = this.map.getContext('2d')!;
+    const n = this.map.width;
+    const v = s.player;
+    const { half } = this.map2;
+    // Pixels per metre: zoom out with speed.
+    const z = 0.95 - clamp(v.speed / 60, 0, 1) * 0.35;
+    const k = this.sheet.width / (half * 2);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#0c0e10';
+    g.fillRect(0, 0, n, n);
+    g.translate(n / 2, n * 0.64);
+    // Heading is up. Screen y grows to the south, as z does.
+    g.rotate(v.yaw - Math.PI);
+    g.scale(z / k, z / k);
+    g.drawImage(this.sheet, -(v.x + half) * k, -(v.z + half) * k);
+    const dot = (x: number, zz: number, color: string, r: number) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc((x - v.x) * k, (zz - v.z) * k, (r * k) / z, 0, 6.29);
+      g.fill();
+    };
+    if (s.mode === 'wanted') {
+      const on = (s.time * 3) % 1 < 0.5;
+      for (const u of s.police.units) dot(u.car.x, u.car.z, on ? '#ff3347' : '#3d8bff', 5.5);
+      if (s.police.heli.active) dot(s.police.heli.x, s.police.heli.z, '#ffffff', 4);
+    }
+    g.setTransform(1, 0, 0, 1, n / 2, n * 0.64);
+    g.fillStyle = '#ffc629';
+    g.strokeStyle = '#0b0c0e';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(0, -13);
+    g.lineTo(9, 10);
+    g.lineTo(0, 5);
+    g.lineTo(-9, 10);
+    g.closePath();
+    g.stroke();
+    g.fill();
+  }
+}

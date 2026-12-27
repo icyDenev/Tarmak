@@ -1,0 +1,145 @@
+import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
+import { clamp } from '../util';
+import { Police } from '../vehicles/police';
+import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
+import { Traffic } from '../vehicles/traffic';
+import type { City } from '../world/city';
+import { collideBodies, obbDistance } from '../world/collision';
+import { BustedMeter } from './busted';
+import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
+
+export type GameEvent =
+  | { type: 'impact'; strength: number; x: number; z: number }
+  | { type: 'heat'; level: HeatLevel }
+  | { type: 'busted' };
+
+export interface RunStats {
+  seconds: number;
+  metres: number;
+  peakHeat: number;
+  topKmh: number;
+}
+
+/** One run in one city: owns the moving things and the rules of the chosen mode. */
+export class Session {
+  readonly player: Vehicle;
+  readonly traffic: Traffic;
+  readonly police: Police;
+  readonly heat = new HeatMeter();
+  readonly busted = new BustedMeter();
+  readonly stats: RunStats = { seconds: 0, metres: 0, peakHeat: 0, topKmh: 0 };
+  /** Surface-to-surface distance to the closest police car, in metres. */
+  nearestPolice = Infinity;
+  time = Math.random() * 100;
+  events: GameEvent[] = [];
+  private rest = 0;
+
+  constructor(readonly city: City, cfg: CityConfig, readonly car: CarConfig, readonly mode: ModeId, q: QualityConfig) {
+    this.player = new Vehicle({ ...car, wheelbase: car.body.wheelbase, length: car.body.length, width: car.body.width });
+    this.traffic = new Traffic(city, cfg, q.traffic);
+    this.police = new Police(city);
+    this.placePlayer();
+    this.traffic.populate(this.player.x, this.player.z);
+    if (mode === 'wanted') this.stats.peakHeat = 1;
+  }
+
+  /** Start on a wide road near the middle of the district, in the right-hand lane. */
+  private placePlayer() {
+    const g = this.city.map.graph;
+    let best = null as { x: number; z: number; yaw: number } | null;
+    let score = -Infinity;
+    const at = { x: 0, z: 0, dx: 0, dz: 0 };
+    for (const e of g.edges) {
+      if (!e.drivable || e.len < 45 || e.road.width < 7) continue;
+      g.at(e, e.len * 0.4, at);
+      const main = e.road.kind === 'p' ? 90 : e.road.kind === 's' ? 70 : e.road.kind === 't' ? 25 : 0;
+      const s = main - (e.road.parking ? 50 : 0) + Math.min(e.road.width, 16) * 6 + Math.min(e.len, 160) * 0.7 - Math.hypot(at.x, at.z) * 0.45;
+      if (s <= score) continue;
+      const r = e.road;
+      const o = r.oneway ? 0.01 : Math.min(r.width / 4, 3.4);
+      score = s;
+      best = { x: at.x - at.dz * o, z: at.z + at.dx * o, yaw: Math.atan2(at.dx, at.dz) };
+    }
+    if (best) this.player.place(best.x, best.z, best.yaw);
+  }
+
+  /** Put the car back on the nearest road, for a player who is wedged somewhere. */
+  resetToRoad() {
+    const g = this.city.map.graph;
+    const p = g.nearest(this.player.x, this.player.z, 400, (e) => e.drivable);
+    if (!p) return;
+    const at = g.at(g.edges[p.edge], p.s);
+    this.player.place(p.x, p.z, Math.atan2(at.dx, at.dz));
+  }
+
+  /** Advance the simulation by a frame, in fixed steps. */
+  update(frame: number, input: DriveInput) {
+    this.rest = Math.min(this.rest + frame, 0.1);
+    while (this.rest >= STEP) {
+      this.rest -= STEP;
+      this.step(STEP, input);
+    }
+  }
+
+  private step(dt: number, input: DriveInput) {
+    const { player, police, traffic } = this;
+    this.time += dt;
+    const stopped = this.busted.busted;
+    player.step(stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input, dt);
+    const wanted = this.mode === 'wanted';
+    if (wanted && !stopped) {
+      police.update(dt, player, HEAT_RULES[this.heat.level]);
+      if (this.heat.update(dt, player.speedKmh, police.lostFor > 2)) {
+        this.stats.peakHeat = this.heat.level;
+        this.events.push({ type: 'heat', level: this.heat.level });
+      }
+    }
+    const cops = police.units.map((u) => u.car);
+    traffic.update(dt, this.time, player, cops, wanted ? cops : []);
+    this.collide(cops);
+
+    if (wanted) {
+      let near = Infinity;
+      for (const c of cops) near = Math.min(near, obbDistance(player, c));
+      this.nearestPolice = near;
+      if (!stopped) {
+        this.busted.update(dt, near, player.speedKmh);
+        if (this.busted.busted) this.events.push({ type: 'busted' });
+      }
+    }
+    if (!stopped) {
+      this.stats.seconds += dt;
+      this.stats.metres += player.speed * dt;
+      this.stats.topKmh = Math.max(this.stats.topKmh, player.speedKmh);
+    }
+  }
+
+  private collide(cops: Vehicle[]) {
+    const { player, city } = this;
+    const hit = city.world.resolve(player);
+    if (hit > 1.2) this.impact(hit, player.x, player.z);
+    for (const c of cops) city.world.resolve(c);
+    const cars = this.traffic.cars;
+    for (const c of cops) {
+      const v = collideBodies(player, c);
+      if (v > 1) this.impact(v, (player.x + c.x) / 2, (player.z + c.z) / 2);
+    }
+    for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) collideBodies(cops[i], cops[j]);
+    for (const t of cars) {
+      const v = collideBodies(player, t);
+      if (v > 0.4) {
+        t.crashed = Math.max(0, t.crashed);
+        if (v > 1) this.impact(v, (player.x + t.x) / 2, (player.z + t.z) / 2);
+        if (this.mode === 'wanted' && v > 5) this.heat.add(2);
+      }
+      for (const c of cops) if (collideBodies(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
+      if (t.crashed >= 0) for (const o of cars) if (o !== t && collideBodies(t, o) > 0.6) o.crashed = Math.max(0, o.crashed);
+    }
+  }
+
+  private impact(strength: number, x: number, z: number) {
+    this.player.jolt(clamp(strength, 0, 14));
+    this.events.push({ type: 'impact', strength, x, z });
+  }
+
+}

@@ -1,0 +1,201 @@
+import type { Body } from '../world/collision';
+import { clamp, damp, lerp } from '../util';
+
+export interface DriveInput {
+  /** -1 (left) .. 1 (right) */
+  steer: number;
+  throttle: number;
+  brake: number;
+  handbrake: boolean;
+}
+
+export interface VehicleSpec {
+  topKmh: number;
+  accel: number;
+  brake: number;
+  grip: number;
+  drift: number;
+  mass: number;
+  redline: number;
+  gears: number;
+  wheelbase: number;
+  length: number;
+  width: number;
+}
+
+const G = 9.81;
+/** Physics always advances in steps of this size, whatever the frame rate. */
+export const STEP = 1 / 120;
+
+/**
+ * Arcade-sim car on a flat plane: a bicycle model whose cornering is limited by tyre grip, with
+ * separate front and rear behaviour under the handbrake.
+ */
+export class Vehicle implements Body {
+  x = 0;
+  z = 0;
+  yaw = 0;
+  vx = 0;
+  vz = 0;
+  yawRate = 0;
+  hl: number;
+  hw: number;
+  mass: number;
+  /** Signed speed along the car's nose, m/s. */
+  forwardSpeed = 0;
+  /** Sideways slip speed, m/s, positive to the right. */
+  slip = 0;
+  steerAngle = 0;
+  braking = false;
+  reversing = false;
+  handbrake = false;
+  gear = 1;
+  rpm = 900;
+  /** Seconds left in the current gear change; the engine does not pull meanwhile. */
+  shift = 0;
+  throttle = 0;
+  /** 0..1, how hard the tyres are sliding. */
+  skid = 0;
+  pitch = 0;
+  roll = 0;
+  heave = 0;
+  private pitchV = 0;
+  private rollV = 0;
+  private lastForward = 0;
+
+  constructor(readonly spec: VehicleSpec) {
+    this.hl = spec.length / 2;
+    this.hw = spec.width / 2;
+    this.mass = spec.mass;
+  }
+
+  get speed() {
+    return Math.hypot(this.vx, this.vz);
+  }
+  get speedKmh() {
+    return this.speed * 3.6;
+  }
+
+  place(x: number, z: number, yaw: number) {
+    this.x = x;
+    this.z = z;
+    this.yaw = yaw;
+    this.vx = this.vz = this.yawRate = this.forwardSpeed = this.slip = 0;
+    this.pitch = this.roll = this.pitchV = this.rollV = this.lastForward = 0;
+    this.gear = 1;
+  }
+
+  step(input: DriveInput, dt: number) {
+    const { spec } = this;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    let vf = this.vx * sin + this.vz * cos;
+    let vs = -this.vx * cos + this.vz * sin;
+    const top = spec.topKmh / 3.6;
+    const abs = Math.abs(vf);
+
+    // The brake pedal becomes reverse once the car has almost stopped.
+    const throttle = clamp(input.throttle, 0, 1);
+    const brake = clamp(input.brake, 0, 1);
+    this.reversing = brake > 0.05 && throttle < 0.05 && vf < 0.6;
+    this.braking = (brake > 0.05 && !this.reversing) || (input.handbrake && abs > 1);
+    this.handbrake = input.handbrake;
+    this.throttle = this.reversing ? brake * 0.6 : throttle;
+
+    this.shift = Math.max(0, this.shift - dt);
+    let drive = 0;
+    if (this.reversing) drive = vf > -11 ? -spec.accel * 0.55 * brake : 0;
+    else if (throttle > 0) {
+      // Strong launch, then power falls away towards top speed.
+      const k = clamp(vf / top, 0, 1);
+      drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
+      if (this.shift > 0) drive *= 0.25;
+      drive *= throttle;
+    }
+    let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
+    if (this.braking) decel += spec.brake * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
+    vf += drive * dt;
+    const stop = decel * dt;
+    vf = Math.abs(vf) <= stop && drive === 0 ? 0 : vf - Math.sign(vf) * Math.min(stop, Math.abs(vf));
+
+    // Steering: less lock at speed, quick to respond.
+    const lock = lerp(0.62, 0.085, clamp(abs / 52, 0, 1) ** 0.62);
+    this.steerAngle = damp(this.steerAngle, clamp(input.steer, -1, 1) * lock, 13, dt);
+    const slide = input.handbrake && abs > 4 ? 1 : 0;
+    const power = clamp((throttle - 0.6) / 0.4, 0, 1) * spec.drift * clamp(Math.abs(input.steer) * 1.4 - 0.4, 0, 1) * clamp(abs / 12, 0, 1);
+    const grip = spec.grip * G;
+
+    // Turning right lowers the yaw angle.
+    let want = (-vf * Math.tan(this.steerAngle)) / spec.wheelbase;
+    const limit = (grip * (1 + slide * (0.55 + spec.drift * 0.5) + power * 0.25)) / Math.max(abs, 3);
+    const over = Math.max(0, Math.abs(want) - limit);
+    want = clamp(want, -limit, limit);
+    this.yawRate = damp(this.yawRate, want, slide ? 4.2 : 8.5, dt);
+
+    // Sideways grip pulls the slip back to zero, but only as hard as the tyres can.
+    const rear = grip * (1 - slide * (0.58 + spec.drift * 0.18) - power * 0.38);
+    const pull = clamp(-vs * (slide ? 3 : 9), -rear, rear);
+    vs += pull * dt;
+    const sliding = Math.abs(vs);
+    // Sideways slides scrub off speed.
+    vf -= Math.sign(vf) * Math.min(Math.abs(vf), sliding * 0.16 * dt * 3);
+
+    const yaw = this.yaw + this.yawRate * dt;
+    // Velocity keeps its direction in the world while the body turns; grip has already acted.
+    this.vx = vf * sin - vs * cos;
+    this.vz = vf * cos + vs * sin;
+    this.yaw = yaw;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    this.forwardSpeed = vf;
+    this.slip = vs;
+
+    const locked = this.braking && brake > 0.85 && abs > 9 ? 0.35 : 0;
+    const spin = throttle > 0.9 && abs < 7 && spec.accel > 8 ? 0.4 : 0;
+    this.skid = damp(this.skid, clamp((sliding - 1.6) / 6 + (over > 0.25 ? 0.25 : 0) + locked + spin + (slide ? 0.3 : 0), 0, 1), 10, dt);
+
+    this.updateEngine(vf, top, dt);
+    this.updateBody(vf, dt);
+  }
+
+  private updateEngine(vf: number, top: number, dt: number) {
+    const { spec } = this;
+    const abs = Math.abs(vf);
+    // Gear tops are spaced progressively up to the car's top speed.
+    const gearTop = (g: number) => top * 1.02 * ((g + 0.35) / (spec.gears + 0.35)) ** 1.12;
+    if (vf < -0.5) this.gear = 1;
+    else {
+      if (this.gear < spec.gears && abs > gearTop(this.gear) * 0.95 && this.shift === 0) {
+        this.gear++;
+        this.shift = 0.17;
+      } else if (this.gear > 1 && abs < gearTop(this.gear - 1) * 0.62) {
+        this.gear--;
+        this.shift = 0.08;
+      }
+    }
+    const idle = 850;
+    let rpm = idle + (spec.redline - idle) * clamp(abs / gearTop(this.gear), 0, 1.02);
+    if (abs < 6) rpm = Math.max(rpm, idle + this.throttle * spec.redline * 0.32);
+    this.rpm = damp(this.rpm, rpm, this.shift > 0 ? 22 : 12, dt);
+  }
+
+  /** Spring-damper body motion from the accelerations the car feels. */
+  private updateBody(vf: number, dt: number) {
+    const along = clamp((vf - this.lastForward) / dt, -16, 14);
+    this.lastForward = vf;
+    const across = clamp(this.yawRate * vf, -16, 16);
+    this.pitchV += (-along * 0.0032 - this.pitch) * 95 * dt - this.pitchV * 9 * dt;
+    // Positive roll lifts the left side, so the body leans out of the turn.
+    this.rollV += (across * 0.0048 - this.roll) * 85 * dt - this.rollV * 8 * dt;
+    this.pitch = clamp(this.pitch + this.pitchV * dt, -0.07, 0.07);
+    this.roll = clamp(this.roll + this.rollV * dt, -0.09, 0.09);
+    this.heave = -Math.abs(this.roll) * 0.25;
+  }
+
+  /** Short jolt after an impact. */
+  jolt(strength: number) {
+    this.pitchV += clamp(strength * 0.05, 0, 0.6);
+    this.rollV += (Math.random() - 0.5) * clamp(strength * 0.1, 0, 1);
+  }
+}

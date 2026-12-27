@@ -1,0 +1,8 @@
+node_modules
+dist
+dev-dist
+*.log
+.vercel
+.wrangler
+.DS_Store
+.osm-cache
