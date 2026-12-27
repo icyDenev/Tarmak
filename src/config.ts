@@ -1,5 +1,6 @@
 export type CityId = 'miami' | 'miami-beach' | 'nyc' | 'sofia' | 'varna';
 export type TimeId = 'day' | 'golden' | 'night';
+export type WeatherId = 'clear' | 'rain' | 'snow';
 export type ModeId = 'drive' | 'wanted';
 export type QualityId = 'high' | 'medium' | 'low';
 export type SteeringId = 'tilt' | 'buttons' | 'wheel';
@@ -221,8 +222,25 @@ export interface QualityConfig {
   rain: number;
 }
 
+export interface WeatherConfig {
+  /** Water on the road, falling rain, falling and lying snow, 0..1. */
+  wet: number;
+  rain: number;
+  snow: number;
+  overcast: number;
+  /** Extra haze, as a share of the clear-day amount. */
+  haze: number;
+  /** Tyre grip compared with a dry road. */
+  grip: number;
+}
+export const WEATHER: Record<WeatherId, WeatherConfig> = {
+  clear: { wet: 0, rain: 0, snow: 0, overcast: 0, haze: 0, grip: 1 },
+  rain: { wet: 1, rain: 1, snow: 0, overcast: 0.85, haze: 1.6, grip: 0.9 },
+  snow: { wet: 0.3, rain: 0, snow: 1, overcast: 1, haze: 3.2, grip: 0.68 },
+};
+
 export const QUALITY: Record<QualityId, QualityConfig> = {
   high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 2048, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, rain: 900 },
   medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 512, interiors: true, aberration: true, rain: 500 },
-  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 256, interiors: false, aberration: false, rain: 0 },
+  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 256, interiors: false, aberration: false, rain: 160 },
 };

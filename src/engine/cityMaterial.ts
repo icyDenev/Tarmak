@@ -12,6 +12,8 @@ export const cityUniforms = {
   uTime: { value: 0 },
   uNight: { value: 1 },
   uWet: { value: 1 },
+  /** Lying snow, 0..1. */
+  uSnow: { value: 0 },
   uLampMap: { value: null as THREE.Texture | null },
   uMapHalf: { value: 1000 },
   uLampColor: { value: new THREE.Color('#ffc890') },
@@ -66,6 +68,7 @@ varying float vCityAGL;
 uniform float uTime;
 uniform float uNight;
 uniform float uWet;
+uniform float uSnow;
 uniform sampler2D uLampMap;
 uniform sampler2D uNoise;
 uniform float uMapHalf;
@@ -110,6 +113,17 @@ const OCCLUSION = /* glsl */ `
     clearcoatSpecularIndirect *= bakedAo;
   #endif`;
 
+/** Settled snow. Runs once the normal is known, before any light is added. */
+const SNOW = (cover: string) => /* glsl */ `
+  if (uSnow > 0.0) {
+    float snowUp = inverseTransformDirection(normal, viewMatrix).y;
+    float snowCover = uSnow * (${cover});
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.79, 0.86), snowCover);
+    roughnessFactor = mix(roughnessFactor, 0.85, snowCover);
+    metalnessFactor *= 1.0 - snowCover;
+  }`;
+const SNOW_LIES = 'smoothstep(0.35, 0.72, snowUp + (texture2D(uNoise, vCityPos.xz * 0.31 + vCityPos.y * 0.17).g - 0.5) * 0.7)';
+
 export interface PatchOptions {
   vertexPars?: string;
   /** Runs before the position is projected; may change `transformed`. */
@@ -124,6 +138,8 @@ export interface PatchOptions {
   /** Runs after the view-space `normal` is known. */
   normal?: string;
   emissive?: string;
+  /** GLSL expression for how much snow lies here, before `uSnow`. The default covers whatever faces up. */
+  snow?: string;
   /** Runs once the physical `material` is set up, e.g. to vary the clearcoat. */
   physical?: string;
   /** GLSL expression for baked ambient occlusion, 0..1. */
@@ -149,7 +165,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.roughness ?? ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}\n${SNOW(o.snow ?? SNOW_LIES)}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.directDiffuse += ${o.occlusion ? 'material.diffuseColor' : 'diffuseColor.rgb'} * cityLight(vCityPos, inverseTransformDirection(normal, viewMatrix))${o.occlusion ? ` * (${o.occlusion})` : ''};`)

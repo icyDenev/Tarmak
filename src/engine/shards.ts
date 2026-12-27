@@ -3,8 +3,8 @@ import { floorAt } from '../world/floor';
 import { cityMaterial } from './cityMaterial';
 
 const COUNT = 220;
-export type ShardKind = 'glass' | 'red' | 'plastic' | 'paint';
-const LOOK: Record<Exclude<ShardKind, 'paint'>, [string, number, number]> = { glass: ['#6f8a88', 0.006, 0.022], red: ['#7a0c0c', 0.01, 0.035], plastic: ['#0d0e10', 0.02, 0.09] };
+export type ShardKind = 'glass' | 'red' | 'plastic' | 'rubble' | 'leaf' | 'paint';
+const LOOK: Record<Exclude<ShardKind, 'paint'>, [string, number, number]> = { glass: ['#6f8a88', 0.006, 0.022], red: ['#7a0c0c', 0.01, 0.035], plastic: ['#0d0e10', 0.02, 0.09], rubble: ['#8b857c', 0.02, 0.13], leaf: ['#4d6b2c', 0.03, 0.08] };
 
 /** Crumbs of glass, lamp lenses and trim that scatter over the road and stay there for a while. */
 export class Shards {

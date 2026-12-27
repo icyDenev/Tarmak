@@ -154,18 +154,51 @@ export function collideBodies(a: Body, b: Body, restitution = 0.18): number {
   return -vn;
 }
 
+export type PostKind = 'lamp' | 'signal' | 'tree' | 'bollard' | 'hydrant' | 'bin' | 'bench';
+export interface PostRule {
+  hold: number;
+  cost: number;
+  bite: number;
+  radius: number;
+}
+export interface BrokenPost {
+  id: number;
+  /** Velocity of the car at the contact. */
+  vx: number;
+  vz: number;
+}
+
 const CELL = 24;
+
+/** The building wall behind a contact. */
+export interface WallHit {
+  /** Outward normal. */
+  nx: number;
+  nz: number;
+  /** Wall left on either side of the contact, along (-nz, nx) and (nz, -nx). */
+  left: number;
+  right: number;
+  shop: boolean;
+}
 
 /** Solid scenery: wall segments and round posts, in a uniform grid. */
 export class CollisionWorld {
   private segs: number[] = [];
   private posts: number[] = [];
+  private rules: (PostRule | null)[] = [];
+  private tags: number[] = [];
+  /** Tag given to the segments added next: 0 plain, -1 building, -2 shopfront, n + 1 for the parked car with index n. */
+  tag = 0;
+  /** Posts knocked down since the owner last looked. */
+  readonly broken: BrokenPost[] = [];
+  /** Parked cars that were hit hard enough to move. */
+  readonly woken: number[] = [];
   private segGrid = new Map<number, number[]>();
   private postGrid = new Map<number, number[]>();
   private stamp = new Map<number, number>();
   private tick = 0;
   /** Where and how `resolve` last found its strongest contact. The normal points at the body. */
-  readonly last = { x: 0, z: 0, nx: 0, nz: 0, post: false };
+  readonly last = { x: 0, z: 0, nx: 0, nz: 0, post: false, wall: null as WallHit | null };
 
   constructor(public half: number) {
     const h = half;
@@ -182,6 +215,7 @@ export class CollisionWorld {
   addSegment(x0: number, z0: number, x1: number, z1: number) {
     const id = this.segs.length / 4;
     this.segs.push(x0, z0, x1, z1);
+    this.tags.push(this.tag);
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.max(1, Math.ceil(len / (CELL / 3)));
     let last = NaN;
@@ -200,13 +234,23 @@ export class CollisionWorld {
     for (let i = 0; i < 8; i += 2) this.addSegment(c[i], c[i + 1], c[(i + 2) % 8], c[(i + 3) % 8]);
   }
 
-  addPost(x: number, z: number, r: number) {
+  /** Take a parked car out of the solid scenery. */
+  release(car: number) {
+    this.tags.forEach((t, i) => {
+      if (t === car + 1) this.segs.fill(1e6, i * 4, i * 4 + 4);
+    });
+  }
+
+  /** `rule` says how it breaks; without one it never does. Returns the post's id. */
+  addPost(x: number, z: number, r: number, rule: PostRule | null = null) {
     const id = this.posts.length / 3;
     this.posts.push(x, z, r);
+    this.rules.push(rule);
     const c = this.cell(Math.floor(x / CELL), Math.floor(z / CELL));
     const list = this.postGrid.get(c);
     if (list) list.push(id);
     else this.postGrid.set(c, [id]);
+    return id;
   }
 
   private each(x: number, z: number, r: number, seg: (i: number) => void, post?: (i: number) => void) {
@@ -235,7 +279,7 @@ export class CollisionWorld {
     const r = b.hw;
     const reach = b.hl - r;
     let impact = 0;
-    const hit = (ox: number, oz: number, nx: number, nz: number, depth: number, soft: number, post: boolean) => {
+    const hit = (ox: number, oz: number, nx: number, nz: number, depth: number, soft: number, post: boolean, wall = -1) => {
       b.x += nx * depth;
       b.z += nz * depth;
       const vx = b.vx + b.yawRate * oz;
@@ -244,7 +288,7 @@ export class CollisionWorld {
       if (vn >= 0) return;
       if (-vn > impact) {
         impact = -vn;
-        Object.assign(this.last, { x: b.x + ox - nx * r, z: b.z + oz - nz * r, nx, nz, post });
+        Object.assign(this.last, { x: b.x + ox - nx * r, z: b.z + oz - nz * r, nx, nz, post, wall: wall < 0 ? null : this.wallAt(wall, b.x + ox - nx * r, b.z + oz - nz * r, nx, nz) });
       }
       const inertia = (b.hl * b.hl + b.hw * b.hw) / 3;
       const t = oz * nx - ox * nz;
@@ -259,6 +303,7 @@ export class CollisionWorld {
       b.vx -= tx * f;
       b.vz -= tz * f;
     };
+    const closing = (ox: number, oz: number, nx: number, nz: number) => -((b.vx + b.yawRate * oz) * nx + (b.vz - b.yawRate * ox) * nz);
     for (let k = -1; k <= 1; k++) {
       const ox = s * reach * k;
       const oz = c * reach * k;
@@ -272,13 +317,38 @@ export class CollisionWorld {
         const nx = px - dx * t;
         const nz = pz - dz * t;
         const d = Math.hypot(nx, nz);
-        if (d < r && d > 1e-6) hit(ox, oz, nx / d, nz / d, r - d, 0.15, false);
+        if (d >= r || d <= 1e-6) return;
+        const tag = this.tags[i / 4];
+        if (tag > 0 && closing(ox, oz, nx / d, nz / d) > 0.8) {
+          if (!this.woken.includes(tag - 1)) this.woken.push(tag - 1);
+          return;
+        }
+        hit(ox, oz, nx / d, nz / d, r - d, 0.15, false, tag < 0 ? i : -1);
       }, (i) => {
         const nx = b.x + ox - this.posts[i];
         const nz = b.z + oz - this.posts[i + 1];
         const d = Math.hypot(nx, nz);
         const rr = r + this.posts[i + 2];
-        if (d < rr && d > 1e-6) hit(ox, oz, nx / d, nz / d, rr - d, 0.05, true);
+        if (d >= rr || d <= 1e-6) return;
+        const rule = this.rules[i / 3];
+        const speed = closing(ox, oz, nx / d, nz / d);
+        const heavy = b.mass / 1500;
+        if (!rule || speed * Math.sqrt(heavy) < rule.hold) {
+          // Low things that are only nudged do not stop a car.
+          if (!rule || speed > 0.05) hit(ox, oz, nx / d, nz / d, rr - d, 0.05, true);
+          return;
+        }
+        this.broken.push({ id: i / 3, vx: b.vx, vz: b.vz });
+        this.posts[i + 2] = -1e3;
+        const loss = Math.min(speed, rule.cost / heavy);
+        b.vx += (nx / d) * loss;
+        b.vz += (nz / d) * loss;
+        b.yawRate = clamp(b.yawRate + (loss * (oz * nx - ox * nz)) / d / ((b.hl * b.hl + b.hw * b.hw) / 3), -4, 4);
+        const bite = Math.min(speed, rule.bite);
+        if (bite > impact) {
+          impact = bite;
+          Object.assign(this.last, { x: this.posts[i], z: this.posts[i + 1], nx: nx / d, nz: nz / d, post: true, wall: null });
+        }
       });
     }
     // Hard guarantee: nobody leaves the district.
@@ -286,6 +356,19 @@ export class CollisionWorld {
     b.x = clamp(b.x, -lim, lim);
     b.z = clamp(b.z, -lim, lim);
     return impact;
+  }
+
+  private wallAt(i: number, x: number, z: number, hx: number, hz: number): WallHit {
+    const S = this.segs;
+    const len = Math.hypot(S[i + 2] - S[i], S[i + 3] - S[i + 1]) || 1;
+    let nx = -(S[i + 3] - S[i + 1]) / len, nz = (S[i + 2] - S[i]) / len;
+    const t = clamp((x - S[i]) * nz - (z - S[i + 1]) * nx, 0, len);
+    const flip = nx * hx + nz * hz < 0;
+    if (flip) {
+      nx = -nx;
+      nz = -nz;
+    }
+    return { nx, nz, left: flip ? len - t : t, right: flip ? t : len - t, shop: this.tags[i / 4] === -2 };
   }
 
   /** True when nothing solid crosses the straight line between two points. */

@@ -344,7 +344,10 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
         c.vert(ax, wallTop, az, k, 0, yTop, f, tint);
         c.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
       }
-      if (solid && near) world.addSegment(ax, az, bx, bz);
+      if (solid && near) {
+        world.tag = f[2] ? -2 : -1;
+        world.addSegment(ax, az, bx, bz);
+      }
       if (shops.length && len > 2 && near && b.base < 1) fronts.push({ x0: ax, z0: az, x1: bx, z1: bz, nx, nz, y: b.y, top: wallTop });
     }
   }

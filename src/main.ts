@@ -178,7 +178,7 @@ async function drive() {
     const map = await loadCity(settings.city);
     bar.style.transform = 'scaleX(0.2)';
     const car = carById(settings.car);
-    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0], settings.mode, settings.time, settings.quality, (f, text) => {
+    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0], settings.mode, settings.time, settings.weather, settings.quality, (f, text) => {
       bar.style.transform = `scaleX(${f})`;
       label.textContent = text;
     });

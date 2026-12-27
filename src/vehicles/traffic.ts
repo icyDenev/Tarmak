@@ -5,6 +5,7 @@ import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city
 import type { Body, Obb } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
 import { MODEL_BODY, type ModelId } from './fleet';
+import { unhurt } from './bruises';
 
 const COLORS = ['#c9ccd0', '#8a9097', '#14161a', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50', '#26282c', '#93a4b3'].map((c) => new THREE.Color(c));
 
@@ -29,6 +30,7 @@ export class TrafficCar implements Body {
   braking = 0;
   /** Seconds since a crash; negative while the car is driving normally. */
   crashed = -1;
+  readonly bruises = unhurt();
   waiting = 0;
   edge!: GraphEdge;
   /** +1 when driving from node a to node b. */
@@ -96,6 +98,13 @@ export class Traffic {
     this.cars.push(car);
   }
 
+  /** A parked car that was hit joins as a wreck, so it can be shoved around. */
+  adopt(model: ModelId, color: THREE.Color, x: number, z: number, yaw: number) {
+    const car = new TrafficCar(model, color, this.rng());
+    Object.assign(car, { x, z, yaw, crashed: 0 });
+    this.cars.push(car);
+  }
+
   /** Distance to the right of the road's centre line for a random lane. */
   private laneOffset(e: GraphEdge) {
     const r = e.road;
@@ -148,7 +157,7 @@ export class Traffic {
       else this.drive(c, dt, time, player, others, sirens);
     }
     this.spawnTimer -= dt;
-    if (cars.length < this.count && this.spawnTimer <= 0) {
+    if (cars.reduce((n, c) => n + (c.crashed < 0 ? 1 : 0), 0) < this.count && this.spawnTimer <= 0) {
       this.spawnTimer = 0.08;
       this.trySpawn(player.x, player.z, hx, hz, 90);
     }

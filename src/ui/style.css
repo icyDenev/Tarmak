@@ -68,6 +68,9 @@ a { color: inherit; pointer-events: auto; }
 .card canvas, .nothumb, .sky { width: 70px; height: 70px; border-radius: 3px; flex: none; background: var(--slab-2); }
 .sky[data-time='night'] { background: linear-gradient(#0a1230 45%, #ffb35c 60%, #0c0d10 64%, #6d5230); }
 .sky[data-time='golden'] { background: linear-gradient(#56689a, #ffab63 62%, #4a3b38 64%, #7d5b45); }
+.sky[data-time='clear'] { background: linear-gradient(#7fb2e2, #dcebf5 62%, #77797b 64%, #97999a); }
+.sky[data-time='rain'] { background: repeating-linear-gradient(100deg, #ffffff30 0 1px, #0000 1px 9px), linear-gradient(#4d5965, #8b98a3 62%, #1f262d 64%, #5f7282); }
+.sky[data-time='snow'] { background: radial-gradient(circle at 25% 25%, #fff 2px, #0000 3px) 0 0 / 17px 19px, linear-gradient(#97a3b0, #cfd7df 62%, #eef2f6 64%, #dde4ec); }
 .sky[data-time='day'] { background: linear-gradient(#3d7fd0, #cfe3f2 62%, #6d7073 64%, #8b8e90); }
 .drive { background: var(--lane); color: var(--tar); border-radius: 6px; min-width: 168px; font-size: 27px; font-weight: 900; letter-spacing: -0.02em; position: relative; align-self: stretch; min-height: 64px; max-height: 84px; padding-top: 5px; }
 .drive:active { transform: translateY(1px); background: #ffd65c; }
