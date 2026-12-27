@@ -4,7 +4,7 @@ import { signFor } from './parody.mjs';
 /** Shops nearer to each other than this share one sign. */
 const SIGN_GAP = 5;
 const LANDMARKS = {
-  nyc: [[/New York Public Library/i, 'nypl'], [/^Bryant Park$/i, 'bryant']],
+  nyc: [[/Schwarzman|New York Public Library.*Main/i, 'nypl'], [/^Bryant Park$/i, 'bryant']],
   varna: [[/Фестивален и Конгресен/i, 'festival'], [/Плувен комплекс/i, 'pools']],
 };
 /** Short key of a hand-finished place, so that real names are not needed in the game. */
@@ -86,9 +86,11 @@ export function convertDetail(city, detail, district, water) {
       }
     }
     if (t.shop || t.amenity || ['hotel', 'hostel', 'museum'].includes(t.tourism)) {
-      if (!t.name || t.amenity === 'fountain' || t.shop === 'vacant' || num(t.level) > 0 || num(t.level) < 0) continue;
+      if (!t.name || t.amenity === 'fountain' || t.shop === 'vacant' || num(t.level) < 0) continue;
       const p = centre(el);
-      if (p && inside(p)) shops.push({ p, ...signFor(t, /^(sofia|varna)$/.test(city.id) ? 'bg' : 'en') });
+      const sign = signFor(t, /^(sofia|varna)$/.test(city.id) ? 'bg' : 'en');
+      // Small businesses upstairs have no sign on the street; the big names do.
+      if (p && inside(p) && (sign.known || !(num(t.level) > 0))) shops.push({ p, ...sign });
     }
   }
   for (const [key, list] of [['trees', broad], ['conifers', conifer]]) if (list.length) push('MultiPoint', list.map(toLonLat), { t: key });

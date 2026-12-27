@@ -5,12 +5,17 @@ import { RoadGraph, type Road, type RoadKind } from './roadGraph';
 /** Rings are flat x, z arrays without a repeated end point. */
 export interface Area {
   rings: number[][];
+  /** Key of a place that gets its own finishing touches; see landmarks.ts. */
+  landmark?: string;
 }
 /** Water lies level, `level` metres above the district's zero. */
 export interface Water extends Area {
   level: number;
 }
+/** church, kiosk, or the facade's material: glass, brick, stone, panels */
+export type BuildingKind = 'c' | 'k' | 'g' | 'b' | 's' | 'p';
 export interface Building extends Area {
+  kind?: BuildingKind;
   /** Ground-floor height. */
   y: number;
   height: number;
@@ -18,7 +23,39 @@ export interface Building extends Area {
   roof?: 'd' | 'y' | 'h';
   roofHeight?: number;
   color?: string;
-  name?: string;
+}
+export interface Path {
+  pts: number[];
+  width: number;
+  steps: boolean;
+}
+export interface FreeWall {
+  pts: number[];
+  height: number;
+  hedge: boolean;
+}
+export interface Pool extends Area {
+  swim: boolean;
+}
+/** A business at its real position, under an invented name. */
+export interface Shop {
+  x: number;
+  z: number;
+  name: string;
+  back: string;
+  letters: string;
+}
+/** Smaller things surveyed by OpenStreetMap. Points are flat x, z lists. */
+export interface Details {
+  trees: number[];
+  conifers: number[];
+  jets: number[];
+  /** x, z, size (1 or 2) */
+  statues: number[];
+  paths: Path[];
+  walls: FreeWall[];
+  pools: Pool[];
+  shops: Shop[];
 }
 export interface CityMap {
   half: number;
@@ -30,6 +67,7 @@ export interface CityMap {
   beaches: Area[];
   plazas: Area[];
   signals: { x: number; z: number }[];
+  details: Details;
   graph: RoadGraph;
   terrain: Terrain;
 }
@@ -59,7 +97,9 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
   const map: Omit<CityMap, 'graph' | 'terrain'> = {
     half: geo.properties.size / 2, attribution: geo.properties.attribution,
     roads: [], buildings: [], water: [], parks: [], beaches: [], plazas: [], signals: [],
+    details: { trees: [], conifers: [], jets: [], statues: [], paths: [], walls: [], pools: [], shops: [] },
   };
+  const d = map.details;
   for (const f of geo.features) {
     const p = f.properties;
     const c = f.geometry.coordinates;
@@ -73,13 +113,26 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
       case 'building':
         map.buildings.push({
           rings: rings(c), y: (p.y as number) ?? 0, height: p.h as number, base: (p.mh as number) ?? 0, roof: p.r as Building['roof'],
-          roofHeight: p.rh as number | undefined, color: p.c as string | undefined, name: p.n as string | undefined,
+          roofHeight: p.rh as number | undefined, color: p.c as string | undefined,
+          kind: p.b as BuildingKind | undefined, landmark: p.lm as string | undefined,
         });
         break;
       case 'water': map.water.push({ rings: rings(c), level: (p.lv as number) ?? 0 }); break;
-      case 'park': map.parks.push({ rings: rings(c) }); break;
+      case 'park': map.parks.push({ rings: rings(c), landmark: p.lm as string | undefined }); break;
       case 'beach': map.beaches.push({ rings: rings(c) }); break;
       case 'plaza': map.plazas.push({ rings: rings(c) }); break;
+      case 'trees': d.trees = flat(c as Position[]); break;
+      case 'conifers': d.conifers = flat(c as Position[]); break;
+      case 'jet': d.jets.push(...flat([c as Position])); break;
+      case 'statue': d.statues.push(...flat([c as Position]), p.s as number); break;
+      case 'path': d.paths.push({ pts: flat(c as Position[]), width: p.w as number, steps: !!p.s }); break;
+      case 'wall': d.walls.push({ pts: flat(c as Position[]), height: p.h as number, hedge: !!p.g }); break;
+      case 'pool': d.pools.push({ rings: rings(c), swim: !!p.s }); break;
+      case 'shop': {
+        const [x, z] = flat([c as Position]);
+        d.shops.push({ x, z, name: p.n as string, back: p.b as string, letters: p.f as string });
+        break;
+      }
       case 'signal': {
         const [x, z] = flat([c as Position]);
         map.signals.push({ x, z });

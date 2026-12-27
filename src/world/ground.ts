@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
 import { groundAt, groundSlope, type HeightGrid } from './terrain';
-import type { Area, CityMap } from './osmLoader';
+import { pointInArea, type Area, type CityMap } from './osmLoader';
 import type { GraphEdge } from './roadGraph';
 import { GROUND, type SurfaceSet } from './textures';
 
@@ -58,6 +58,7 @@ export function offsetSides(pts: number[], w: number): number[] {
 const FLAG_CROSSING = 1;
 const FLAG_PARKING = 2;
 const FLAG_EDGE = 4;
+const FLAG_STEPS = 8;
 
 /**
  * Surfaces are stacked in order without gaps between them. Each step up pulls a surface this
@@ -157,7 +158,7 @@ class GroundBuilder {
     this.begin();
     for (let i = 0; i < n; i++) this.tri([x, z, 99, 0, -1, -1], rim[i], rim[(i + 1) % n], [layer + 8 * rank, 0, 0, 0]);
   }
-  ribbon(e: GraphEdge, w: number, g: number[], startCut: number, endCut: number) {
+  ribbon(e: { pts: number[]; cum: number[]; len: number }, w: number, g: number[], startCut: number, endCut: number) {
     const side = offsetSides(e.pts, w);
     this.begin();
     let prev: [Corner, Corner] | null = null;
@@ -173,10 +174,10 @@ class GroundBuilder {
     }
   }
   /** Flat polygon at one height; not cut, not draped. */
-  level(a: Area, y: number, layer: number) {
+  level(a: Area, y: number, layer: number, bucket = this.bucket(1e6, 0), swim = false) {
     const base = this.pos.length / 3;
-    for (const r of a.rings) for (let i = 0; i < r.length; i += 2) this.vert(r[i], y, r[i + 1], 0, 1, 0, [layer, 0, 0, 0], [99, 0, -1, -1]);
-    const out = this.bucket(1e6, 0); // reaches past the horizon, so it is always drawn
+    for (const r of a.rings) for (let i = 0; i < r.length; i += 2) this.vert(r[i], y, r[i + 1], 0, 1, 0, [layer, swim ? 1 : 0, 0, 0], [99, 0, -1, -1]);
+    const out = bucket; // the default square is always drawn, for water that reaches past the horizon
     const p = this.pos;
     for (const t of triangulate(a.rings)) {
       const [i, j, k] = t.map((v) => (base + v) * 3);
@@ -197,6 +198,21 @@ class GroundBuilder {
       this.vert(x0, top0, z0, nx, 0, nz, g, r);
       if (s > 0) out.push(a, a + 1, a + 2, a, a + 2, a + 3);
       else out.push(a, a + 2, a + 1, a, a + 3, a + 2);
+    }
+  }
+  /** A free-standing wall along a line, with a flat top. */
+  fence(pts: number[], thick: number, top: (x: number, z: number) => number, layer: number) {
+    const side = offsetSides(pts, thick / 2);
+    const g = [layer + 8 * (DRY_RANK + 1), 0, 0, 0], r = [99, 0, -1, -1];
+    for (let i = 0; i + 7 < side.length; i += 4) {
+      const [ax, az, bx, bz, cx, cz, dx, dz] = side.slice(i, i + 8);
+      const t0 = top((ax + bx) / 2, (az + bz) / 2), t1 = top((cx + dx) / 2, (cz + dz) / 2);
+      for (const [x0, z0, x1, z1] of [[ax, az, cx, cz], [bx, bz, dx, dz]]) this.wall(x0, z0, x1, z1, t0, t1, groundAt(x0, z0) - 0.3, groundAt(x1, z1) - 0.3, layer);
+      const v = this.vert(ax, t0, az, 0, 1, 0, g, r);
+      this.vert(bx, t0, bz, 0, 1, 0, g, r);
+      this.vert(dx, t1, dz, 0, 1, 0, g, r);
+      this.vert(cx, t1, cz, 0, 1, 0, g, r);
+      this.bucket(ax, az).push(v, v + 1, v + 2, v, v + 2, v + 3);
     }
   }
   /** The ground beyond the district, down to the horizon. */
@@ -284,7 +300,13 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   const R = map.half;
   b.area({ rings: [[-R, -R, R, -R, R, R, -R, R]] }, GROUND.concrete, RANK.land);
   b.scenery(terrain.far, R);
-  for (const a of map.parks) b.area(a, GROUND.grass, RANK.green);
+  const special = map.parks.filter((a) => a.landmark);
+  for (const a of map.parks) {
+    // Gravel court with its lawn on top, or an ordinary lawn.
+    const [x, z] = a.rings[0];
+    const nested = !a.landmark && special.some((p) => pointInArea(x, z, p));
+    b.area(a, a.landmark ? GROUND.sand : GROUND.grass, nested ? RANK.plaza : RANK.green);
+  }
   for (const a of map.beaches) b.area(a, GROUND.sand, RANK.green);
   for (const a of map.water) b.level(a, a.level, GROUND.water);
   for (const a of map.plazas) b.area(a, GROUND.cobble, RANK.plaza);
@@ -292,6 +314,22 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     const [h0, h1] = [groundAt(s.x0, s.z0), groundAt(s.x1, s.z1)];
     b.wall(s.x0, s.z0, s.x1, s.z1, h0, h1, s.foot ?? h0 - s.thick!, s.foot ?? h1 - s.thick!, GROUND.concrete);
   }
+
+  for (const p of map.details.paths) {
+    const cum = [0];
+    for (let i = 2; i < p.pts.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1]));
+    b.ribbon({ pts: p.pts, cum, len: cum[cum.length - 1] }, p.width / 2, [GROUND.sidewalk + 8 * RANK.path, 0, 0, p.steps ? FLAG_STEPS : 0], 0, 0);
+  }
+  for (const p of map.details.pools) {
+    // A basin with a low rim, filled to one level.
+    const r = p.rings[0];
+    let top = -Infinity;
+    for (let i = 0; i < r.length; i += 2) top = Math.max(top, groundAt(r[i], r[i + 1]));
+    const rim = top + (p.swim ? 0.12 : 0.42);
+    b.level(p, rim - 0.1, GROUND.water, b.bucket(r[0], r[1]), p.swim);
+    b.fence([...r, r[0], r[1]], 0.36, () => rim, GROUND.sidewalk);
+  }
+  for (const w of map.details.walls) b.fence(w.pts, w.hedge ? 0.7 : 0.32, (x, z) => groundAt(x, z) + w.height, w.hedge ? GROUND.grass : GROUND.concrete);
 
   const inside = (e: GraphEdge) => e.road.kind !== 'w';
   for (const e of graph.edges) {
@@ -403,6 +441,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         vec2 c = texture(uGD, vec3(w2 / 9.0 - uTime * vec2(0.014, 0.019), 6.0)).rg;
         gDetail = vec4((a + c) * 0.5, 0.05, 0.0);
         diffuseColor.rgb = mix(vec3(0.012, 0.045, 0.06), vec3(0.02, 0.10, 0.13), 1.0 - uNight);
+        if (vG.y > 0.5) diffuseColor.rgb = vec3(0.05, 0.42, 0.52);
       } else {
         vec3 uvw = vec3(w2 / scale, layer);
         g0 = texture(uGA, uvw);
@@ -414,7 +453,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           float curb = 1.0 - smoothstep(0.26, 0.30, abs(vR.x) - vG.y);
           col = mix(col, vec3(0.40, 0.39, 0.37), curb);
         }
-        if (asphalt || layer < 2.5) {
+        if (vG.w > ${FLAG_STEPS - 1}.5) {
+          // Each tread ends in a light edge above a dark riser.
+          float t = fract(vR.y / 0.38);
+          float far = clamp(fwidth(vR.y) * 2.5, 0.0, 1.0);
+          col *= mix(0.45 + 0.75 * smoothstep(0.0, 0.3, t), 0.95, far);
+        } else if (asphalt || layer < 2.5) {
           vec2 m = clamp(markings(), 0.0, 1.0);
           float wear = smoothstep(0.18, 0.5, g0.a * 0.6 + lowN.g * 0.5);
           m *= 0.45 + 0.5 * wear;
