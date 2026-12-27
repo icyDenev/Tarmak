@@ -65,9 +65,10 @@ const hash = (n) => {
 
 /**
  * Convert raw Overpass responses to the compact GeoJSON the game bundles.
+ * `roofHeight(x, y)` estimates the height of buildings that carry no tag for it.
  * Feature types (`t`): road, building, water, park, beach, plaza, signal.
  */
-export function convert(city, district, water) {
+export function convert(city, district, water, roofHeight = null) {
   const { toLocal, toLonLat } = projector(city.center);
   const half = city.size / 2;
   const line = (g) => (g ?? []).filter(Boolean).map((p) => toLocal(p.lon, p.lat));
@@ -122,7 +123,10 @@ export function convert(city, district, water) {
       let h = metres(tags.height) ?? (levels ? levels * 3.3 + 1 : undefined);
       if (h === undefined) {
         const [lo, hi] = city.levels;
-        const lv = area < 60 ? 1 : Math.round(lo + (hi - lo) * hash(el.id % 100003));
+        const guess = roofHeight?.(cx, cy);
+        const lv = area < 60 ? 1
+          : guess ? Math.max(1, Math.min(hi + 3, Math.round((guess - 1) / 3.3 + hash(el.id % 100003) - 0.5)))
+          : Math.round(lo + (hi - lo) * hash(el.id % 100003));
         h = lv * 3.3 + 1;
       }
       const minLevel = num(tags['building:min_level']);
@@ -139,8 +143,10 @@ export function convert(city, district, water) {
   }
   // Where detailed parts cover most of an outline, the parts replace it.
   const buildings = parts.slice();
-  for (const o of outlines) {
-    const covered = parts.filter((p) => p.mh < 4 && pointInRing([p.cx, p.cy], o.outer)).reduce((s, p) => s + p.area, 0);
+  for (const [i, o] of outlines.entries()) {
+    const within = parts.filter((p) => pointInRing([p.cx, p.cy], o.outer));
+    if (within.length) for (const p of [o, ...within]) p.group ??= i;
+    const covered = within.filter((p) => p.mh < 4).reduce((s, p) => s + p.area, 0);
     if (covered < o.area * 0.6) buildings.push(o);
   }
   const CELL = 40;
@@ -230,6 +236,7 @@ export function convert(city, district, water) {
 
   for (const b of buildings) {
     const props = { t: 'building', h: +b.h.toFixed(1) };
+    if (b.group !== undefined) props.g = b.group;
     if (b.mh > 0) props.mh = +b.mh.toFixed(1);
     if (b.roof) props.r = b.roof;
     if (b.rh) props.rh = +b.rh.toFixed(1);

@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { CITIES } from './osm/cities.mjs';
 import { downloadElevation } from './osm/elevation.mjs';
+import { bakeTerrain, roofEstimator } from './osm/terrain.mjs';
 import { convert, overpassQueries } from './osm/convert.mjs';
 
 const ENDPOINTS = (process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : [
@@ -68,11 +69,14 @@ for (const city of CITIES.filter((c) => !only.length || only.includes(c.id))) {
   const water = await cached(`${city.id}-water`, q.water);
   const detail = await cached(`${city.id}-detail`, q.detail);
   const elevation = await cached(`${city.id}-elevation`, { center: city.center, source: city.elevation, v: 1 }, () => downloadElevation(city));
-  const geo = convert(city, district, water);
+  const geo = convert(city, district, water, roofEstimator(city, elevation, 1.35));
+  const { terrain, stats } = bakeTerrain(city, geo, elevation);
   console.log(`  ${detail.elements.length} details, elevation ${elevation.ground.w} x ${elevation.ground.h}`);
   const count = (t) => geo.features.filter((f) => f.properties.t === t).length;
   if (count('road') < 50 || count('building') < 100) throw new Error(`${city.id}: the download looks incomplete`);
   const text = JSON.stringify(geo);
   await writeFile(`${OUT}${city.id}.geojson`, text);
+  await writeFile(`${OUT}${city.id}.terrain.json`, JSON.stringify(terrain));
+  console.log(`  ground ${stats.low.toFixed(1)} to ${stats.high.toFixed(1)} m, street grade 95% ${(stats.grade95 * 100).toFixed(1)}%, max ${(stats.gradeMax * 100).toFixed(1)}%`);
   console.log(`${city.id}: ${count('road')} roads, ${count('building')} buildings, ${count('water')} water areas, ${(text.length / 1e6).toFixed(2)} MB`);
 }
