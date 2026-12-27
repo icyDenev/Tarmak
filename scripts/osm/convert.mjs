@@ -1,4 +1,5 @@
 import { clipLine, clipRing, coastToSea, joinLines, pointInRing, pointSegDist, projector, ringArea, simplify, simplifyRing } from './geo.mjs';
+import { landmarkKey } from './detail.mjs';
 
 /** How far past the playable square water is kept, so the sea reaches the horizon. */
 export const WATER_MARGIN = 2600;
@@ -38,6 +39,14 @@ way[place=square];relation[type=multipolygon][place=square];
 way[natural=coastline];way[natural=water];relation[type=multipolygon][natural=water];
 way[waterway=riverbank];
 );out geom;`,
+    detail: `[out:json][timeout:180][bbox:${box(500)}];(
+node[natural=tree];way[natural=tree_row];
+way[barrier~"^(retaining_wall|city_wall|wall|hedge)$"];way[natural=cliff];way[highway=steps];
+way[leisure=swimming_pool];nwr[leisure=sports_centre];
+nwr[shop][name];nwr[amenity~"^(restaurant|cafe|bar|pub|fast_food|pharmacy|bank|theatre|cinema|ice_cream)$"][name];nwr[tourism~"^(hotel|hostel|museum|artwork)$"];
+nwr[amenity=fountain];nwr[historic~"^(monument|memorial)$"];
+way[highway~"^(footway|path|cycleway)$"];
+);out geom;`,
   };
 }
 
@@ -55,9 +64,22 @@ const hash = (n) => {
   return s - Math.floor(s);
 };
 
+/** What a building is or is made of, where that changes how it looks: church, kiosk, glass, brick, concrete, hotel, shop. */
+function buildingKind(tags) {
+  const type = tags.building ?? '';
+  if (/^(church|cathedral|chapel|mosque|synagogue|temple)$/.test(type) || tags.amenity === 'place_of_worship') return 'c';
+  if (/^(kiosk|hut|shed|garage|garages|roof|service|container)$/.test(type)) return 'k';
+  const wall = tags['building:material'] ?? tags['building:facade:material'] ?? '';
+  if (/glass|mirror/.test(wall)) return 'g';
+  if (/brick/.test(wall)) return 'b';
+  if (/stone|marble|limestone|sandstone/.test(wall)) return 's';
+  if (/concrete|metal/.test(wall)) return 'p';
+  return undefined;
+}
+
 /**
  * Convert raw Overpass responses to the compact GeoJSON the game bundles.
- * Feature types (`t`): road, building, water, park, beach, plaza, signal.
+ * Feature types (`t`): road, building, water, park, beach, plaza, signal. See detail.mjs for the smaller things.
  */
 export function convert(city, district, water) {
   const { toLocal, toLonLat } = projector(city.center);
@@ -112,27 +134,39 @@ export function convert(city, district, water) {
       if (area < (isPart ? 4 : 18)) continue;
       const levels = num(tags['building:levels']);
       let h = metres(tags.height) ?? (levels ? levels * 3.3 + 1 : undefined);
-      if (h === undefined) {
-        const [lo, hi] = city.levels;
-        const lv = area < 60 ? 1 : Math.round(lo + (hi - lo) * hash(el.id % 100003));
-        h = lv * 3.3 + 1;
-      }
       const minLevel = num(tags['building:min_level']);
       const mh = metres(tags.min_height) ?? (minLevel ? minLevel * 3.3 : 0);
       const shape = tags['roof:shape'];
       (isPart ? parts : outlines).push({
-        ...p, area, cx, cy, h: Math.max(3, h), mh,
+        ...p, area, cx, cy, h: h === undefined ? undefined : Math.max(3, h), mh, seed: el.id % 100003,
         roof: ['dome', 'onion'].includes(shape) ? 'd' : ['pyramidal', 'cone'].includes(shape) ? 'y' : ['hipped', 'gabled', 'half-hipped', 'mansard'].includes(shape) ? 'h' : undefined,
         rh: metres(tags['roof:height']),
         color: tags['building:colour'],
-        name: tags.name,
+        landmark: landmarkKey(city, tags),
+        kind: buildingKind(tags),
       });
     }
   }
+  // Untagged buildings take after their tagged neighbours; streets are usually built to one height.
+  const tagged = outlines.filter((o) => o.h !== undefined && o.area > 80 && o.h < 60);
+  for (const b of [...outlines, ...parts]) {
+    if (b.h !== undefined) continue;
+    const [lo, hi] = city.levels;
+    let levels = lo + (hi - lo) * hash(b.seed);
+    const around = tagged.map((o) => [Math.hypot(o.cx - b.cx, o.cy - b.cy), o.h]).filter(([d]) => d < 90).sort((p, q) => p[0] - q[0]).slice(0, 5);
+    if (around.length > 1) levels = (around.map((q) => q[1]).sort((p, q) => p - q)[around.length >> 1] - 1) / 3.3 + hash(b.seed) * 1.6 - 0.8;
+    b.h = (b.area < 60 ? 1 : Math.max(1, Math.round(levels))) * 3.3 + 1;
+    if (b.mh >= b.h) b.h = b.mh + 3.3;
+  }
   // Where detailed parts cover most of an outline, the parts replace it.
   const buildings = parts.slice();
-  for (const o of outlines) {
-    const covered = parts.filter((p) => p.mh < 4 && pointInRing([p.cx, p.cy], o.outer)).reduce((s, p) => s + p.area, 0);
+  for (const [i, o] of outlines.entries()) {
+    const within = parts.filter((p) => pointInRing([p.cx, p.cy], o.outer));
+    if (within.length) for (const p of [o, ...within]) {
+      p.group ??= i;
+      p.landmark ??= o.landmark;
+    }
+    const covered = within.filter((p) => p.mh < 4).reduce((s, p) => s + p.area, 0);
     if (covered < o.area * 0.6) buildings.push(o);
   }
   const CELL = 40;
@@ -222,11 +256,13 @@ export function convert(city, district, water) {
 
   for (const b of buildings) {
     const props = { t: 'building', h: +b.h.toFixed(1) };
+    if (b.group !== undefined) props.g = b.group;
     if (b.mh > 0) props.mh = +b.mh.toFixed(1);
     if (b.roof) props.r = b.roof;
     if (b.rh) props.rh = +b.rh.toFixed(1);
     if (b.color && /^#[0-9a-f]{6}$/i.test(b.color)) props.c = b.color;
-    if (b.name) props.n = b.name;
+    if (b.landmark) props.lm = b.landmark;
+    if (b.kind) props.b = b.kind;
     pushPolygon(b, props, half + 60, 0.25, 3);
   }
 
@@ -235,7 +271,8 @@ export function convert(city, district, water) {
     const tags = el.tags ?? {};
     if (tags.building || tags['building:part'] || tags.highway) continue;
     const t = tags.natural === 'beach' ? 'beach' : tags.place === 'square' ? 'plaza' : tags.leisure || tags.landuse === 'grass' ? 'park' : null;
-    if (t) for (const p of polygons(el)) pushPolygon(p, { t }, half, 0.6, 80);
+    const lm = landmarkKey(city, tags);
+    if (t) for (const p of polygons(el)) pushPolygon(p, lm ? { t, lm } : { t }, half, 0.6, 80);
   }
 
   // ---- water -----------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CarConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
+import { groundPose } from '../world/terrain';
 import type { CollisionWorld } from '../world/collision';
 import { ZONES, type CarModel } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
@@ -135,8 +136,8 @@ export class PlayerCar {
 
   /** Follow the physics body and drive the lights. */
   update(v: Vehicle, dt: number, night: number, damage: CarDamage, world?: CollisionWorld) {
-    this.root.position.set(v.x, 0, v.z);
-    this.root.rotation.y = v.yaw;
+    const { wheelbase, width } = this.config.body;
+    this.root.position.set(v.x, groundPose(v.x, v.z, v.yaw, wheelbase / 2, width / 2, this.root.quaternion), v.z);
     this.spin += (v.forwardSpeed / this.config.body.wheelRadius) * dt * (v.handbrake ? 0.15 : 1);
     this.steer += (v.steerAngle - this.steer) * Math.min(1, dt * 18);
     // A missing wheel drops its corner of the car.
@@ -152,14 +153,14 @@ export class PlayerCar {
     this.setLights(lights, v.braking);
     const working = Number(lit[0]) + Number(lit[1]);
     cityUniforms.uHeadPower.value = lights * (0.5 + 0.5 * night) * [0, 0.55, 1][working];
-    const dir = cityUniforms.uHeadDir.value.set(Math.sin(v.yaw), -0.045, Math.cos(v.yaw)).normalize();
+    const dir = cityUniforms.uHeadDir.value.set(0, -0.045, 1).normalize().applyQuaternion(this.root.quaternion);
     const lamps = this.model.headlights.filter((_, i) => lit[i]);
     this.v.set(0, 0, 0);
     for (const l of lamps) this.v.addScaledVector(l, 1 / lamps.length);
     cityUniforms.uHeadPos.value.copy(this.v).applyMatrix4(this.root.matrixWorld);
     this.beams.count = lights ? lamps.length : 0;
     if (this.beams.count) {
-      lamps.forEach((p, i) => setCone(this.beams, i, this.v.copy(p).applyMatrix4(this.root.matrixWorld), this.d.copy(dir).setY(-0.02).normalize(), 17, 3.4, WARM, 0.32 * night));
+      lamps.forEach((p, i) => setCone(this.beams, i, this.v.copy(p).applyMatrix4(this.root.matrixWorld), this.d.copy(dir), 17, 3.4, WARM, 0.32 * night));
       this.beams.instanceMatrix.needsUpdate = true;
       this.beams.instanceColor!.needsUpdate = true;
     }

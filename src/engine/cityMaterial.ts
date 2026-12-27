@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GROUND_GLSL, terrainUniforms } from '../world/terrain';
 
 /**
  * Lighting shared by every material in the city. Hundreds of street lamps are baked in one
@@ -26,10 +27,14 @@ export const cityUniforms = {
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uSunHaze: { value: new THREE.Color() },
   uNoise: { value: null as THREE.Texture | null },
+  ...terrainUniforms,
 };
 
 const VERT_PARS = /* glsl */ `
 varying vec3 vCityPos;
+/** Height above the ground. */
+varying float vCityAGL;
+${GROUND_GLSL}
 `;
 const VERT_MAIN = /* glsl */ `
 #include <project_vertex>
@@ -38,6 +43,7 @@ vec4 cityPos = vec4(transformed, 1.0);
   cityPos = instanceMatrix * cityPos;
 #endif
 vCityPos = (modelMatrix * cityPos).xyz;
+vCityAGL = vCityPos.y - groundHeight(vCityPos.xz);
 `;
 export const HAZE_GLSL = /* glsl */ `
 uniform vec3 uHaze;
@@ -56,6 +62,7 @@ vec3 applyHaze(vec3 color, vec3 pos) {
 `;
 const FRAG_PARS = /* glsl */ `
 varying vec3 vCityPos;
+varying float vCityAGL;
 uniform float uTime;
 uniform float uNight;
 uniform float uWet;
@@ -73,7 +80,7 @@ ${HAZE_GLSL}
 vec3 cityLight(vec3 p, vec3 n) {
   vec2 uv = (p.xz + n.xz * 2.0) / (2.0 * uMapHalf) + 0.5;
   float lamp = texture2D(uLampMap, uv).r;
-  lamp *= lamp * 4.6 * (0.45 + 0.55 * max(n.y, 0.0)) * exp(-max(p.y - 5.0, 0.0) * 0.2);
+  lamp *= lamp * 4.6 * (0.45 + 0.55 * max(n.y, 0.0)) * exp(-max(vCityAGL - 5.0, 0.0) * 0.2);
   vec3 sum = uLampColor * lamp * uNight;
   if (uHeadPower > 0.0) {
     vec3 d = p - uHeadPos;
@@ -107,6 +114,8 @@ export interface PatchOptions {
   vertexPars?: string;
   /** Runs before the position is projected; may change `transformed`. */
   vertexMain?: string;
+  /** Runs after `gl_Position` is known. */
+  project?: string;
   fragmentPars?: string;
   /** Replaces the base colour step; `diffuseColor` is in scope. */
   color?: string;
@@ -133,7 +142,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_PARS}\n${o.vertexPars ?? ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.vertexMain ?? ''}`)
-      .replace('#include <project_vertex>', VERT_MAIN);
+      .replace('#include <project_vertex>', `${VERT_MAIN}\n${o.project ?? ''}`);
     if (o.beginNormal) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', o.beginNormal);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)

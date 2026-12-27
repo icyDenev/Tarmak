@@ -1,29 +1,75 @@
 import type { CityId } from '../config';
+import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
 import { RoadGraph, type Road, type RoadKind } from './roadGraph';
 
 /** Rings are flat x, z arrays without a repeated end point. */
 export interface Area {
   rings: number[][];
+  /** Key of a place that gets its own finishing touches; see landmarks.ts. */
+  landmark?: string;
 }
+/** Water lies level, `level` metres above the district's zero. */
+export interface Water extends Area {
+  level: number;
+}
+/** church, kiosk, or the facade's material: glass, brick, stone, panels */
+export type BuildingKind = 'c' | 'k' | 'g' | 'b' | 's' | 'p';
 export interface Building extends Area {
+  kind?: BuildingKind;
+  /** Ground-floor height. */
+  y: number;
   height: number;
   base: number;
   roof?: 'd' | 'y' | 'h';
   roofHeight?: number;
   color?: string;
-  name?: string;
+}
+export interface Path {
+  pts: number[];
+  width: number;
+  steps: boolean;
+}
+export interface FreeWall {
+  pts: number[];
+  height: number;
+  hedge: boolean;
+}
+export interface Pool extends Area {
+  swim: boolean;
+}
+/** A business at its real position, under an invented name. */
+export interface Shop {
+  x: number;
+  z: number;
+  name: string;
+  back: string;
+  letters: string;
+}
+/** Smaller things surveyed by OpenStreetMap. Points are flat x, z lists. */
+export interface Details {
+  trees: number[];
+  conifers: number[];
+  jets: number[];
+  /** x, z, size (1 or 2) */
+  statues: number[];
+  paths: Path[];
+  walls: FreeWall[];
+  pools: Pool[];
+  shops: Shop[];
 }
 export interface CityMap {
   half: number;
   attribution: string;
   roads: Road[];
   buildings: Building[];
-  water: Area[];
+  water: Water[];
   parks: Area[];
   beaches: Area[];
   plazas: Area[];
   signals: { x: number; z: number }[];
+  details: Details;
   graph: RoadGraph;
+  terrain: Terrain;
 }
 
 type Position = [number, number];
@@ -38,7 +84,7 @@ export interface CityGeoJson {
 }
 
 /** Turn a bundled district (GeoJSON, lon/lat) into metres around its centre: x east, z south. */
-export function parseCity(geo: CityGeoJson): CityMap {
+export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.properties.size / 2)): CityMap {
   const [lat0, lon0] = geo.properties.center;
   const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
   const kz = -110574;
@@ -48,10 +94,12 @@ export function parseCity(geo: CityGeoJson): CityMap {
     return out;
   };
   const rings = (coords: unknown) => (coords as Position[][]).map((r) => flat(r.slice(0, -1)));
-  const map: Omit<CityMap, 'graph'> = {
+  const map: Omit<CityMap, 'graph' | 'terrain'> = {
     half: geo.properties.size / 2, attribution: geo.properties.attribution,
     roads: [], buildings: [], water: [], parks: [], beaches: [], plazas: [], signals: [],
+    details: { trees: [], conifers: [], jets: [], statues: [], paths: [], walls: [], pools: [], shops: [] },
   };
+  const d = map.details;
   for (const f of geo.features) {
     const p = f.properties;
     const c = f.geometry.coordinates;
@@ -64,24 +112,38 @@ export function parseCity(geo: CityGeoJson): CityMap {
         break;
       case 'building':
         map.buildings.push({
-          rings: rings(c), height: p.h as number, base: (p.mh as number) ?? 0, roof: p.r as Building['roof'],
-          roofHeight: p.rh as number | undefined, color: p.c as string | undefined, name: p.n as string | undefined,
+          rings: rings(c), y: (p.y as number) ?? 0, height: p.h as number, base: (p.mh as number) ?? 0, roof: p.r as Building['roof'],
+          roofHeight: p.rh as number | undefined, color: p.c as string | undefined,
+          kind: p.b as BuildingKind | undefined, landmark: p.lm as string | undefined,
         });
         break;
-      case 'water': map.water.push({ rings: rings(c) }); break;
-      case 'park': map.parks.push({ rings: rings(c) }); break;
+      case 'water': map.water.push({ rings: rings(c), level: (p.lv as number) ?? 0 }); break;
+      case 'park': map.parks.push({ rings: rings(c), landmark: p.lm as string | undefined }); break;
       case 'beach': map.beaches.push({ rings: rings(c) }); break;
       case 'plaza': map.plazas.push({ rings: rings(c) }); break;
+      case 'trees': d.trees = flat(c as Position[]); break;
+      case 'conifers': d.conifers = flat(c as Position[]); break;
+      case 'jet': d.jets.push(...flat([c as Position])); break;
+      case 'statue': d.statues.push(...flat([c as Position]), p.s as number); break;
+      case 'path': d.paths.push({ pts: flat(c as Position[]), width: p.w as number, steps: !!p.s }); break;
+      case 'wall': d.walls.push({ pts: flat(c as Position[]), height: p.h as number, hedge: !!p.g }); break;
+      case 'pool': d.pools.push({ rings: rings(c), swim: !!p.s }); break;
+      case 'shop': {
+        const [x, z] = flat([c as Position]);
+        d.shops.push({ x, z, name: p.n as string, back: p.b as string, letters: p.f as string });
+        break;
+      }
       case 'signal': {
         const [x, z] = flat([c as Position]);
         map.signals.push({ x, z });
       }
     }
   }
-  return { ...map, graph: new RoadGraph(map.roads, map.signals) };
+  return { ...map, terrain, graph: new RoadGraph(map.roads, map.signals) };
 }
 
 const files = import.meta.glob<string>('./cities/*.geojson', { query: '?url', import: 'default', eager: true });
+const heights = import.meta.glob<string>('./cities/*.terrain.json', { query: '?url', import: 'default', eager: true });
 const cache = new Map<CityId, Promise<CityMap>>();
 
 export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files;
@@ -90,10 +152,13 @@ export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files;
 export function loadCity(id: CityId): Promise<CityMap> {
   let job = cache.get(id);
   if (!job) {
-    job = fetch(files[`./cities/${id}.geojson`]).then(async (res) => {
+    const get = async <T>(url: string) => {
+      const res = await fetch(url);
       if (!res.ok) throw new Error(`The ${id} map could not be loaded (${res.status}).`);
-      return parseCity((await res.json()) as CityGeoJson);
-    });
+      return (await res.json()) as T;
+    };
+    job = Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
+      .then(([geo, terrain]) => parseCity(geo, parseTerrain(terrain)));
     job.catch(() => cache.delete(id));
     cache.set(id, job);
   }
