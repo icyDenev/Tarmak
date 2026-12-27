@@ -1,17 +1,19 @@
 import * as THREE from 'three';
 import type { CityConfig, QualityConfig } from '../config';
-import { cityMaterial, cityUniforms } from '../engine/cityMaterial';
+import { cityUniforms } from '../engine/cityMaterial';
 import { InstanceField, type Placement } from '../engine/instancing';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeRng } from '../util';
-import { buildBuildings, type WallSpot } from './buildings';
+import { buildBuildings } from './buildings';
 import { CollisionWorld } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
+import { buildLandmarks, completeMap } from './landmarks';
+import { signMaterial, type Board, type SignAtlas } from './shops';
 import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
-import { makeFacadeTextures, makeGroundTextures, makeNoiseTexture, makeSignTexture, type SurfaceSet } from './textures';
+import { makeFacadeTextures, makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
 export interface ParkedCar {
   x: number;
@@ -76,6 +78,7 @@ export class City {
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
     useTerrain(map.terrain);
+    completeMap(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
     const land = buildGround(map, config.american, tex.ground, reflection, banks);
@@ -116,7 +119,19 @@ export class City {
     const tanks = config.id === 'nyc' ? roofItems.filter((_, i) => i % 3 === 0) : [];
     field(smallProps.aircon(), propMat, tanks.length ? roofItems.filter((_, i) => i % 3 !== 0) : roofItems, 380 * k, 260, false, false, true);
     if (tanks.length) field(smallProps.tank(), propMat, tanks, 420 * k, 160, true, false, true);
-    this.addSigns(built.walls);
+    if (street.conifers.length) field(treeGeometry('conifer'), leafMat, street.conifers, 300 * k, 160, true, false);
+    if (street.statues.length) field(smallProps.statue(), propMat, street.statues, 200, 40, true, false);
+    if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
+    const marks = buildLandmarks(map);
+    if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false);
+    if (marks.geometry) {
+      const mesh = new THREE.Mesh(marks.geometry, propMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+      this.disposables.push(marks.geometry);
+    }
+    this.addSigns(built.signs, built.atlas);
 
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);
@@ -185,12 +200,47 @@ export class City {
     const rng = makeRng(2024);
     const lamps: Placement[] = [], trees: Placement[] = [], parkTrees: Placement[] = [], signals: Placement[] = [];
     const bollards: Placement[] = [], bins: Placement[] = [], extras: Placement[] = [], barriers: Placement[] = [];
+    const conifers: Placement[] = [], statues: Placement[] = [], fountains: Placement[] = [];
     const lim = map.half - 4;
     const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
     /** Free spot: not on a road, in a wall or in water. */
     const free = (x: number, z: number, room: number, roadGap: number) =>
       Math.abs(x) < lim && Math.abs(z) < lim && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
     const at = { x: 0, z: 0, dx: 0, dz: 0 };
+
+    // Surveyed trees and monuments first; invented ones only fill the gaps between them.
+    const { details } = map;
+    const surveyed = new Set<string>();
+    const cell = (x: number, z: number) => `${Math.floor(x / 24)},${Math.floor(z / 24)}`;
+    const known = (x: number, z: number) => surveyed.has(cell(x, z));
+    const grand = map.parks.find((p) => p.landmark === 'bryant');
+    for (const [list, out] of [[details.trees, trees], [details.conifers, conifers]] as const)
+      for (let i = 0; i < list.length; i += 2) {
+        const [x, z] = [list[i], list[i + 1]];
+        if (!free(x, z, 0.4, 0.3)) continue;
+        const sc = (0.85 + rng() * 0.4) * (grand && pointInArea(x, z, grand) ? 1.75 : 1);
+        out.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint() });
+        world.addPost(x, z, 0.22 * sc);
+        surveyed.add(cell(x, z));
+      }
+    for (let i = 0; i < details.statues.length; i += 3) {
+      const [x, z, size] = details.statues.slice(i, i + 3);
+      if (!free(x, z, 1, 0.8)) continue;
+      const sc = size > 1 ? 1.7 : 1;
+      statues.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc });
+      world.addBox({ x, z, yaw: 0, hl: 0.65 * sc, hw: 0.65 * sc });
+    }
+    for (let i = 0; i < details.jets.length; i += 2) {
+      const [x, z] = [details.jets[i], details.jets[i + 1]];
+      if (!free(x, z, 1, 1)) continue;
+      fountains.push({ x, y: 0, z, yaw: 0, sx: 1, sy: 1 });
+      world.addPost(x, z, 0.9);
+    }
+    const line = (pts: number[]) => {
+      for (let i = 0; i + 3 < pts.length; i += 2) world.addSegment(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+    };
+    for (const w of details.walls) line(w.pts);
+    for (const p of details.pools) line([...p.rings[0], p.rings[0][0], p.rings[0][1]]);
 
     for (const e of graph.edges) {
       const r = e.road;
@@ -221,7 +271,7 @@ export class City {
           const roll = rng();
           const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
           if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
-            if (!free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
+            if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
             const sc = 0.8 + rng() * 0.45;
             trees.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint() });
             world.addPost(x, z, 0.2);
@@ -294,7 +344,7 @@ export class City {
       const n = Math.min(cap, (x1 - x0) * (z1 - z0) * density);
       for (let i = 0; i < n; i++) {
         const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
-        if (!pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
+        if (known(x, z) || !pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
         const sc = 0.9 + rng() * 0.75;
         const it: Placement = { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.3), color: leafTint() };
         if (config.tree === 'palm' && rng() < 0.45) trees.push(it);
@@ -302,49 +352,29 @@ export class City {
         world.addPost(x, z, 0.22 * sc);
       }
     };
-    for (const p of map.parks) scatter(p, 0.0075, 1500);
-    return { lamps, trees, parkTrees, signals, bollards, bins, extras, barriers };
+    for (const p of map.parks) if (p !== grand && !(grand && pointInArea(p.rings[0][0], p.rings[0][1], grand))) scatter(p, 0.0075, 1500);
+    return { conifers, statues, fountains, lamps, trees, parkTrees, signals, bollards, bins, extras, barriers };
   }
 
-  private addSigns(walls: WallSpot[]) {
-    const { signs, signColors } = this.config;
-    if (!walls.length) return;
-    const rng = makeRng(501);
-    const tex = makeSignTexture(signs, signColors);
-    const geo = new THREE.BoxGeometry(1, 1, 0.12);
-    geo.translate(0, 0, 0.06);
-    const items: Placement[] = [];
-    const rows: number[] = [];
-    for (const w of walls) {
-      const blade = rng() < 0.4;
-      const width = Math.min(w.len * 0.6, 2.6 + rng() * 3);
-      const y = w.y + Math.min(w.height - 1, blade ? 5.4 + rng() * 2 : 4.7);
-      // Local +z is the wall's outward normal; blade signs stand at right angles to the wall.
-      const yaw = Math.atan2(w.nx, w.nz) + (blade ? Math.PI / 2 : 0);
-      const out = blade ? 1.35 : 0.05;
-      items.push({ x: w.x + w.nx * out, y, z: w.z + w.nz * out, yaw, sx: blade ? 2.3 : width, sy: blade ? 0.6 : width / 4 });
-      rows.push(Math.floor(rng() * signs.length));
-    }
-    const mat = cityMaterial(new THREE.MeshStandardMaterial({ roughness: 0.4 }), {
-      key: 'sign',
-      uniforms: { uSigns: { value: tex }, uRows: { value: signs.length } },
-      vertexPars: 'attribute float iRow; varying vec3 vSign; uniform float uRows;',
-      vertexMain: 'vSign = vec3(uv.x, 1.0 - (iRow + 1.0 - uv.y) / uRows, abs(normal.z));',
-      fragmentPars: 'varying vec3 vSign; uniform sampler2D uSigns; vec3 signC;',
-      color: 'signC = vSign.z > 0.5 ? texture2D(uSigns, vSign.xy).rgb : vec3(0.03); diffuseColor.rgb = signC * 0.6;',
-      emissive: /* glsl */ `
-        float bright = max(signC.r, max(signC.g, signC.b));
-        float flick = step(0.04, fract(sin(floor(uTime * 9.0) * 12.9 + floor(vCityPos.x)) * 43758.5)) ;
-        totalEmissiveRadiance += signC * smoothstep(0.15, 0.6, bright) * mix(0.35, 3.6 * mix(1.0, flick, 0.25), uNight);`,
+  private addSigns(boards: Board[], atlas: SignAtlas) {
+    if (!boards.length) return;
+    const geo = new THREE.BoxGeometry(1, 1, 0.14);
+    geo.translate(0, 0, 0.07);
+    const items = boards.map((b): Placement => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, sx: b.width, sy: b.height }));
+    const color = new THREE.Color();
+    const looks = boards.map((b) => [atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()]);
+    const mat = signMaterial(atlas);
+    const f = new InstanceField(geo, mat, items, 260 * this.q.propScale, 320);
+    const attrs = ['iRect', 'iBack', 'iInk'].map((name, i) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count * (i ? 3 : 4)), i ? 3 : 4);
+      geo.setAttribute(name, a);
+      return a;
     });
-    const f = new InstanceField(geo, mat, items, 300 * this.q.propScale, 220);
-    const row = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1);
-    geo.setAttribute('iRow', row);
-    this.signField = { f, row, rows };
+    this.signField = { f, attrs, looks };
     this.group.add(f.mesh);
-    this.disposables.push(tex, geo, mat, f.mesh);
+    this.disposables.push(atlas.texture, geo, mat, f.mesh);
   }
-  private signField: { f: InstanceField; row: THREE.InstancedBufferAttribute; rows: number[] } | null = null;
+  private signField: { f: InstanceField; attrs: THREE.InstancedBufferAttribute[]; looks: number[][][] } | null = null;
 
   /** Top-down map of the district: street-lamp light in red, darkening beside walls in green, water in blue. */
   private bakeLampMap(lamps: Placement[]): THREE.Texture {
@@ -427,8 +457,10 @@ export class City {
     }
     const sf = this.signField;
     if (sf?.f.update(cam.x, cam.z)) {
-      sf.f.live.forEach((i, k) => sf.row.setX(k, sf.rows[i]));
-      sf.row.needsUpdate = true;
+      sf.attrs.forEach((a, n) => {
+        sf.f.live.forEach((i, k) => a.set(sf.looks[i][n], k * a.itemSize));
+        a.needsUpdate = true;
+      });
     }
     const state = this.signals.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
     let dirty = false;

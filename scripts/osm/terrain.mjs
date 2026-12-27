@@ -193,6 +193,24 @@ export function bakeTerrain(city, geo, elevation) {
     const floor = !coastal ? -Infinity : beaches.some((b) => pointInRing([x, y], b)) ? 0.35 : 0.9;
     inner.v[k] = Math.max(floor, height(x, y));
   });
+  // Swimming pools lie on a levelled terrace.
+  const basins = of('pool').filter((f) => f.properties.s).map((f) => ring(f.geometry.coordinates[0]));
+  const terrace = basins.length ? basins.flat().map((p) => ({ p, level: 0 })) : [];
+  let k0 = 0;
+  for (const b of basins) {
+    // Neighbouring pools share one level.
+    const kin = basins.filter((q) => q.some((p) => b.some((r) => Math.hypot(p[0] - r[0], p[1] - r[1]) < 45))).flat();
+    const level = kin.reduce((sum, p) => sum + height(...p), 0) / kin.length;
+    for (let i = 0; i < b.length; i++) terrace[k0++].level = level;
+  }
+  inner.each((x, y, k) => {
+    let best = city.grid * 1.5, level = null;
+    for (const t of terrace) {
+      const d = Math.hypot(t.p[0] - x, t.p[1] - y);
+      if (d < best) [best, level] = [d, t.level];
+    }
+    if (level !== null) inner.v[k] = level;
+  });
   fillWater(inner, wet);
   const roads = of('road').map((f) => ({ pts: f.geometry.coordinates.map(([lon, lat]) => toLocal(lon, lat)), width: f.properties.w }));
   for (let pass = 0; pass < 3; pass++) gradeRoads(inner, roads);

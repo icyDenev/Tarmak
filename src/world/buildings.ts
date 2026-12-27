@@ -5,7 +5,8 @@ import { makeRng, pick, type Rng } from '../util';
 import type { CollisionWorld } from './collision';
 import { flatArea, triangulate } from './ground';
 import { groundAt } from './terrain';
-import { pointInArea, type Building, type CityMap } from './osmLoader';
+import { pointInArea, type Building, type CityMap, type Shop } from './osmLoader';
+import { findTenants, hangSigns, SignAtlas, type Board, type Front } from './shops';
 import { BAY, FACADE_BAYS, FLOOR, type SurfaceSet } from './textures';
 
 const CHUNK = 500;
@@ -110,17 +111,6 @@ function insetRing(r: number[], d: number): number[] | null {
   return flatArea(out) * sign > Math.abs(flatArea(r)) * 0.3 ? out : null;
 }
 
-export interface WallSpot {
-  x: number;
-  z: number;
-  /** Outward normal. */
-  nx: number;
-  nz: number;
-  /** Height of the pavement or ground floor in front of the wall. */
-  y: number;
-  len: number;
-  height: number;
-}
 export interface RoofSpot {
   x: number;
   z: number;
@@ -131,8 +121,8 @@ export interface RoofSpot {
 export interface BuiltBuildings {
   meshes: THREE.Mesh[];
   material: THREE.Material;
-  /** Street-facing walls that can carry a sign. */
-  walls: WallSpot[];
+  signs: Board[];
+  atlas: SignAtlas;
   roofs: RoofSpot[];
 }
 
@@ -227,7 +217,9 @@ export function buildingMaterial(tex: SurfaceSet, interiors: boolean): THREE.Mes
 
 export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, interiors: boolean, world: CollisionWorld): BuiltBuildings {
   const chunks = new Map<string, ChunkBuilder>();
-  const walls: WallSpot[] = [];
+  const signs: Board[] = [];
+  const tenants = findTenants(map);
+  const atlas = new SignAtlas(map.details.shops.map((s) => s.name));
   const roofs: RoofSpot[] = [];
   const chunkAt = (x: number, z: number) => {
     const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
@@ -235,7 +227,12 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, 
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  map.buildings.forEach((b, i) => addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, city, makeRng(i * 7919 + 13), map, world, walls, roofs));
+  map.buildings.forEach((b, i) => {
+    const shops = tenants.get(i) ?? [];
+    const fronts: Front[] = [];
+    addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, city, makeRng(i * 7919 + 13), map, world, shops, fronts, roofs);
+    if (shops.length) hangSigns(shops, fronts, map.graph, atlas, signs);
+  });
   const backdrop = new ChunkBuilder();
   addBackdrop(backdrop, map, city);
   const material = buildingMaterial(tex, interiors);
@@ -250,10 +247,10 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, 
     m.matrixAutoUpdate = false;
     meshes.push(m);
   }
-  return { meshes, material, walls, roofs };
+  return { meshes, material, signs, atlas, roofs };
 }
 
-function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, map: CityMap, world: CollisionWorld, walls: WallSpot[], roofs: RoofSpot[]) {
+function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, map: CityMap, world: CollisionWorld, shops: Shop[], fronts: Front[], roofs: RoofSpot[]) {
   const rings = b.rings.map((r, i) => {
     // Outer rings run so that (-dz, dx) points out of the building; holes the other way round.
     if (flatArea(r) > 0 !== i > 0) {
@@ -277,7 +274,8 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
 
   const total = b.height;
   const cls = total > 55 ? 'tower' : total > 21 ? 'mid' : 'low';
-  const layer = pick(rng, city.facades[cls]);
+  const usual = pick(rng, city.facades[cls]);
+  const layer = b.landmark === 'festival' ? FACADE.glass : b.landmark === 'nypl' ? FACADE.stone : b.kind ? { c: FACADE.stone, k: FACADE.plaster, g: FACADE.glass, b: FACADE.brick, s: FACADE.stone, p: FACADE.panel }[b.kind] : usual;
   const tint = new THREE.Color(b.color ?? (layer === FACADE.glass ? pick(rng, ['#ffffff', '#cfe3ee', '#dfe8e2', '#b9cfe0']) : pick(rng, city.wallTints)));
   const seed = Math.floor(rng() * 64);
   const roofColor = new THREE.Color(pick(rng, city.roofTints));
@@ -285,7 +283,8 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
   const wallTop = total - Math.max(0, roofH);
-  const shop = b.base < 1 && total > 6 && area > 70 && rng() < 0.8 ? 1 : 0;
+  // Real shops decide which buildings have shopfronts; a few more fill in for gaps in the map.
+  const shop = b.base < 1 && total > 4.6 && b.kind !== 'c' && b.kind !== 'k' && !b.landmark?.startsWith('n') && (shops.length > 0 || (total > 6 && area > 70 && rng() < 0.22)) ? 1 : 0;
   const fac = [layer, seed, shop, city.litWindows * (0.45 + rng() * 1.0)];
   const solid = b.base < 3.5;
   const above = shop ? SHOP_HEIGHT : 0;
@@ -333,10 +332,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
         c.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
       }
       if (solid && near) world.addSegment(ax, az, bx, bz);
-      if (shop && len > 7 && near && rng() < city.signDensity * 0.6) {
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        if (map.graph.clearance(mx + nx * 3, mz + nz * 3, 16) < 13) walls.push({ x: mx, z: mz, nx, nz, y: Math.max(b.y, groundAt(mx, mz)), len, height: wallTop });
-      }
+      if (shops.length && len > 2 && near && b.base < 1) fronts.push({ x0: ax, z0: az, x1: bx, z1: bz, nx, nz, y: b.y, top: wallTop });
     }
   }
 
@@ -356,7 +352,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
     }
     return;
   }
-  if ((city.hipRoofs || b.roof === 'h') && total < 30 && b.base < 1 && area > 40) {
+  if ((city.hipRoofs || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
     const f = [ROOF_TILE, seed, 0, 0];
     const box = rings.length === 1 ? orientedBox(outer) : null;
     if (box && area / box.area > 0.86 && box.hw < 9) {

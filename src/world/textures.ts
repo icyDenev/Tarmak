@@ -411,31 +411,6 @@ function canvas(w: number, h: number) {
   return { c, g: c.getContext('2d')! };
 }
 
-/** Neon signs for one city, stacked in rows. Row i holds signs[i] in colors[i % n]. */
-export function makeSignTexture(signs: string[], colors: string[]): THREE.CanvasTexture {
-  const { c, g } = canvas(512, 128 * signs.length);
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  signs.forEach((text, i) => {
-    const y = i * 128;
-    const color = colors[i % colors.length];
-    g.fillStyle = '#08080c';
-    g.fillRect(0, y, 512, 128);
-    g.strokeStyle = colors[(i + 1) % colors.length];
-    g.lineWidth = 7;
-    g.beginPath();
-    g.roundRect(12, y + 12, 488, 104, 26);
-    g.stroke();
-    g.font = '800 78px "Overpass Variable", "Arial Narrow", sans-serif';
-    g.fillStyle = color;
-    g.fillText(text, 256, y + 72, 440);
-  });
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-
 /** Fine metallic flake normals for car paint. */
 export function makeFlakeNormal(): THREE.DataTexture {
   const n = 128;

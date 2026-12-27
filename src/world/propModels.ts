@@ -23,8 +23,8 @@ export function part(g: THREE.BufferGeometry, color: string, glow: number = 0, m
   geo.setAttribute('aGlow', new THREE.BufferAttribute(gl, 2));
   return geo;
 }
-const cyl = (r0: number, r1: number, h: number, x: number, y: number, z: number, seg = 8) => new THREE.CylinderGeometry(r1, r0, h, seg).translate(x, y + h / 2, z);
-const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+export const cyl = (r0: number, r1: number, h: number, x: number, y: number, z: number, seg = 8) => new THREE.CylinderGeometry(r1, r0, h, seg).translate(x, y + h / 2, z);
+export const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 /**
  * Shared prop material. `aGlow.x` selects lamps and signals, and the per-instance `iState` says which
@@ -141,7 +141,7 @@ function solid(g: THREE.BufferGeometry, color: string) {
   return geo;
 }
 
-export function treeGeometry(kind: 'palm' | 'boulevard' | 'street'): THREE.BufferGeometry {
+export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'): THREE.BufferGeometry {
   const rng = makeRng(kind.length);
   if (kind === 'palm') {
     const parts: THREE.BufferGeometry[] = [];
@@ -183,6 +183,19 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street'): THREE.Buffe
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     return mergeGeometries([...parts, g]);
   }
+  if (kind === 'conifer') {
+    // Overlapping skirts of needles, narrowing upwards.
+    const parts = [solid(new THREE.CylinderGeometry(0.08, 0.2, 2.2, 6, 1, true).translate(0, 1.1, 0), '#54473b')];
+    const dark = new THREE.Color('#2f4a30');
+    for (let i = 0; i < 6; i++) {
+      const g = new THREE.ConeGeometry(2.1 - i * 0.31, 2.7, 9, 1, true).translate(0, 2.6 + i * 1.25, 0).toNonIndexed();
+      const n = g.getAttribute('position').count;
+      const pos = g.getAttribute('position');
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, k) => dark.toArray()[k % 3] * (0.75 + ((pos.getY(Math.floor(k / 3)) - 2) / 9) * 0.7)), 3));
+      parts.push(g);
+    }
+    return mergeGeometries(parts);
+  }
   const tall = kind === 'boulevard';
   const parts = [solid(new THREE.CylinderGeometry(0.11, 0.19, tall ? 3.6 : 2.8, 7, 1, true).translate(0, tall ? 1.8 : 1.4, 0), '#5d5044')];
   const cy = tall ? 5.8 : 4.3;
@@ -220,6 +233,12 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street'): THREE.Buffe
 }
 
 export const smallProps = {
+  /** Folding bistro chair. */
+  chair: () => mergeGeometries([part(box(0.42, 0.04, 0.4, 0, 0.45, 0), '#2f6b45'), part(box(0.42, 0.2, 0.03, 0, 0.8, -0.2), '#2f6b45'), ...[-0.19, 0.19].flatMap((x) => [part(box(0.03, 0.92, 0.03, x, 0.46, -0.2), '#27583a', 0, 0.6), part(box(0.03, 0.45, 0.03, x, 0.22, 0.18), '#27583a', 0, 0.6)])]),
+  /** Bowl fountain with falling water. */
+  fountain: () => mergeGeometries([part(cyl(0.9, 0.6, 0.5, 0, 0, 0, 12), '#a08f86'), part(cyl(0.35, 0.25, 1.6, 0, 0.4, 0, 10), '#a08f86'), part(cyl(0.5, 1.7, 0.45, 0, 1.8, 0, 16), '#b09f95'), part(cyl(1.5, 1.5, 0.03, 0, 2.24, 0, 16), '#cfe4ea'), part(cyl(0.05, 0.14, 1.5, 0, 2.2, 0, 7), '#e6f2f5'), ...Array.from({ length: 10 }, (_, i) => part(new THREE.CylinderGeometry(0.05, 0.09, 1.9, 4).translate(Math.cos(i * 0.6283) * 1.72, 1.25, Math.sin(i * 0.6283) * 1.72), '#dbeaee'))]),
+  /** A standing figure on a plinth. Deliberately nobody in particular. */
+  statue: () => mergeGeometries([part(box(1.3, 0.3, 1.3, 0, 0.15, 0), '#8d8880'), part(box(0.95, 1.7, 0.95, 0, 1.1, 0), '#a39d93'), part(box(1.15, 0.16, 1.15, 0, 2.0, 0), '#8d8880'), part(cyl(0.3, 0.2, 0.95, 0, 2.05, 0, 8), '#3f4a3d', 0, 0.6), part(cyl(0.22, 0.27, 0.6, 0, 2.95, 0, 8), '#465243', 0, 0.6), part(new THREE.SphereGeometry(0.15, 8, 6).translate(0, 3.72, 0), '#465243', 0, 0.6), part(new THREE.CylinderGeometry(0.07, 0.06, 0.7, 6).rotateZ(0.5).translate(0.38, 3.2, 0), '#3f4a3d', 0, 0.6), part(new THREE.CylinderGeometry(0.07, 0.06, 0.7, 6).rotateZ(-0.25).translate(-0.33, 3.15, 0.05), '#3f4a3d', 0, 0.6)]),
   bollard: () => mergeGeometries([part(cyl(0.09, 0.08, 0.85, 0, 0, 0, 8), '#33383b', 0, 0.8), part(new THREE.SphereGeometry(0.095, 8, 6).translate(0, 0.87, 0), '#33383b', 0, 0.8), part(cyl(0.085, 0.085, 0.09, 0, 0.66, 0, 8), '#e9e6da')]),
   bin: () => mergeGeometries([part(cyl(0.24, 0.29, 0.86, 0, 0.06, 0, 10), '#2f4a3c'), part(cyl(0.31, 0.27, 0.1, 0, 0.92, 0, 10), '#1e2a24'), part(cyl(0.31, 0.31, 0.05, 0, 0.5, 0, 10), '#a9b0a8', 0, 1)]),
   hydrant: () => mergeGeometries([part(cyl(0.16, 0.14, 0.62, 0, 0, 0, 8), '#b3271e'), part(new THREE.SphereGeometry(0.15, 8, 5).translate(0, 0.64, 0), '#c9c4b8', 0, 0.8), part(new THREE.CylinderGeometry(0.06, 0.06, 0.46, 6).rotateZ(Math.PI / 2).translate(0, 0.44, 0), '#c9c4b8', 0, 0.8)]),
