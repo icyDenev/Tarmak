@@ -37,5 +37,6 @@ jobs:
           git add src/world/cities
           git diff --cached --quiet && exit 0
           git commit -m "Bake city maps from OpenStreetMap"
-          git pull --rebase origin "$GITHUB_REF_NAME"
+          # Where an earlier bake landed meanwhile, this one replaces its files.
+          git pull --rebase -X theirs origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
