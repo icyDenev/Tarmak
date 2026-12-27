@@ -1,10 +1,11 @@
-import type { CityId, ModeId, QualityId, SteeringId, TimeId } from './config';
+import type { CityId, ModeId, QualityId, SteeringId, TimeId, WeatherId } from './config';
 
 export interface Settings {
   car: string;
   colors: Record<string, string>;
   city: CityId;
   time: TimeId;
+  weather: WeatherId;
   mode: ModeId;
   quality: QualityId;
   steering: SteeringId;
@@ -27,7 +28,7 @@ const KEY = 'tarmak-settings';
 
 export function loadSettings(): Settings {
   const base: Settings = {
-    car: 'norda', colors: {}, city: 'sofia', time: 'night', mode: 'drive', quality: guessQuality(),
+    car: 'norda', colors: {}, city: 'sofia', time: 'night', weather: 'rain', mode: 'drive', quality: guessQuality(),
     steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0,
   };
   try {

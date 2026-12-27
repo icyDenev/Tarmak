@@ -40,7 +40,7 @@ export function makePropMaterial(): THREE.MeshStandardMaterial {
     metalness: 'metalnessFactor = vGlow.y * 0.8;',
     emissive: /* glsl */ `
       if (vGlow.x > 0.5) {
-        if (vGlow.x < 1.5) totalEmissiveRadiance += uLampColor * 7.0 * uNight;
+        if (vGlow.x < 1.5) totalEmissiveRadiance += uLampColor * 7.0 * uNight * step(vGlow.z, 2.5);
         else if (vGlow.x < 4.5) {
           float on = step(abs(vGlow.x - 2.0 - vGlow.z), 0.1);
           vec3 c = vGlow.x < 2.5 ? vec3(1.0, 0.05, 0.03) : vGlow.x < 3.5 ? vec3(1.0, 0.5, 0.03) : vec3(0.05, 1.0, 0.45);

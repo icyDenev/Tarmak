@@ -1,6 +1,7 @@
 import type { Body } from '../world/collision';
 import { groundSlope } from '../world/terrain';
 import { clamp, damp, lerp } from '../util';
+import { unhurt } from './bruises';
 
 export interface DriveInput {
   /** -1 (left) .. 1 (right) */
@@ -62,6 +63,10 @@ export class Vehicle implements Body {
   heave = 0;
   /** What crash damage does to the driving: a steady pull (steering, -1..1) and a share of the power. */
   handicap = { pull: 0, power: 1 };
+  /** Grip of the road compared with dry asphalt. */
+  road = 1;
+  /** Dents of cars drawn by the fleet; the player's own damage is kept in detail elsewhere. */
+  readonly bruises = unhurt();
   private pitchV = 0;
   private rollV = 0;
   private lastForward = 0;
@@ -113,10 +118,10 @@ export class Vehicle implements Body {
       const k = clamp(vf / top, 0, 1);
       drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
       if (this.shift > 0) drive *= 0.25;
-      drive *= throttle * this.handicap.power;
+      drive = Math.min(drive * throttle * this.handicap.power, spec.grip * this.road * G);
     }
     let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
-    if (this.braking) decel += spec.brake * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    if (this.braking) decel += spec.brake * this.road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
     if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
     const hill = groundSlope(this.x, this.z);
     const pull = -G * (hill.x * sin + hill.z * cos);
@@ -129,7 +134,7 @@ export class Vehicle implements Body {
     this.steerAngle = damp(this.steerAngle, clamp(input.steer + this.handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
     const slide = input.handbrake && abs > 4 ? 1 : 0;
     const power = clamp((throttle - 0.6) / 0.4, 0, 1) * spec.drift * clamp(Math.abs(input.steer) * 1.4 - 0.4, 0, 1) * clamp(abs / 12, 0, 1);
-    const grip = spec.grip * G;
+    const grip = spec.grip * this.road * G;
 
     // Turning right lowers the yaw angle.
     let want = (-vf * Math.tan(this.steerAngle)) / spec.wheelbase;

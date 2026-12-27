@@ -8,6 +8,7 @@ import { ZONES, type CarModel } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
 import { pressDent, RigidPanel, type CarDamage, type Dent } from './damage';
 import type { Vehicle } from './physics';
+import type { Weathering } from './weathering';
 
 /** Vertices bent per frame. A big crash is spread over a few frames so that none of them stalls. */
 const PER_FRAME = 14000;
@@ -70,6 +71,8 @@ export class PlayerCar {
   constructor(readonly config: CarConfig, readonly model: CarModel, color: string) {
     const u = this.uniforms;
     u.uDark.value = model.interior ? 0 : 1;
+    u.uToWorld.value = this.body.matrixWorld;
+    u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
     this.paint = makeCarMaterial(u);
     const glass = makeGlassMaterial(u);
     const depth = makeCarDepth(u);
@@ -152,7 +155,7 @@ export class PlayerCar {
     const lights = night > 0.2 ? 1 : 0;
     this.setLights(lights, v.braking);
     const working = Number(lit[0]) + Number(lit[1]);
-    cityUniforms.uHeadPower.value = lights * (0.5 + 0.5 * night) * [0, 0.55, 1][working];
+    cityUniforms.uHeadPower.value = lights * (0.5 + 0.5 * night) * [0, 0.55, 1][working] * (1 - 0.5 * cityUniforms.uSnow.value); // white ground throws back far more light
     const dir = cityUniforms.uHeadDir.value.set(0, -0.045, 1).normalize().applyQuaternion(this.root.quaternion);
     const lamps = this.model.headlights.filter((_, i) => lit[i]);
     this.v.set(0, 0, 0);
@@ -265,6 +268,11 @@ export class PlayerCar {
       (s.wear.array as Uint8Array).fill(0);
       this.touch(s, 0, s.pos.count);
     }
+  }
+
+  /** Show what the weather has done to the car. */
+  setGrime(w: Weathering, speed: number) {
+    this.uniforms.uGrime.value.set(w.wet, w.dirt, w.snow, Math.min(1, speed / 40));
   }
 
   setLights(on: number, braking: boolean) {

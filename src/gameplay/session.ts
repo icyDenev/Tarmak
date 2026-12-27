@@ -1,17 +1,19 @@
+import { Color } from 'three';
 import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
 import { clamp } from '../util';
 import { Police } from '../vehicles/police';
 import type { CarModel } from '../vehicles/carFormat';
 import { CarDamage, type HitKind } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
+import { bruise, type Bruises } from '../vehicles/bruises';
 import { Traffic, type TrafficCar } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { collideBodies, contact, obbDistance } from '../world/collision';
+import { type Body, collideBodies, contact, obbDistance, type WallHit } from '../world/collision';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
 export type GameEvent =
-  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind }
+  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind; wall?: WallHit }
   | { type: 'honk'; car: TrafficCar; long: boolean }
   | { type: 'heat'; level: HeatLevel }
   | { type: 'busted' };
@@ -22,6 +24,8 @@ export interface RunStats {
   peakHeat: number;
   topKmh: number;
 }
+
+const GREY = new Color('#8a9097');
 
 /** One run in one city: owns the moving things and the rules of the chosen mode. */
 export class Session {
@@ -88,9 +92,14 @@ export class Session {
     }
   }
 
+  /** Grip of the road in this weather, compared with dry asphalt. */
+  grip = 1;
+
   private step(dt: number, input: DriveInput) {
     const { player, police, traffic } = this;
     this.time += dt;
+    player.road = this.grip;
+    for (const u of police.units) u.car.road = this.grip;
     const stopped = this.busted.busted;
     player.step(stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input, dt);
     const wanted = this.mode === 'wanted';
@@ -128,35 +137,58 @@ export class Session {
     const hit = city.world.resolve(player);
     if (hit > 1.2) {
       const l = city.world.last;
-      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall');
+      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall', l.wall);
     }
-    for (const c of cops) city.world.resolve(c);
+    for (const c of cops) {
+      const v = city.world.resolve(c);
+      if (v > 2) bruise(this.bruisesOf(c), c, city.world.last.x, city.world.last.z, v);
+    }
+    for (const i of city.world.woken) {
+      const p = city.parked[i];
+      if (p.gone) continue;
+      p.gone = true;
+      city.world.release(i);
+      this.traffic.adopt(p.model ?? 'sedan', p.color ?? GREY, p.x, p.z, p.yaw);
+    }
+    city.world.woken.length = 0;
     const cars = this.traffic.cars;
     for (const c of cops) {
       const v = collideBodies(player, c);
       if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
+      bruise(this.bruisesOf(c), c, contact.x, contact.z, v);
     }
-    for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) collideBodies(cops[i], cops[j]);
+    for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) this.bump(cops[i], cops[j]);
     for (const t of cars) {
       const v = collideBodies(player, t);
       if (v > 0.4) {
         t.crashed = Math.max(0, t.crashed);
+        bruise(t.bruises, t, contact.x, contact.z, v);
         if (v > 1) {
           this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
           t.horn.crash(0.25 + t.phase * 0.5);
         }
         if (this.mode === 'wanted' && v > 5) this.heat.add(2);
       }
-      for (const c of cops) if (collideBodies(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
-      if (t.crashed >= 0) for (const o of cars) if (o !== t && collideBodies(t, o) > 0.6) o.crashed = Math.max(0, o.crashed);
+      for (const c of cops) if (this.bump(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
+      if (t.crashed >= 0) for (const o of cars) if (o !== t && this.bump(t, o) > 0.6) o.crashed = Math.max(0, o.crashed);
     }
   }
 
+  /** Two cars that are not the player's. */
+  private bump(a: Body, b: Body) {
+    const v = collideBodies(a, b);
+    if (v > 2) for (const c of [a, b]) bruise(this.bruisesOf(c), c, contact.x, contact.z, v);
+    return v;
+  }
+  private bruisesOf(c: Body): Bruises {
+    return c instanceof Vehicle ? c.bruises : (c as TrafficCar).bruises;
+  }
+
   /** `nx`, `nz` is the direction the player was pushed. */
-  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind) {
+  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind, wall: WallHit | null = null) {
     const { player } = this;
     player.jolt(clamp(strength, 0, 14));
-    this.events.push({ type: 'impact', strength, x, z, kind });
+    this.events.push({ type: 'impact', strength, x, z, kind, wall: wall ?? undefined });
     const s = Math.sin(player.yaw), c = Math.cos(player.yaw);
     const dx = x - player.x, dz = z - player.z;
     this.damage.hit(dx * c - dz * s, dx * s + dz * c, nx * c - nz * s, nx * s + nz * c, strength, kind);

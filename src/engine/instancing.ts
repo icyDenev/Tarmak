@@ -9,6 +9,10 @@ export interface Placement {
   sx: number;
   sy: number;
   color?: THREE.Color;
+  /** Collision post that belongs to this copy. */
+  post?: number;
+  /** Where it lies once it has been knocked over; replaces the placement. */
+  pose?: THREE.Matrix4;
 }
 
 const m = new THREE.Matrix4();
@@ -50,6 +54,15 @@ export class InstanceField {
     return Math.floor(x / this.cell) * 8192 + Math.floor(z / this.cell);
   }
 
+  /** Upload a copy again after its pose changed. */
+  refresh(index: number) {
+    const k = this.live.indexOf(index);
+    const pose = this.items[index].pose;
+    if (k < 0 || !pose) return;
+    this.mesh.setMatrixAt(k, pose);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   /** Returns true when the set of live instances changed. */
   update(x: number, z: number, force = false): boolean {
     if (!force && Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * 0.1) return false;
@@ -70,8 +83,7 @@ export class InstanceField {
       const i = found[k][1];
       const it = this.items[i];
       this.live[k] = i;
-      m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sx));
-      this.mesh.setMatrixAt(k, m);
+      this.mesh.setMatrixAt(k, it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sx)));
       if (it.color) this.mesh.setColorAt(k, it.color);
     }
     this.mesh.count = n;

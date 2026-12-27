@@ -18,6 +18,12 @@ export interface CarUniforms {
   uLamps: { value: THREE.Vector2 };
   /** 0..1, how much of the shell is missing, letting daylight into what was hidden. */
   uOpen: { value: number };
+  /** Wet, dirt, snow, each 0..1, and the speed the wind drives drops back at. */
+  uGrime: { value: THREE.Vector4 };
+  /** Car space to world space, for bumps that are worked out on the car. */
+  uToWorld: { value: THREE.Matrix4 };
+  /** Wheel centres: height, front, rear, and tyre radius. */
+  uHubs: { value: THREE.Vector4 };
   /** 1 when there is no cabin to look into, so the windows are kept dark. */
   uDark: { value: number };
 }
@@ -31,6 +37,9 @@ export function carUniforms(): CarUniforms {
     uCrack: { value: ZONES.map(() => new THREE.Vector3()) },
     uLamps: { value: new THREE.Vector2() },
     uOpen: { value: 0 },
+    uGrime: { value: new THREE.Vector4() },
+    uToWorld: { value: new THREE.Matrix4() },
+    uHubs: { value: new THREE.Vector4(0.36, 1.4, -1.4, 0.36) },
     uDark: { value: 0 },
   };
 }
@@ -48,6 +57,52 @@ const FRAG_PARS = /* glsl */ `
   uniform vec3 uCrack[${ZONES.length}];
   float hash1(float n) { return fract(sin(n * 91.345) * 47453.545); }
   float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.545); }
+  uniform vec4 uGrime, uHubs;
+  float gMud, gCrust;
+  // Dirt sits low on the body, behind the wheels and across the tail, in streaks along the car.
+  float grime(vec3 p) {
+    float fine = texture2D(uNoise, vec2(p.z * 0.8 + p.x * 0.9, p.y * 1.7)).a;
+    float broad = texture2D(uNoise, p.zy * vec2(0.31, 0.55) + p.x * 0.23).g;
+    float low = smoothstep(1.0, 0.15, p.y);
+    vec2 f = p.zy - vec2(uHubs.y, uHubs.x), r = p.zy - vec2(uHubs.z, uHubs.x);
+    float arch = max(exp(-2.6 * max(length(f + vec2(0.25, 0.0)) - uHubs.w, 0.0)), exp(-2.6 * max(length(r + vec2(0.25, 0.0)) - uHubs.w, 0.0))) * smoothstep(0.45, 0.8, abs(p.x));
+    float tail = smoothstep(uHubs.z - 0.3, uHubs.z - 0.9, p.z) * 0.55;
+    float where = max(max(low * 0.8, arch), tail) + 0.12;
+    return smoothstep(0.0, 0.75, uGrime.y * 1.6 * where - 0.3 * (1.0 - uGrime.y * 0.7) + (fine - 0.5) * 0.32 + (broad - 0.5) * 0.3) * smoothstep(0.0, 0.08, uGrime.y);
+  }
+  // Beads of water, as a tilt of the surface. Finished before they get small enough to shimmer.
+  vec2 beads(vec2 p, float scale, float amount, float run) {
+    vec2 q = p * scale + vec2(0.0, run);
+    float seen = clamp(1.6 - length(fwidth(q)) * 2.2, 0.0, 1.0);
+    if (seen <= 0.0) return vec2(0.0);
+    vec2 c = floor(q), f = fract(q) - 0.5;
+    float h = hash2(c);
+    if (h > amount) return vec2(0.0);
+    vec2 d = (f - (vec2(fract(h * 71.0), fract(h * 137.0)) - 0.5) * 0.45) / (0.16 + 0.24 * fract(h * 311.0));
+    return d * step(dot(d, d), 1.0) * seen;
+  }
+  uniform mat4 uToWorld;
+  varying vec3 vCarN;
+  // Snow on what faces up. The warm bonnet stays thinner.
+  float settled(vec3 p, vec3 n) {
+    float lump = texture2D(uNoise, p.xz * 0.45 + 0.3).g - 0.5 + (texture2D(uNoise, p.xz * 1.9).a - 0.5) * 0.35;
+    float thick = uGrime.z * (1.0 - 0.45 * smoothstep(uHubs.y - 0.9, uHubs.y - 0.2, p.z));
+    return smoothstep(0.0, 0.16, n.y * (0.35 + thick) - 0.92 + thick * 0.55 + lump * 0.55) * step(0.35, p.y);
+  }
+  // n is the surface normal in car space, roughly; p the point on the car.
+  vec3 wetness(vec3 p, vec3 n) {
+    vec3 a = abs(n);
+    float w = uGrime.x;
+    if (a.y > 0.6) {
+      // Wind pushes drops back over the bonnet and roof.
+      vec2 b = beads(p.xz, 34.0, 0.75 * w, uTime * uGrime.w * 9.0) + beads(p.xz + 7.3, 62.0, 0.6 * w, 0.0);
+      return vec3(b.x, 0.0, b.y) * 0.55;
+    }
+    // On the sides they run down and drag a trail.
+    float side = a.x > a.z ? p.z : p.x;
+    vec2 b = beads(vec2(side, p.y), 40.0, 0.6 * w, 0.0) + beads(vec2(side * 1.0, p.y * 0.35) + 3.1, 26.0, 0.35 * w, uTime * 1.4);
+    return (a.x > a.z ? vec3(0.0, b.y, b.x) : vec3(b.x, b.y, 0.0)) * 0.5;
+  }
 `;
 
 /**
@@ -59,9 +114,9 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 }), {
     key: 'car-solid',
     uniforms: { ...u, uFlakes: { value: flakes } },
-    vertexPars: `${VERT_PARS} attribute float aWear; varying vec3 vObj; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
+    vertexPars: `${VERT_PARS} attribute float aWear; varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
     beginNormal: `#include <beginnormal_vertex>\n${MOVE}\nobjectNormal = mat3(panel) * objectNormal;`,
-    vertexMain: `vObj = position; vAo = aInfo.w / 255.0; vWear = aWear / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
+    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = aWear / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
       varying float vWear;
@@ -124,14 +179,41 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
         cCoat *= 1.0 - max(primer, scratch * 0.7);
         cFlake *= 1.0 - primer;
       }
+      bool skin = painted || is(${SURF.carbon});
+      gMud = 0.0; gCrust = 0.0;
+      if (uGrime.y > 0.01 && !is(${SURF.cabin}) && !is(${SURF.accent}) && !is(${SURF.disc})) {
+        vec3 at = is(${SURF.tyre}) || is(${SURF.rim}) || is(${SURF.caliper}) ? vec3(0.8, 0.1 + 0.25 * hash1(float(vSurf.x)), uHubs.y) : vObj;
+        gMud = is(${SURF.tyre}) || is(${SURF.rim}) || is(${SURF.caliper}) ? smoothstep(0.1, 0.8, uGrime.y + (texture2D(uNoise, vObj.zy * 1.7).g - 0.5) * 0.5) * 0.85 : grime(at);
+        if (is(${SURF.head}) || is(${SURF.tail}) || is(${SURF.signal})) gMud *= 0.55;
+        // Wet mud is dark, dry mud pale.
+        vec3 mud = mix(vec3(0.21, 0.17, 0.125), vec3(0.115, 0.092, 0.068), uGrime.x) * (0.75 + 0.5 * texture2D(uNoise, vObj.zy * 3.0 + vObj.x).a);
+        cc = mix(cc, mud, gMud * 0.93);
+        cRough = mix(cRough, mix(0.92, 0.45, uGrime.x), gMud); cMetal *= 1.0 - gMud; cCoat *= 1.0 - gMud * (1.0 - 0.35 * uGrime.x); cFlake *= 1.0 - gMud;
+      }
+      if (!skin && !is(${SURF.cabin}) && !is(${SURF.accent})) cRough = mix(cRough, cRough * 0.45, uGrime.x * 0.8);
       diffuseColor.rgb = cc;`,
     roughness: 'roughnessFactor = cRough;',
     metalness: 'metalnessFactor = cMetal;',
     // Flakes tilt only the base coat; the clearcoat above stays mirror-smooth.
     normal: 'if (cFlake > 0.0) normal = normalize(normal + (texture2D(uFlakes, vObj.xz * 9.0 + vObj.y * 7.0).xyz * 2.0 - 1.0) * vec3(0.10, 0.10, 0.0) * cFlake * clamp(6.0 / length(vViewPosition), 0.0, 1.0));',
-    physical: 'material.clearcoat *= cCoat;',
+    snow: '0.0',
+    physical: 'material.clearcoat *= cCoat * (1.0 - gCrust);',
     occlusion: 'cAo',
     emissive: /* glsl */ `
+      vec3 carN = normalize(vCarN);
+      bool shell = !is(${SURF.cabin}) && !is(${SURF.accent}) && !is(${SURF.disc}) && !is(${SURF.tyre}) && !is(${SURF.rim}) && !is(${SURF.caliper});
+      if (uGrime.x > 0.02 && shell && gl_FrontFacing) {
+        vec3 tilt = (viewMatrix * uToWorld * vec4(wetness(vObj, carN) * (1.0 - gMud * 0.7), 0.0)).xyz;
+        clearcoatNormal = normalize(clearcoatNormal + tilt);
+        normal = normalize(normal + tilt * 0.4);
+      }
+      if (uGrime.z > 0.01 && shell && gl_FrontFacing) {
+        gCrust = settled(vObj, carN);
+        // A crust with a soft, lumpy top.
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.81, 0.88), gCrust);
+        roughnessFactor = mix(roughnessFactor, 0.85, gCrust); metalnessFactor *= 1.0 - gCrust;
+        normal = normalize(mix(normal, normalize((viewMatrix * uToWorld * vec4(carN + (texture2D(uNoise, vObj.xz * 1.3).rgb - 0.5) * 0.5, 0.0)).xyz), gCrust));
+      }
       float whole = 1.0 - step(0.5, uZone[vSurf.y]);
       if (is(${SURF.head})) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * uLamps.x * whole;
       else if (is(${SURF.tail})) totalEmissiveRadiance += vec3(1.0, 0.012, 0.006) * uLamps.y * whole;
@@ -144,13 +226,13 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ color: '#04070a', roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, envMapIntensity: 1.5 }), {
     key: 'car-glass',
     uniforms: u,
-    vertexPars: `${VERT_PARS} varying vec3 vObj; varying float vAo; flat varying ivec2 vSurf;`,
+    vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; flat varying ivec2 vSurf;`,
     beginNormal: `#include <beginnormal_vertex>\n${MOVE}\nobjectNormal = mat3(panel) * objectNormal;`,
-    vertexMain: `vObj = position; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
+    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
       uniform float uDark;
-      float gWeb;
+      float gWeb, gWet;
       // Cracks run out from the blow and are joined by rings.
       float web(vec3 p, vec3 c) {
         vec3 o = p - c;
@@ -171,9 +253,27 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       gWeb = state > 0.5 ? web(vObj, uCrack[vSurf.y]) : 0.0;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.68, 0.7), gWeb);
       float facing = abs(dot(normalize(vViewPosition), normalize(vNormal)));
-      diffuseColor.a = max(mix(mix(0.88, 0.42, uDark < 0.5 ? 1.0 : 0.0), 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);`,
-    roughness: 'roughnessFactor = mix(0.03, 0.6, gWeb);',
-    physical: 'material.clearcoat *= 1.0 - gWeb;',
+      diffuseColor.a = max(mix(mix(0.88, 0.42, uDark < 0.5 ? 1.0 : 0.0), 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);
+      // Dirt film and snow on the panes; the wipers keep two arcs of the windscreen clear.
+      float swept = 0.0;
+      if (vSurf.y == 1) {
+        vec2 s = vec2(abs(vObj.x + 0.12) - 0.36, vObj.y - 0.72);
+        swept = smoothstep(0.62, 0.58, length(s * vec2(1.0, 1.35))) * step(0.01, max(uGrime.x, uGrime.z));
+      }
+      gMud = uGrime.y > 0.01 ? grime(vec3(vObj.x, vObj.y * 0.75, vObj.z)) * 0.75 * (1.0 - swept) : 0.0;
+      gCrust = uGrime.z > 0.01 ? settled(vObj, normalize(vCarN)) * (1.0 - swept) : 0.0;
+      diffuseColor = mix(diffuseColor, vec4(mix(vec3(0.2, 0.165, 0.125), vec3(0.08, 0.065, 0.05), uGrime.x), 1.0), gMud * 0.8);
+      diffuseColor = mix(diffuseColor, vec4(0.76, 0.81, 0.88, 1.0), gCrust);
+      gWet = uGrime.x * (1.0 - swept) * (1.0 - gCrust);`,
+    roughness: 'roughnessFactor = mix(mix(0.03, 0.6, gWeb), 0.85, max(gMud, gCrust));',
+    snow: '0.0',
+    emissive: /* glsl */ `
+      if (gWet > 0.02) {
+        vec3 drops = wetness(vObj, normalize(vCarN)) * gWet;
+        clearcoatNormal = normalize(clearcoatNormal + (viewMatrix * uToWorld * vec4(drops, 0.0)).xyz);
+        diffuseColor.a = max(diffuseColor.a, min(1.0, length(drops)) * 0.75);
+      }`,
+    physical: 'material.clearcoat *= (1.0 - gWeb) * (1.0 - max(gMud, gCrust));',
   });
 }
 

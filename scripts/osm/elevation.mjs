@@ -33,6 +33,25 @@ async function window(url, box) {
   return { bbox: [ox + x0 * rx, oy + y1 * ry, ox + x1 * rx, oy + y0 * ry], w: x1 - x0, h: y1 - y0, data: round(data) };
 }
 
+/** The USGS server often answers 502 or 504 while it is busy, so ask again after a growing pause. */
+export async function patient(url, tries = 5, pause = 10_000) {
+  for (let attempt = 1; ; attempt++) {
+    let problem;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+      if (res.ok) return res;
+      problem = new Error(`USGS elevation: HTTP ${res.status}`);
+      if (res.status < 500 && res.status !== 429) throw Object.assign(problem, { final: true });
+    } catch (err) {
+      if (err.final) throw err;
+      problem = err;
+    }
+    if (attempt >= tries) throw problem;
+    console.warn(`  ${problem.message}, retrying`);
+    await new Promise((r) => setTimeout(r, pause * attempt));
+  }
+}
+
 export async function downloadElevation(city) {
   const box = reachBox(city.center);
   if (city.elevation === 'usgs') {
@@ -41,8 +60,7 @@ export async function downloadElevation(city) {
       bbox: box.join(','), bboxSR: '4326', imageSR: '4326', size: `${size},${size}`, format: 'tiff', pixelType: 'F32',
       interpolation: 'RSP_BilinearInterpolation', f: 'image',
     });
-    const res = await fetch(`${USGS}?${q}`, { signal: AbortSignal.timeout(180_000) });
-    if (!res.ok) throw new Error(`USGS elevation: HTTP ${res.status}`);
+    const res = await patient(`${USGS}?${q}`);
     const image = await (await fromArrayBuffer(await res.arrayBuffer())).getImage();
     const [data] = await image.readRasters();
     return { ground: { bbox: box, w: image.getWidth(), h: image.getHeight(), data: round(data) } };
