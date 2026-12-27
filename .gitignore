@@ -6,3 +6,4 @@ dev-dist
 .wrangler
 .DS_Store
 .osm-cache
+sound-sources

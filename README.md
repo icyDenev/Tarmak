@@ -2,7 +2,7 @@
 
 A 3D city driving game for phones that installs as a web app and works in Airplane Mode. You drive real streets in Miami, New York, Sofia and Varna, either freely or with the police after you.
 
-Built with Vite, TypeScript, Three.js (WebGL2), `postprocessing` and `vite-plugin-pwa`. Textures, sounds and most cars are generated in code; the Vento is a 3D model (see [Credits](#credits)). The maps are real OpenStreetMap data stored in this repository.
+Built with Vite, TypeScript, Three.js (WebGL2), `postprocessing` and `vite-plugin-pwa`. Textures and most cars are generated in code; sounds are real recordings; the Vento is a 3D model (see [Credits](#credits)). The maps are real OpenStreetMap data stored in this repository.
 
 ## Run it
 
@@ -83,6 +83,10 @@ The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sam
 
 To rebuild `src/vehicles/models/vento.glb`, run `scripts/cars/convert_concept.py` (needs `pip install bpy`) and then `scripts/cars/compress.mjs`. Each file explains its own use.
 
+The sounds are recordings from [Freesound](https://freesound.org), all CC0 or CC BY, cut, filtered, looped and pitched. `src/audio/sounds/credits.json` lists every recording, author and licence, and the game shows the same list under Settings, Sound credits. Keep that list if you publish the game.
+
+To rebuild `src/audio/sounds/`, run `node scripts/sounds/fetch.mjs` and then `python3 scripts/sounds/bake.py` (needs ffmpeg, numpy and scipy).
+
 ## Where things are
 
 | Folder | Contents |
@@ -92,5 +96,5 @@ To rebuild `src/vehicles/models/vento.glb`, run `scripts/cars/convert_concept.py
 | `src/vehicles` | Physics, car models and damage, traffic, police |
 | `src/gameplay` | Modes, heat levels, busted meter |
 | `src/input` | Tilt, touch and keyboard, merged into one input |
-| `src/audio` | Synthesised engine, tyres, crashes and sirens |
+| `src/audio` | Recorded engines, tyres, crashes, horns and sirens, and the code that blends them |
 | `src/ui` | Garage, HUD, settings |

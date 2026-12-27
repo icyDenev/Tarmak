@@ -14,6 +14,7 @@ import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
 export type GameEvent =
   | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind; wall?: WallHit }
+  | { type: 'honk'; car: TrafficCar; long: boolean }
   | { type: 'heat'; level: HeatLevel }
   | { type: 'busted' };
 
@@ -111,6 +112,8 @@ export class Session {
     }
     const cops = police.units.map((u) => u.car);
     traffic.update(dt, this.time, player, cops, wanted ? cops : []);
+    for (const h of traffic.honks) this.events.push({ type: 'honk', ...h });
+    traffic.honks.length = 0;
     this.collide(cops);
 
     if (wanted) {
@@ -160,7 +163,10 @@ export class Session {
       if (v > 0.4) {
         t.crashed = Math.max(0, t.crashed);
         bruise(t.bruises, t, contact.x, contact.z, v);
-        if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
+        if (v > 1) {
+          this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
+          t.horn.crash(0.25 + t.phase * 0.5);
+        }
         if (this.mode === 'wanted' && v > 5) this.heat.add(2);
       }
       for (const c of cops) if (this.bump(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
