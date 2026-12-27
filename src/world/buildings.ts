@@ -212,6 +212,19 @@ export function buildingMaterial(tex: SurfaceSet, interiors: boolean): THREE.Mes
         normal = normalize((viewMatrix * vec4(normalize(wn + wt * nb.x + wb * nb.y), 0.0)).xyz);
       }`,
     emissive: 'totalEmissiveRadiance += fGlow;',
+    // Panes mirror the daytime sky. Each hangs a little out of true, so no two show quite the same patch.
+    output: /* glsl */ `
+      if (fMask > 0.5 && uNight < 0.99) {
+        vec3 gn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
+        vec2 pane = floor(vFUv * vec2(2.0, 1.0));
+        gn = normalize(gn + (vec3(h12(pane), h12(pane + 7.1), h12(pane + 3.7)) - 0.5) * 0.05);
+        vec3 gv = normalize(vCityPos - cameraPosition);
+        vec3 gr = reflect(gv, gn);
+        float up = gr.y + (texture2D(uNoise, gr.xz * 0.35 + gr.y * 0.2).r - 0.5) * 0.5;
+        vec3 sky = mix(uHaze * 0.35, uHaze * vec3(0.72, 0.92, 1.15), smoothstep(-0.12, 0.22, up));
+        float fres = 0.10 + 0.9 * pow(1.0 - max(dot(-gv, gn), 0.0), 4.0);
+        outgoingLight += sky * (vFac.x < 0.5 ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
+      }`,
   });
 }
 
@@ -231,7 +244,7 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, 
     const shops = tenants.get(i) ?? [];
     const fronts: Front[] = [];
     addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, city, makeRng(i * 7919 + 13), map, world, shops, fronts, roofs);
-    if (shops.length) hangSigns(shops, fronts, map.graph, atlas, signs);
+    if (shops.length) hangSigns(shops, fronts, map.graph, atlas, signs, b.landmark === 'festival');
   });
   const backdrop = new ChunkBuilder();
   addBackdrop(backdrop, map, city);

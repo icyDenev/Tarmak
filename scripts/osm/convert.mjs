@@ -162,7 +162,10 @@ export function convert(city, district, water) {
   const buildings = parts.slice();
   for (const [i, o] of outlines.entries()) {
     const within = parts.filter((p) => pointInRing([p.cx, p.cy], o.outer));
-    if (within.length) for (const p of [o, ...within]) p.group ??= i;
+    if (within.length) for (const p of [o, ...within]) {
+      p.group ??= i;
+      p.landmark ??= o.landmark;
+    }
     const covered = within.filter((p) => p.mh < 4).reduce((s, p) => s + p.area, 0);
     if (covered < o.area * 0.6) buildings.push(o);
   }

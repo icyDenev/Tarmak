@@ -77,10 +77,12 @@ function offset(x: number, z: number, ax: number, az: number, bx: number, bz: nu
   return [x - ax - dx * t, z - az - dz * t];
 }
 
-const HEIGHT = 0.72;
+const HEIGHT = 0.9;
 const FASCIA = 3.42;
 /** Hang a building's signs on the walls nearest to its shops, side by side and facing a street where possible. */
-export function hangSigns(shops: Shop[], fronts: Front[], graph: RoadGraph, atlas: SignAtlas, out: Board[]) {
+export function hangSigns(shops: Shop[], fronts: Front[], graph: RoadGraph, atlas: SignAtlas, out: Board[], grand = false) {
+  const size = grand ? 2 : HEIGHT;
+  const lift = grand ? 1.1 : 0.04;
   const taken = new Map<Front, [number, number][]>();
   const street = fronts.map((f) => graph.clearance((f.x0 + f.x1) / 2 + f.nx * 3, (f.z0 + f.z1) / 2 + f.nz * 3, 20) < 14);
   for (const s of shops) {
@@ -91,7 +93,7 @@ export function hangSigns(shops: Shop[], fronts: Front[], graph: RoadGraph, atla
     for (const { f, d } of order) {
       if (d > 55) break;
       const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
-      const width = Math.min(len - 0.3, HEIGHT * aspect);
+      const width = Math.min(len - 0.3, size * aspect);
       if (width < 1.6) continue;
       const [ux, uz] = [(f.x1 - f.x0) / len, (f.z1 - f.z0) / len];
       const used = taken.get(f) ?? [];
@@ -101,7 +103,7 @@ export function hangSigns(shops: Shop[], fronts: Front[], graph: RoadGraph, atla
       used.push([at - width / 2, at + width / 2]);
       taken.set(f, used);
       out.push({
-        x: f.x0 + ux * at + f.nx * 0.04, z: f.z0 + uz * at + f.nz * 0.04, y: f.y + Math.min(FASCIA, f.top - 0.6), yaw: Math.atan2(f.nx, f.nz),
+        x: f.x0 + ux * at + f.nx * lift, z: f.z0 + uz * at + f.nz * lift, y: f.y + Math.min(grand ? 6 : FASCIA, f.top - 0.6), yaw: Math.atan2(f.nx, f.nz),
         width, height: width / aspect, shop: s,
       });
       break;
