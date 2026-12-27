@@ -17,7 +17,7 @@ export interface Landmarks {
 }
 
 /** The great lawn of Bryant Park, which the map leaves blank between its terraces. */
-const LAWN = [-302, 211, -252, 240, -281, 294, -333, 265];
+const LAWN = [-310, 206.5, -250, 241, -279, 295, -341, 260.5];
 
 /** Fill gaps in the map data. Runs before anything is built. */
 export function completeMap(map: CityMap) {
