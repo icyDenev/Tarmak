@@ -4,7 +4,8 @@ import { CITIES } from '../src/config';
 import { TRADES } from '../src/world/facade/goods';
 import { layerOf, MODULES } from '../src/world/facade/modules';
 import { planColumns, STYLES, styleOf } from '../src/world/facade/plan';
-import { parseCity } from '../src/world/osmLoader';
+import { applyPortraits, PORTRAITS } from '../src/world/facade/portraits';
+import { parseCity, pointInArea } from '../src/world/osmLoader';
 import { parseTerrain } from '../src/world/terrain';
 import { makeRng } from '../src/util';
 
@@ -44,5 +45,30 @@ describe.each(CITIES.map((c) => c.id))('buildings of %s', (id) => {
   it('gives every building a style', () => {
     const city = CITIES.find((c) => c.id === id)!;
     for (const b of map.buildings) expect(STYLES[styleOf(b, 0, 0, 200, city, makeRng(1))]).toBeDefined();
+  });
+});
+
+describe('portraits of real buildings', () => {
+  const map = parseCity(read('varna.geojson'), parseTerrain(read('varna.terrain.json')));
+  const before = map.buildings.length;
+  const list = PORTRAITS.varna;
+  const found = applyPortraits(map, list);
+  it('each find their own building', () => {
+    expect(found).toBe(list.length);
+    expect(map.buildings.filter((b) => b.portrait && b.base < 1)).toHaveLength(list.length);
+  });
+  it('are given once, although the map is kept between runs', () => {
+    const n = map.buildings.length;
+    expect(applyPortraits(map, list)).toBe(0);
+    expect(map.buildings).toHaveLength(n);
+  });
+  it('add only parts that stand on a building and clear of the street', () => {
+    for (const p of map.buildings.slice(before)) {
+      const r = p.rings[0];
+      expect(p.base).toBeGreaterThan(1);
+      const n = r.length / 2;
+      const x = r.reduce((s, v, i) => s + (i % 2 ? 0 : v), 0) / n, z = r.reduce((s, v, i) => s + (i % 2 ? v : 0), 0) / n;
+      expect(map.buildings.slice(0, before).some((b) => pointInArea(x, z, b)), `part at ${x}, ${z}`).toBe(true);
+    }
   });
 });

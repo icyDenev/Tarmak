@@ -4,7 +4,7 @@ import type { CityConfig } from '../../config';
 import type { ModuleName } from './modules';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage';
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
 export interface Style {
@@ -28,7 +28,7 @@ export interface Style {
 const OLD_TINTS = ['#e3c68d', '#ecdcb6', '#d9b98f', '#e6cdbb', '#cfd8c4', '#d5dadb', '#efe6d2', '#d8a98a', '#e2d3a6'];
 export const STYLES: Record<StyleId, Style> = {
   old: {
-    motifs: [['oldWindow', 'oldDoor', 'oldWindow'], ['oldWindow', 'oldWindow', 'oldDoor'], ['oldArch', 'oldDoor', 'oldArch'], ['oldArch', 'oldArch', 'oldDoor', 'oldArch']],
+    motifs: [['oldWindow', 'oldDoor', 'oldWindow'], ['oldWindow', 'oldWindow', 'oldDoor'], ['oldArch', 'oldDoor', 'oldArch'], ['oldArch', 'oldArch', 'oldDoor', 'oldArch'], ['oldWindowWhite', 'oldDoorWhite', 'oldWindowWhite'], ['oldArchWhite', 'oldWindowWhite']],
     blank: 'plain', ground: ['groundOld'], entry: 'entryOld', shops: 'wood', tints: OLD_TINTS, balcony: { on: 'oldDoor', kinds: ['iron'], share: 0.75 }, coolers: 0.05, cornice: 0.55,
   },
   inter: {
@@ -56,6 +56,8 @@ export const STYLES: Record<StyleId, Style> = {
   grid: { motifs: [['grid']], blank: 'plain', ground: ['grid'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0, cornice: 0 },
   glass: { motifs: [['glass']], blank: 'glass', ground: ['glass'], entry: null, shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0 },
   deco: { motifs: [['decoWindow', 'decoFin', 'decoWindow'], ['decoWindow']], blank: 'plain', ground: ['groundWindow'], entry: 'entryNew', shops: 'metal', tints: null, coolers: 0.05, cornice: 0.3 },
+  timber: { motifs: [['timberWindow']], blank: 'timberBlank', ground: ['groundWindow', 'groundBlank'], entry: 'entryOld', shops: 'wood', tints: ['#f4f1ea'], coolers: 0, cornice: 0.7 },
+  tower: { motifs: [['ribs']], blank: 'concrete', ground: ['concrete'], entry: null, shops: 'dark', tints: ['#a9a59d'], coolers: 0, cornice: 0 },
   garage: { motifs: [['groundBlank']], blank: 'plain', ground: ['garage', 'groundBlank'], entry: null, shops: 'metal', tints: ['#c4bfb3', '#b8b6ae', '#cfc5b0', '#a9aca8'], coolers: 0, cornice: 0.1 },
 };
 

@@ -1,5 +1,6 @@
 import type { CityId } from '../config';
 import type { Trade } from './facade/goods';
+import type { Portrait } from './facade/portraits';
 import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
 import { RoadGraph, type Road, type RoadKind } from './roadGraph';
 
@@ -24,6 +25,8 @@ export interface Building extends Area {
   roof?: 'd' | 'y' | 'h';
   roofHeight?: number;
   color?: string;
+  /** What photos show of it; see facade/portraits.ts. */
+  portrait?: Portrait;
 }
 export interface Path {
   pts: number[];

@@ -10,7 +10,6 @@ import { emptyFixtures, type Fixtures } from './facade/furniture';
 import { buildingMaterial, ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
-import { findPortraits, type Portrait, PORTRAITS } from './facade/portraits';
 import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
@@ -148,7 +147,7 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: FacadeSet, i
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map), portraits: findPortraits(map, PORTRAITS[city.id] ?? []) };
+  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map) };
   map.buildings.forEach((b, i) => addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, i, site, makeRng(i * 7919 + 13), tenants.get(i) ?? []));
   const backdrop = new ChunkBuilder();
   addBackdrop(backdrop, map, city);
@@ -179,7 +178,6 @@ interface Site {
   fixtures: Fixtures;
   /** Ordinary shops to fill gaps in the survey with. */
   spare: Shop[];
-  portraits: Map<number, Portrait>;
 }
 
 /** Trade names that several shops of the district share, so none of them stands for one real business. */
@@ -233,17 +231,19 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   cz /= outer.length / 2;
 
   const total = b.height;
-  const seen = site.portraits.get(self);
+  const seen = b.portrait;
   const guess = styleOf(b, cx, cz, area, city, rng);
   const id = seen?.style ?? guess;
   let style = STYLES[id];
   const motif = seen?.columns ?? pick(rng, style.motifs);
   if (seen?.balcony !== undefined) {
-    const on = seen.columns?.find((c) => c.endsWith('Door')) ?? style.balcony?.on;
+    const on = seen.columns?.find((c) => c.includes('Door')) ?? style.balcony?.on;
     style = { ...style, balcony: seen.balcony && on ? { on, kinds: [seen.balcony], share: 1 } : undefined };
   }
+  if (seen && id !== 'inter') style = { ...style, coolers: 0 };
   const tint = new THREE.Color(seen?.wall ?? b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
   const seed = Math.floor(rng() * 64);
+  const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
   const roofColor = new THREE.Color(seen?.roof ?? pick(rng, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
   const radius = Math.sqrt(area / Math.PI);
@@ -265,7 +265,11 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       const nx = -(bz - az) / len, nz = (bx - ax) / len;
       const touching = (t: number) => {
         const [x, z] = [ax + (bx - ax) * t + nx * 0.9, az + (bz - az) * t + nz * 0.9];
-        return site.index.near(x, z).some((o) => o !== self && map.buildings[o].base < 1 && pointInArea(x, z, map.buildings[o]));
+        return site.index.near(x, z).some((o) => {
+          const q = map.buildings[o];
+          // A part that rises above its neighbour is not hidden by it.
+          return o !== self && q.base < 1 && ((grounded && !seen) || q.y + q.height > b.y + (b.base + total) / 2) && pointInArea(x, z, q);
+        });
       };
       const party = near && [0.2, 0.5, 0.8].filter(touching).length > 1;
       const street = !party && map.graph.clearance((ax + bx) / 2 + nx * 3, (az + bz) / 2 + nz * 3, 20) < 13;
@@ -286,7 +290,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     for (let k = 0; k < s.bays; k++) {
       const at = (t: number) => groundAt(s.ax + ((s.bx - s.ax) * t) / s.bays, s.az + ((s.bz - s.az) * t) / s.bays);
       const y = Math.min(0, Math.max(at(k), at(k + 0.5), at(k + 1)) + 0.04 - b.y);
-      const plan = style.ground;
+      const plan = plain.ground;
       s.ground.push({ name: s.kind === 'party' ? style.blank : plan[Math.min(k, s.bays - 1 - k) % plan.length], y, shop: -1 });
     }
   const point = (s: Side, k: number, out = 0): [number, number] => [s.ax + ((s.bx - s.ax) * k) / s.bays + s.nx * out, s.az + ((s.bz - s.az) * k) / s.bays + s.nz * out];
@@ -330,8 +334,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   });
 
   const lit = city.litWindows * (0.45 + rng() * 1.0);
-  const patch = style.patchwork ? -1 : 0;
-  const floors = Math.max(0, Math.round((wallTop - b.base - storey) / FLOOR));
+  const patch = style.patchwork && !seen ? -1 : 0;
+  const floors = seen?.storeys ?? Math.max(0, Math.round((wallTop - b.base - storey) / FLOOR));
   const upper = b.base + storey;
   const rise = floors ? (wallTop - upper) / floors : 0;
   for (const s of sides) {
@@ -406,19 +410,27 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
 
   if (b.roof === 'd') {
     const gold = new THREE.Color(b.color ?? '#c9992e');
-    const metal = b.color ? gold : area < 500 ? gold : new THREE.Color('#5d8f7d');
+    const metal = seen?.roof ? roofColor : b.color ? gold : area < 500 ? gold : new THREE.Color('#5d8f7d');
     dome(c, cx, cz, wallTop, Math.min(radius, 26), Math.max(roofH, 1), [ROOF_METAL, seed, 0, 0], metal);
     capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
     return;
   }
   if (b.roof === 'y') {
     const f = [city.hipRoofs ? ROOF_METAL : ROOF_FLAT, seed, 0, 0];
-    const col = new THREE.Color(city.hipRoofs ? '#7d8f7f' : '#8d8a84');
+    const col = new THREE.Color(seen?.roof ?? (city.hipRoofs ? '#7d8f7f' : '#8d8a84'));
     for (let i = 0; i < outer.length; i += 2) {
       const j = (i + 2) % outer.length;
       c.face([[outer[i], wallTop, outer[i + 1]], [outer[j], wallTop, outer[j + 1]], [cx, total, cz]], f, col);
     }
     return;
+  }
+  if (seen?.mansard) {
+    const eaves = simplify(outer, 2);
+    const inner = insetRing(eaves, 1.5);
+    if (inner) {
+      mansard(c, eaves, inner, wallTop, new THREE.Color(seen.mansard), tint, seed, lit);
+      return;
+    }
   }
   if (((city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
     const f = [ROOF_TILE, seed, 0, 0];
@@ -451,6 +463,47 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   }
   capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
   if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
+}
+
+/** The ring without corners closer than d to the one before. */
+function simplify(r: number[], d: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < r.length; i += 2) {
+    const n = out.length;
+    if (n && Math.hypot(r[i] - out[n - 2], r[i + 1] - out[n - 1]) < d) continue;
+    if (n > 4 && i === r.length - 2 && Math.hypot(r[i] - out[0], r[i + 1] - out[1]) < d) continue;
+    out.push(r[i], r[i + 1]);
+  }
+  return out;
+}
+
+/** A steep metal roof with a storey of dormer windows in it. */
+function mansard(c: ChunkBuilder, outer: number[], inner: number[], y: number, color: THREE.Color, wall: THREE.Color, seed: number, lit: number) {
+  const rise = 2.9, n = outer.length;
+  const f = [ROOF_METAL, seed, 0, 0], pane = [layerOf('oldWindowWhite'), seed, lit, 0];
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n;
+    const [ax, az, bx, bz] = [outer[i], outer[i + 1], outer[j], outer[j + 1]];
+    c.face([[ax, y, az], [bx, y, bz], [inner[j], y + rise, inner[j + 1]], [inner[i], y + rise, inner[i + 1]]], f, color);
+    const len = Math.hypot(bx - ax, bz - az);
+    const count = Math.floor((len - 1.5) / BAY);
+    if (count < 1) continue;
+    const [ux, uz] = [(bx - ax) / len, (bz - az) / len];
+    const k = [-uz, 0, ux];
+    for (let d = 0; d < count; d++) {
+      // Each dormer stands just behind the edge of the wall: front, two cheeks and a small roof.
+      const m = (len * (d + 0.5)) / count;
+      const p = (along: number, back: number): [number, number] => [ax + ux * (m + along) + uz * back, az + uz * (m + along) - ux * back];
+      const [lo, hi, w] = [y + 0.45, y + 2.35, 0.72];
+      const [l, r, lb, rb] = [p(-w, 0.2), p(w, 0.2), p(-w, 1.3), p(w, 1.3)];
+      c.wall(l[0], l[1], r[0], r[1], lo, hi, k, 0.275, 0.725, 0.2, 0.87, pane, wall);
+      c.face([[l[0], lo, l[1]], [l[0], hi, l[1]], [lb[0], hi, lb[1]]], f, color);
+      c.face([[rb[0], hi, rb[1]], [r[0], hi, r[1]], [r[0], lo, r[1]]], f, color);
+      const [a, b, g, h] = [p(-w - 0.12, 0.05), p(w + 0.12, 0.05), p(w + 0.12, 1.4), p(-w - 0.12, 1.4)];
+      c.face([[a[0], hi, a[1]], [b[0], hi, b[1]], [g[0], hi + 0.25, g[1]], [h[0], hi + 0.25, h[1]]], f, color);
+    }
+  }
+  capRoof(c, [inner], y + rise, f, color);
 }
 
 function capRoof(c: ChunkBuilder, rings: number[][], y: number, f: number[], color: THREE.Color) {
