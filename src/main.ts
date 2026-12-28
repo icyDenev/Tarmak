@@ -15,6 +15,7 @@ import { GarageUI } from './ui/garage';
 import { GarageScene } from './ui/garage3d';
 import { Hud } from './ui/hud';
 import { settingsPanel } from './ui/settingsPanel';
+import type { Fault } from './vehicles/damage';
 import { hasCity, loadCity } from './world/osmLoader';
 import * as THREE from 'three';
 
@@ -191,7 +192,7 @@ async function drive() {
     return;
   }
   game.rig.mode = settings.camera;
-  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits }, settings.mode === 'wanted');
+  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair }, settings.mode === 'wanted');
   hud.setSteering(settings.steering);
   ui.replaceChildren(hud.el);
   if (isTouch()) ui.append(rotateHint());
@@ -211,6 +212,16 @@ function rotateHint() {
   setTimeout(() => el.remove(), 9000);
   return el;
 }
+
+/** Back on the road in one piece. */
+function repair() {
+  game?.session.resetToRoad();
+  hud?.offerTow(false);
+}
+const FAULTS: Record<Fault, string> = {
+  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', tyre: 'Tyre burst',
+  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead',
+};
 
 function nextCamera() {
   if (!game) return;
@@ -256,7 +267,7 @@ function pause() {
     h('h2', {}, 'Paused'),
     h('div.actions', {},
       h('button.primary', { type: 'button', onclick: resume }, 'Resume'),
-      h('button', { type: 'button', onclick: () => { game?.session.resetToRoad(); resume(); } }, 'Back to road'),
+      h('button', { type: 'button', onclick: () => { repair(); resume(); } }, 'Back to road'),
       h('button', { type: 'button', onclick: enterGarage }, 'Quit to garage')),
     panel.el)), panel.tick);
 }
@@ -297,7 +308,7 @@ input.onAction = (a) => {
   else if (a === 'camera') nextCamera();
   else if (a === 'time') nextTime();
   else if (a === 'units') switchUnits();
-  else if (a === 'reset') game?.session.resetToRoad();
+  else if (a === 'reset') repair();
 };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause();
@@ -336,7 +347,11 @@ function frame(real: number) {
   for (const e of session.events) {
     if (e.type === 'impact') audio.crash(e.strength);
     else if (e.type === 'honk') audio.honk(e.car, e.long, session.player);
-    else if (e.type === 'heat') {
+    else if (e.type === 'breach') audio.crash(Math.max(9.5, e.speed));
+    else if (e.type === 'fault') {
+      hud.flash(FAULTS[e.what], e.what === 'engine', e.what === 'engine' ? 4 : 2.6);
+      if (e.what === 'engine') hud.offerTow(true);
+    } else if (e.type === 'heat') {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);
     } else {

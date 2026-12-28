@@ -9,6 +9,12 @@ export interface Placement {
   sx: number;
   sy: number;
   color?: THREE.Color;
+  /** Lies on the ground, or in pieces. */
+  down?: boolean;
+  /** Radians it has been bent over while still standing. */
+  lean?: number;
+  /** Value for the shader's per-copy `iState`, where the kind of prop has a fixed one. */
+  state?: number;
   /** Collision post that belongs to this copy. */
   post?: number;
   /** Where it lies once it has been knocked over; replaces the placement. */
@@ -78,6 +84,7 @@ export class InstanceField {
         }
     if (found.length > this.capacity) found.sort((a, b) => a[0] - b[0]);
     const n = Math.min(found.length, this.capacity);
+    const state = this.items[0]?.state === undefined ? null : (this.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute | undefined);
     this.live.length = n;
     for (let k = 0; k < n; k++) {
       const i = found[k][1];
@@ -85,7 +92,9 @@ export class InstanceField {
       this.live[k] = i;
       this.mesh.setMatrixAt(k, it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sx)));
       if (it.color) this.mesh.setColorAt(k, it.color);
+      state?.setX(k, it.state ?? 1);
     }
+    if (state) state.needsUpdate = true;
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;

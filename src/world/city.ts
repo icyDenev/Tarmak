@@ -7,6 +7,8 @@ import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeRng } from '../util';
 import type { ModelId } from '../vehicles/fleet';
 import { Breakables, POST_RULES, type Snapped } from './breakables';
+import { LooseThings } from './loose';
+import { girth, TRUNK, treeRule } from './timber';
 import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
@@ -70,6 +72,8 @@ export class City {
   /** Reference direction of each signalled node, used to split approaches in two groups. */
   readonly axes = new Map<number, [number, number]>();
   readonly breakables: Breakables;
+  /** Everything that lies or flies about: parts, poles, trees, rubble. */
+  readonly loose: LooseThings;
   private fields: InstanceField[] = [];
   private lamps!: InstanceField;
   private signals!: InstanceField;
@@ -83,7 +87,9 @@ export class City {
 
   constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
     this.world = new CollisionWorld(map.half);
-    this.breakables = new Breakables(this.world, config.american);
+    this.loose = new LooseThings(this.world);
+    this.breakables = new Breakables(this.world, this.loose, config.american);
+    this.group.add(this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
     useTerrain(map.terrain);
@@ -114,7 +120,7 @@ export class City {
       this.fields.push(f);
       if (kind && kind !== 'roof') {
         // Lamps, signals and trees got their post when they were placed; the small things get one now.
-        for (const it of items) it.post ??= this.world.addPost(it.x, it.z, POST_RULES[kind].radius, POST_RULES[kind]);
+        if (kind !== 'tree') for (const it of items) it.post ??= this.world.addPost(it.x, it.z, POST_RULES[kind].radius, POST_RULES[kind]);
         this.breakables.register(f, kind);
       }
       this.disposables.push(geo, f.mesh);
@@ -222,6 +228,14 @@ export class City {
     const free = (x: number, z: number, room: number, roadGap: number) =>
       Math.abs(x) < lim && Math.abs(z) < lim && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
     const at = { x: 0, z: 0, dx: 0, dz: 0 };
+    /** A tree with a trunk of its own, which decides whether a car can break it. */
+    const trunks = makeRng(515);
+    const tree = (x: number, z: number, sc: number, stretch: number, old: boolean): Placement => {
+      const thick = config.tree === 'palm' ? 0.75 + trunks() * 0.4 : girth(trunks, old);
+      const sy = sc * (0.9 + rng() * stretch);
+      const rule = treeRule(TRUNK * sc * thick, 7 * sy);
+      return { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy, color: leafTint(), state: thick, post: world.addPost(x, z, rule.radius, rule) };
+    };
 
     // Surveyed trees and monuments first; invented ones only fill the gaps between them.
     const { details } = map;
@@ -234,7 +248,7 @@ export class City {
         const [x, z] = [list[i], list[i + 1]];
         if (!free(x, z, 0.4, 0.3)) continue;
         const sc = (0.85 + rng() * 0.4) * (grand && pointInArea(x, z, grand) ? 1.75 : 1);
-        out.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint(), post: world.addPost(x, z, 0.22 * sc, POST_RULES.tree) });
+        out.push(tree(x, z, sc, 0.25, true));
         surveyed.add(cell(x, z));
       }
     for (let i = 0; i < details.statues.length; i += 3) {
@@ -286,7 +300,7 @@ export class City {
           if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
             if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
             const sc = 0.8 + rng() * 0.45;
-            trees.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.25), color: leafTint(), post: world.addPost(x, z, 0.2, POST_RULES.tree) });
+            trees.push(tree(x, z, sc, 0.25, false));
           } else if (roll < 0.62 && free(x, z, 0.5, 0.3)) bins.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
           else if (roll < 0.72 && free(x, z, 0.9, 0.5)) extras.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
           else if (roll < 0.8 && r.kind !== 'r') for (let b = 0; b < 4; b++) {
@@ -359,7 +373,7 @@ export class City {
         const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
         if (known(x, z) || !pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
         const sc = 0.9 + rng() * 0.75;
-        const it: Placement = { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc * (0.9 + rng() * 0.3), color: leafTint(), post: world.addPost(x, z, 0.22 * sc, POST_RULES.tree) };
+        const it = tree(x, z, sc, 0.3, true);
         if (config.tree === 'palm' && rng() < 0.45) trees.push(it);
         else target.push(it);
       }
@@ -526,7 +540,7 @@ export class City {
   /** Fallen lamps go dark; state 3 lights nothing. */
   private showStates() {
     const a = this.lamps.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
-    this.lamps.live.forEach((i, k) => a.setX(k, this.lamps.items[i].pose ? 3 : 0));
+    this.lamps.live.forEach((i, k) => a.setX(k, this.lamps.items[i].down ? 3 : 0));
     a.needsUpdate = true;
   }
 
@@ -545,7 +559,7 @@ export class City {
     const state = this.signals.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
     let dirty = false;
     this.signals.live.forEach((i, k) => {
-      const v = this.signals.items[i].pose ? 3 : signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
+      const v = this.signals.items[i].down ? 3 : signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
       if (state.getX(k) !== v) {
         state.setX(k, v);
         dirty = true;
@@ -566,7 +580,7 @@ export class City {
     if (night > 0.2) {
       const near = this.lamps.live
         .map((i) => this.lamps.items[i])
-        .filter((l) => !l.pose)
+        .filter((l) => !l.down)
         .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)
         .filter(([d]) => d < 190)
         .sort((a, b) => a[0] - b[0])
@@ -583,6 +597,7 @@ export class City {
 
   dispose() {
     for (const d of this.disposables) d.dispose();
+    this.breakables.dispose();
     this.group.removeFromParent();
     this.coneMesh.removeFromParent();
   }

@@ -1,98 +1,181 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CARS } from '../src/config';
+import { carById } from '../src/config';
 import { modelFromScene, PARTS, ZONES } from '../src/vehicles/carFormat';
-import { CarDamage, MAX_CRUSH, pressDent, RigidPanel } from '../src/vehicles/damage';
+import { CrashSolver } from '../src/vehicles/crash';
+import { CarDamage } from '../src/vehicles/damage';
+import { HEALTHY, Vehicle } from '../src/vehicles/physics';
+import { CollisionWorld, CRUSH_MAX, type PostRule } from '../src/world/collision';
+import { treeRule } from '../src/world/timber';
 import { parseModel } from './parseModel';
 
-const body = CARS[0].body;
-const model = modelFromScene((await parseModel(CARS[0].id)).scene);
-const make = () => new CarDamage(model, body.length / 2, body.width / 2, () => 0.5);
-const state = (d: CarDamage, id: (typeof PARTS)[number]) => d.panels[PARTS.indexOf(id)].state;
-const settle = (d: CarDamage) => d.update(1, 0, 0, 0);
+const cfg = carById('norda');
+const model = modelFromScene((await parseModel(cfg.id)).scene);
+const idle = { steer: 0, throttle: 0, brake: 0, handbrake: false };
+const STEP = 1 / 120;
 
-describe('crash damage', () => {
-  it('ignores a gentle touch', () => {
-    const d = make();
-    d.hit(0, 2.3, 0, -1, 2, 'wall');
-    expect(d.dents).toHaveLength(0);
-    expect(d.panels.every((p) => p.state === 'fixed')).toBe(true);
-  });
-  it('hurts the end that was hit and leaves the other alone', () => {
-    const d = make();
-    for (let i = 0; i < 3; i++) {
-      d.hit(0, 2.3, 0, -1, 18, 'wall');
-      settle(d);
+/** Let the car run at `speed` into whatever `build` puts in front of it, for `seconds`. */
+function crash(speed: number, build: (w: CollisionWorld) => void, { seconds = 1.5, x = 0, car = cfg, drive = idle, m = model } = {}) {
+  const world = new CollisionWorld(300);
+  build(world);
+  const v = new Vehicle({ ...car, wheelbase: car.body.wheelbase, length: car.body.length, width: car.body.width });
+  const d = new CarDamage(m, v.hl, v.hw, () => 0.5);
+  const s = new CrashSolver(v, d.crumple, world);
+  v.place(x, 0, 0);
+  v.vz = speed;
+  let top = 0, peak = 0, steps = 0, back = 0;
+  const holes: number[] = [];
+  for (let i = 0; i < seconds * 120; i++) {
+    v.step(drive, STEP);
+    s.step(STEP, []);
+    if (s.impact.strength > 1.2) {
+      steps++;
+      d.assess(s.impact.strength, s.jerk);
+      v.handicap = d.handling();
     }
-    expect(state(d, 'bumperF')).toBe('gone');
-    expect(state(d, 'bumperR')).toBe('fixed');
-    expect(d.zones[ZONES.indexOf('headL')]).toBeGreaterThan(0);
-    expect(d.zones[ZONES.indexOf('tailL')]).toBe(0);
+    holes.push(...s.breaches.map((h) => h.half));
+    top = Math.max(top, s.impact.strength);
+    peak = Math.max(peak, s.jerk / STEP);
+    back = Math.max(back, -v.vz);
+    if (![v.x, v.z, v.vx, v.vz, v.yaw].every(Number.isFinite)) throw new Error('lost');
+  }
+  return { v, d, world, top, peak, steps, back, holes, crush: crushOf(d) };
+}
+const crushOf = (d: CarDamage) => Math.max(...[-0.6, -0.3, 0, 0.3, 0.6].map((x) => -d.crumple.sample(x, 0.52, d.hl - 0.05, new THREE.Vector3()).z));
+const concrete = (w: CollisionWorld) => w.addSegment(-20, 8, 20, 8);
+const brick = (w: CollisionWorld) => {
+  w.tag = -1;
+  concrete(w);
+  w.tag = 0;
+};
+const window = (w: CollisionWorld) => {
+  w.tag = -2;
+  concrete(w);
+  w.tag = 0;
+};
+const post = (rule: PostRule | null, x = 0) => (w: CollisionWorld) => void w.addPost(x, 8, rule?.radius ?? 0.3, rule);
+const state = (d: CarDamage, id: (typeof PARTS)[number]) => d.panels[PARTS.indexOf(id)].state;
+
+if (process.env.TABLE) it('table', () => {
+  const row = (name: string, r: ReturnType<typeof crash>) => process.stderr.write([name.padEnd(22), 'crush', r.crush.toFixed(2), 'g', (r.peak / 9.81).toFixed(0), 'steps', r.steps, 'back', r.back.toFixed(1), 'v', r.v.vz.toFixed(1), 'z', r.v.z.toFixed(1), 'yaw', r.v.yaw.toFixed(2), 'eng', r.d.engine.toFixed(2), 'rad', r.d.radiator.toFixed(2), 'wheels', r.d.wheels.map((w) => (w.gone ? 'G' : w.broken ? 'B' : w.flat ? 'f' : '.') + w.hurt.toFixed(2)).join(' '), 'panels', r.d.panels.filter((p) => p.state !== 'fixed').map((p) => p.id + (p.state === 'gone' ? '!' : '')).join(), 'zones', [...r.d.zones].join(''), 'snap', r.world.broken.length, 'holes', r.holes.join()].join(' ') + '\n');
+  for (const k of [10, 20, 30, 50, 70, 100, 150]) row(`concrete ${k}`, crash(k / 3.6, concrete));
+  for (const k of [30, 50, 80, 120]) row(`brick ${k}`, crash(k / 3.6, brick));
+  for (const k of [15, 30, 50]) row(`shop ${k}`, crash(k / 3.6, window));
+  for (const k of [15, 30, 50, 80]) row(`pole centre ${k}`, crash(k / 3.6, post(null)));
+  for (const k of [30, 50, 80]) row(`pole corner ${k}`, crash(k / 3.6, post(null), { x: -0.75 }));
+  for (const t of [0.1, 0.15, 0.2, 0.25, 0.3, 0.4]) for (const k of [30, 60, 100]) row(`tree ${t} ${k}`, crash(k / 3.6, post(treeRule(t, 7))));
+}, 60000);
+
+describe('crushing', () => {
+  it('leaves no mark at walking pace', () => {
+    const r = crash(2, concrete, { seconds: 5 });
+    expect(r.crush).toBeLessThan(0.02);
+    expect(r.d.panels.every((p) => p.state === 'fixed')).toBe(true);
   });
-  it('counts one crash once, however many steps it touches for', () => {
-    const d = make();
-    for (let i = 0; i < 10; i++) d.hit(0, 2.3, 0, -1, 12, 'wall');
-    expect(d.dents).toHaveLength(1);
+  it('folds deeper the faster the car is, as far as crash tests show', () => {
+    const [slow, town, fast] = [30, 56, 90].map((k) => crash(k / 3.6, concrete).crush);
+    expect(slow).toBeGreaterThan(0.08);
+    expect(slow).toBeLessThan(0.3);
+    // A 56 km/h barrier test takes about half a metre.
+    expect(town).toBeGreaterThan(0.32);
+    expect(town).toBeLessThan(0.65);
+    expect(fast).toBeGreaterThan(town);
+    expect(fast).toBeLessThan(CRUSH_MAX + 0.05);
   });
-  it('takes the mirror along with a torn-off door', () => {
-    const d = make();
-    for (let i = 0; i < 5; i++) {
-      d.hit(1, 0, -1, 0, 20, 'car');
-      settle(d);
-    }
-    expect(state(d, 'doorL')).toBe('gone');
-    expect(state(d, 'mirrorL')).toBe('gone');
-    expect(state(d, 'doorR')).toBe('fixed');
+  it('goes deeper into a pole than into a wall', () => {
+    expect(crash(12, post(null)).crush).toBeGreaterThan(crash(12, concrete).crush * 1.3);
   });
-  it('never makes the car undrivable, and a repair clears everything', () => {
-    const d = make();
-    for (let i = 0; i < 40; i++) {
-      d.hit(i % 2 ? 0.8 : -0.8, 2.3, 0, -1, 40, 'post');
-      settle(d);
+  it('hardly bounces, and nothing gets through a wall or a thick tree at any speed', () => {
+    for (const speed of [8, 20, 35, 55, 80]) for (const build of [concrete, post(null), post(treeRule(0.5, 9))]) {
+      const r = crash(speed, build);
+      expect(r.v.z).toBeLessThan(8);
+      // Real cars keep about a tenth of their speed.
+      expect(r.back).toBeLessThan(Math.max(2.5, speed * 0.12));
     }
-    expect(d.wheels.filter((w) => w.gone).length).toBeLessThanOrEqual(1);
-    expect(d.handling().power).toBeGreaterThanOrEqual(0.6);
-    expect(Math.abs(d.handling().pull)).toBeLessThanOrEqual(0.25);
-    d.repair();
-    expect(d.handling()).toEqual({ pull: 0, power: 1 });
-    expect(d.panels.every((p) => p.state === 'fixed')).toBe(true);
-    expect([...d.zones].every((z) => z === 0)).toBe(true);
   });
-  it('presses metal inwards within limits and keeps normals unit length', () => {
-    const d = make();
-    const rest = model.body.getAttribute('position').array as Float32Array;
-    const restNor = model.body.getAttribute('normal').array as Float32Array;
-    const pos = rest.slice(), nor = restNor.slice();
-    const info = model.body.getAttribute('aInfo').array as Uint8Array;
-    const n = pos.length / 3;
-    const wear = new Uint8Array(n);
-    for (let i = 0; i < 4; i++) {
-      d.hit(0, 2.3, 0, -1, 25, 'post');
-      settle(d);
+  it('spins the car when only a corner is caught', () => {
+    expect(Math.abs(crash(20, post(null), { x: -0.75 }).v.yaw)).toBeGreaterThan(0.2);
+  });
+  it('shares the blow with another car', () => {
+    const world = new CollisionWorld(300);
+    const make = () => new Vehicle({ ...cfg, wheelbase: 2.7, length: cfg.body.length, width: cfg.body.width });
+    const a = make(), b = make();
+    b.place(0, 9, 0);
+    a.vz = 18;
+    const d = new CarDamage(model, a.hl, a.hw, () => 0.5);
+    const s = new CrashSolver(a, d.crumple, world);
+    for (let i = 0; i < 120; i++) {
+      a.step(idle, STEP);
+      b.step(idle, STEP);
+      s.step(STEP, [b]);
     }
-    for (const dent of d.dents) expect(pressDent(dent, pos, nor, rest, info, wear, 0, n)).toBe(true);
-    let deepest = 0;
-    for (let i = 0; i < n; i++) {
-      const k = i * 3;
-      deepest = Math.min(deepest, pos[k + 2] - rest[k + 2]);
-      expect(Math.hypot(pos[k] - rest[k], pos[k + 1] - rest[k + 1], pos[k + 2] - rest[k + 2])).toBeLessThan(MAX_CRUSH + 0.06);
-      // Slivers in the generated bodies have no normal to begin with.
-      if (Math.hypot(restNor[k], restNor[k + 1], restNor[k + 2]) > 0.5) expect(Math.abs(Math.hypot(nor[k], nor[k + 1], nor[k + 2]) - 1)).toBeLessThan(1e-3);
-    }
-    expect(deepest).toBeLessThan(-0.3);
+    expect(b.vz).toBeGreaterThan(5);
+    expect(a.vz).toBeLessThan(10);
+    expect(a.vz).toBeLessThanOrEqual(b.vz + 0.5);
+    expect(b.bruises[1]).toBeGreaterThan(0.15);
+    expect(crushOf(d)).toBeGreaterThan(0.08);
   });
 });
 
-describe('torn-off panels', () => {
-  it('tumble, stay above the road and come to rest', () => {
-    const p = new RigidPanel(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.9, 0.25, 0.3), new THREE.Vector3(14, 3, 6));
-    p.w.set(6, -4, 7);
-    for (let i = 0; i < 90 * 12; i++) {
-      p.step(1 / 90);
-      expect(p.pos.y).toBeGreaterThan(0);
-      expect(p.pos.y).toBeLessThan(4);
+describe('what fails', () => {
+  it('loses the bumper and lamps before anything mechanical', () => {
+    const r = crash(50 / 3.6, concrete);
+    expect(state(r.d, 'bumperF')).not.toBe('fixed');
+    expect(state(r.d, 'bumperR')).toBe('fixed');
+    expect(r.d.zones[ZONES.indexOf('headL')]).toBeGreaterThan(0);
+    expect(r.d.zones[ZONES.indexOf('tailL')]).toBe(0);
+    expect(r.d.engine).toBeGreaterThan(0.5);
+  });
+  it('kills the car in a motorway-speed crash, and it no longer drives', () => {
+    const r = crash(100 / 3.6, concrete);
+    expect(r.d.handling().dead).toBe(true);
+    const at = r.v.z;
+    for (let i = 0; i < 240; i++) r.v.step({ ...idle, brake: 1 }, STEP);
+    expect(Math.abs(r.v.z - at)).toBeLessThan(0.2);
+  });
+  it('bends or breaks the wheel on the side that was hit', () => {
+    const { wheels } = crash(60 / 3.6, post(null), { x: -0.75 }).d;
+    expect(wheels[0].flat).toBe(true);
+    expect(wheels[1].flat).toBe(false);
+    expect(wheels[2].flat).toBe(false);
+  });
+  it('overheats and then seizes with a holed radiator, not at once', () => {
+    const d = new CarDamage(model, 2.3, 0.95, () => 0.5);
+    d.radiator = 0.3;
+    let hot = 0, dead = 0;
+    for (let t = 0; t < 400 && !dead; t += 0.1) {
+      d.run(0.1, 0.7, 20);
+      if (!hot && d.heat > 118) hot = t;
+      if (d.engine <= 0) dead = t;
     }
-    expect(p.asleep).toBe(true);
-    expect(p.pos.x).toBeLessThan(60);
+    expect(hot).toBeGreaterThan(8);
+    expect(hot).toBeLessThan(60);
+    expect(dead).toBeGreaterThan(hot + 10);
+    expect(dead).toBeLessThan(150);
+  });
+  it('is all undone by a repair', () => {
+    const { d } = crash(90 / 3.6, post(null), { x: -0.75 });
+    d.repair();
+    expect(d.handling()).toEqual(HEALTHY);
+    expect(d.panels.every((p) => p.state === 'fixed')).toBe(true);
+    expect([...d.zones].every((z) => z === 0)).toBe(true);
+    expect(d.crumple.d.every((x) => x === 0)).toBe(true);
+  });
+});
+
+describe('walls and trees', () => {
+  it('a brick wall holds in town traffic and is breached at speed', () => {
+    expect(crash(40 / 3.6, brick).holes).toHaveLength(0);
+    const r = crash(100 / 3.6, brick);
+    expect(r.holes).toHaveLength(1);
+    expect(r.v.z).toBeLessThan(8);
+  });
+  it('a shop window gives way without hurting the car much', () => {
+    const r = crash(30 / 3.6, window, { seconds: 0.85 });
+    expect(r.holes).toHaveLength(1);
+    expect(r.crush).toBeLessThan(0.05);
+  });
+  it('the room behind a shop window is not endless', () => {
+    expect(crash(60 / 3.6, window, { seconds: 3 }).v.z).toBeLessThan(9.5);
   });
 });
