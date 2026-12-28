@@ -66,8 +66,6 @@ export function buildLandmarks(map: CityMap): Landmarks {
       chairs.push({ x, y: 0, z, yaw: rng() * 6.28, sx: 1, sy: 1 });
     }
   }
-  const festival = map.buildings.find((b) => b.landmark === 'festival');
-  if (festival) parts.push(...finsAndRoof(festival.rings[0], festival.y, festival.height));
   return { geometry: parts.length ? mergeGeometries(parts) : null, chairs };
 }
 
@@ -108,33 +106,5 @@ function libraryPortico(): THREE.BufferGeometry[] {
   }
   const y = groundAt(at.x + 0.873 * 8, at.z + 0.488 * 8);
   for (const g of out) g.rotateY(at.yaw).translate(at.x, y - 0.15, at.z);
-  return out;
-}
-
-/** White concrete fins in front of the glass and a deep white roof edge. */
-function finsAndRoof(ring: number[], y: number, height: number): THREE.BufferGeometry[] {
-  const out: THREE.BufferGeometry[] = [];
-  let cx = 0, cz = 0;
-  for (let i = 0; i < ring.length; i += 2) {
-    cx += (ring[i] * 2) / ring.length;
-    cz += (ring[i + 1] * 2) / ring.length;
-  }
-  for (let i = 0; i < ring.length; i += 2) {
-    const j = (i + 2) % ring.length;
-    const [ax, az, bx, bz] = [ring[i], ring[i + 1], ring[j], ring[j + 1]];
-    const len = Math.hypot(bx - ax, bz - az);
-    if (len < 1.5) continue;
-    const [ux, uz] = [(bx - ax) / len, (bz - az) / len];
-    let [nx, nz] = [-uz, ux];
-    if ((ax - cx) * nx + (az - cz) * nz < 0) [nx, nz] = [-nx, -nz];
-    const yaw = Math.atan2(nx, nz);
-    const mid = [(ax + bx) / 2, (az + bz) / 2];
-    out.push(part(new THREE.BoxGeometry(len + 1.6, 1.5, 1.7).rotateY(yaw).translate(mid[0] + nx * 0.6, y + height - 0.2, mid[1] + nz * 0.6), '#e6e3dc'));
-    const n = Math.max(1, Math.round(len / 4.2));
-    for (let k = 0; k <= n; k++) {
-      const d = (len * k) / n;
-      out.push(part(new THREE.BoxGeometry(0.4, height - 4.3, 1.1).rotateY(yaw).translate(ax + ux * d + nx * 0.5, y + 4.2 + (height - 4.3) / 2, az + uz * d + nz * 0.5), '#efece5'));
-    }
-  }
   return out;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
@@ -14,6 +15,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
+import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
 import { separateOverlaps } from './overlaps';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { signMaterial, type Board, type SignAtlas } from './shops';
@@ -106,14 +108,17 @@ export class City {
     this.facade = tex.facade;
     useTerrain(map.terrain);
     completeMap(map);
+    clearPlaces(map, config.id);
     applyPortraits(map, PORTRAITS[config.id] ?? []);
+    lowerBeachBars(map, config.id);
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
-    const land = buildGround(map, config.american, tex.ground, reflection, banks);
+    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving);
     this.ground = land.group;
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.world.tag = 0;
+    const places = buildPlaces(config.id, map, this.world);
     this.group.add(this.ground, ...built.meshes);
     this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
 
@@ -122,6 +127,7 @@ export class City {
     const leafMat = makeLeafMaterial();
     this.disposables.push(propMat, wallMat, leafMat, leafMat.map!);
     const street = this.placeStreet();
+    for (const l of places.lamps) street.lamps.push({ ...l, post: this.world.addPost(l.x, l.z, 0.13, POST_RULES.lamp) });
     const k = q.propScale;
     const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind | 'roof') => {
       if (kind !== 'roof') for (const it of items) it.y += groundAt(it.x, it.z);
@@ -162,12 +168,17 @@ export class City {
     if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
     const marks = buildLandmarks(map);
     if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
-    if (marks.geometry) {
-      const mesh = new THREE.Mesh(marks.geometry, propMat);
+    for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
+      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
+      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
+    }
+    for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
+      if (!geometry) continue;
+      const mesh = new THREE.Mesh(geometry, propMat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
-      this.disposables.push(marks.geometry);
+      this.disposables.push(geometry);
     }
     this.addSigns(built.signs, built.atlas);
     for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
@@ -248,7 +259,7 @@ export class City {
     const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
     /** Free spot: not on a road, in a wall or in water. */
     const free = (x: number, z: number, room: number, roadGap: number) =>
-      Math.abs(x) < lim && Math.abs(z) < lim && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
+      Math.abs(x) < lim && Math.abs(z) < lim && !isOpen(config.id, x, z) && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
     const at = { x: 0, z: 0, dx: 0, dz: 0 };
     /** A tree with a trunk of its own, which decides whether a car can break it. */
     const trunks = makeRng(515);
@@ -383,6 +394,14 @@ export class City {
       }
     }
 
+    // Old, tall trees stand close together in some parks.
+    for (const g of GROVES[config.id] ?? [])
+      for (let i = 0; i < g.tries; i++) {
+        const a = rng() * 6.2832, d = Math.sqrt(rng()) * g.r;
+        const x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d;
+        if (g.view(x, z) || !map.parks.some((p) => pointInArea(x, z, p)) || !free(x, z, 2.2, 1.8)) continue;
+        trees.push(tree(x, z, 1.35 + rng() * 0.65, 0.3, true));
+      }
     const target = config.tree === 'palm' ? parkTrees : trees;
     const scatter = (a: Area, density: number, cap: number) => {
       const r = a.rings[0];

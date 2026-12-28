@@ -73,13 +73,15 @@ const LIFT = 0.0004;
  */
 const PIXEL_LIFT = 0.15;
 /** Drawing order of the surfaces, bottom first. */
-const RANK = { land: 0, green: 1, plaza: 2, path: 3, sidewalk: 4, corner: 5, asphalt: 6 } as const;
+const RANK = { land: 0, apron: 1, green: 2, plaza: 3, path: 4, walk: 5, sidewalk: 6, corner: 7, asphalt: 8 } as const;
 /** For marks and shadows that lie on top of every surface. */
-export const GROUND_LIFT = (1 - LIFT * 9).toFixed(5);
+export const GROUND_LIFT = (1 - LIFT * 11).toFixed(5);
 /** Polygon offset factor that goes with GROUND_LIFT. */
-export const GROUND_OFFSET = -PIXEL_LIFT * 9;
+export const GROUND_OFFSET = -PIXEL_LIFT * 11;
 /** Surfaces up to this rank stop where the water begins. */
-const DRY_RANK = 2;
+const DRY_RANK = 3;
+/** Paved ground reaches this far beyond the edge of a pedestrian street, up to the walls. */
+const APRON = 14;
 
 /** An upright face below the ground's edge: a quay (down to `foot`) or the side of a bridge deck (`thick`). */
 export interface Bank {
@@ -155,17 +157,17 @@ class GroundBuilder {
           for (let i = 1; i < ids.length - 1; i++) if (ids[0] !== ids[i] && ids[i] !== ids[i + 1] && ids[i + 1] !== ids[0]) out.push(ids[0], ids[i], ids[i + 1]);
         }
   }
-  area(a: Area, layer: number, rank: number) {
+  area(a: Area, layer: number, rank: number, tint = 0) {
     const pts: Corner[] = [];
     for (const r of a.rings) for (let i = 0; i < r.length; i += 2) pts.push([r[i], r[i + 1], 99, 0, -1, -1]);
     this.begin();
-    for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, 0, 0, 0]);
+    for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, 0, tint, 0]);
   }
-  disc(x: number, z: number, radius: number, layer: number, rank: number) {
+  disc(x: number, z: number, radius: number, layer: number, rank: number, tint = 0) {
     const n = 14;
     const rim = Array.from({ length: n }, (_, i): Corner => [x + Math.cos((i / n) * 6.28319) * radius, z + Math.sin((i / n) * 6.28319) * radius, 99, 0, -1, -1]);
     this.begin();
-    for (let i = 0; i < n; i++) this.tri([x, z, 99, 0, -1, -1], rim[i], rim[(i + 1) % n], [layer + 8 * rank, 0, 0, 0]);
+    for (let i = 0; i < n; i++) this.tri([x, z, 99, 0, -1, -1], rim[i], rim[(i + 1) % n], [layer + 8 * rank, 0, tint, 0]);
   }
   ribbon(e: { pts: number[]; cum: number[]; len: number }, w: number, g: number[], startCut: number, endCut: number) {
     const side = offsetSides(e.pts, w);
@@ -306,11 +308,17 @@ function byRank(idx: number[], g: number[]): number[][] {
   return out;
 }
 
+/** How the pedestrian streets and squares of a city are paved. Cobbled where this is left out. */
+export interface Paving {
+  /** Streets with a red strip down the middle, by local name. */
+  red: string[];
+}
+
 /**
  * Every surface of a city's ground, draped over its terrain. The meshes share one set of corners
  * and one material; each covers a square of the city.
  */
-export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[]): { group: THREE.Group; disposables: { dispose(): void }[] } {
+export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[], paving?: Paving): { group: THREE.Group; disposables: { dispose(): void }[] } {
   const { graph, terrain } = map;
   const b = new GroundBuilder(terrain.grid);
   const R = map.half;
@@ -325,7 +333,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   }
   for (const a of map.beaches) b.area(a, GROUND.sand, RANK.green);
   for (const a of map.water) b.level(a, a.level, GROUND.water);
-  for (const a of map.plazas) b.area(a, GROUND.cobble, RANK.plaza);
+  for (const a of map.plazas) b.area(a, paving ? GROUND.pavers : GROUND.cobble, RANK.plaza);
   for (const s of banks) {
     const [h0, h1] = [groundAt(s.x0, s.z0), groundAt(s.x1, s.z1)];
     b.wall(s.x0, s.z0, s.x1, s.z1, h0, h1, s.foot ?? h0 - s.thick!, s.foot ?? h1 - s.thick!, GROUND.concrete);
@@ -358,11 +366,23 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   for (const e of graph.edges) {
     const hw = e.road.width / 2;
     if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
-    else b.ribbon(e, hw, [GROUND.cobble + 8 * RANK.path, 0, 0, 0], 0, 0);
+    else if (paving && (e.road.cobble || e.road.width >= 5)) {
+      // Slabs from wall to wall, with the red strip in the middle.
+      b.ribbon(e, hw + APRON, [GROUND.pavers + 8 * RANK.apron, 0, 0, 0], 0, 0);
+      b.ribbon(e, hw, [GROUND.pavers + 8 * RANK.walk, hw * 0.62, paving.red.includes(e.road.localName) ? 1 : 0, 0], 0, 0);
+    } else b.ribbon(e, hw, [(paving ? GROUND.pavers : GROUND.cobble) + 8 * RANK.walk, 0, 0, 0], 0, 0);
   }
   for (const n of graph.nodes) {
     const kinds = n.edges.map((i) => graph.edges[i].road).filter((r) => r.kind !== 'w');
-    if (!kinds.length) continue;
+    if (!kinds.length) {
+      // One surface where pedestrian streets meet or turn.
+      const walks = n.edges.map((i) => graph.edges[i].road);
+      if (paving && walks.length > 1) {
+        const red = walks.every((r) => paving.red.includes(r.localName));
+        b.disc(n.x, n.z, Math.max(...walks.map((r) => r.width / 2)) * (red ? 0.62 : 1), GROUND.pavers, RANK.sidewalk, red ? 1 : 0);
+      }
+      continue;
+    }
     b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2 + sidewalkWidth(r.kind))), GROUND.sidewalk, RANK.sidewalk);
     b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2)), kinds.every((r) => r.cobble) ? GROUND.cobble : GROUND.asphalt, RANK.corner);
   }
@@ -496,7 +516,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       }`,
     color: /* glsl */ `
       float layer = vG.x;
-      gWater = layer > 5.5;
+      gWater = layer > 5.5 && layer < 6.5;
       bool asphalt = layer < 0.5;
       if (vRank < ${DRY_RANK}.5 && !gWater && max(abs(vCityPos.x), abs(vCityPos.z)) < uMapHalf && texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).b > 0.5) discard;
       vec3 up = normalize(vUp);
@@ -535,7 +555,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           gTilt = vec3(-g.x, 0.0, -g.y);
         }
       }
-      float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : 9.0;
+      float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : layer > 6.5 ? 2.6 : 9.0;
       vec4 lowN = texture2D(uNoise, w2 / ${PUDDLE.broad}.0);
       vec4 g0 = vec4(0.0);
       gPaint = 0.0; gPuddle = 0.0; gDamp = 0.0; gSnow = 0.0;
@@ -555,6 +575,13 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         if (layer > 0.5 && layer < 1.5 && vG.y > 0.0) {
           float curb = 1.0 - smoothstep(0.26, 0.30, abs(vR.x) - vG.y);
           col = mix(col, vec3(0.40, 0.39, 0.37), curb);
+        }
+        if (layer > 6.5) {
+          // Red pavers between bands of grey-brown ones, set off by a dark row.
+          float edge = vG.y > 0.0 ? abs(vR.x) - vG.y : -9.0, soft = fwidth(vR.x) + 0.01;
+          float red = step(0.5, vG.z) * smoothstep(soft, -soft, edge);
+          col *= mix(vec3(0.80, 0.75, 0.68), vec3(0.92, 0.49, 0.40), red);
+          col *= 1.0 - 0.35 * step(0.5, vG.z) * smoothstep(0.12 + soft, 0.12 - soft, abs(edge));
         }
         if (vG.w > ${FLAG_STEPS - 1}.5) {
           // Each tread ends in a light edge above a dark riser.

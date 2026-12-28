@@ -38,6 +38,8 @@ export interface CityConfig {
   lamp: string;
   grade: Grade;
   sign: { bg: string; fg: string };
+  /** Slabs instead of cobbles on pedestrian streets and squares; the named streets have a red strip. */
+  paving?: { red: string[] };
 }
 
 const miamiBase = {
@@ -101,6 +103,7 @@ export const CITIES: CityConfig[] = [
     id: 'varna', name: 'Varna', district: 'Centre and the Sea Garden', blurb: 'Primorski Blvd above the Black Sea',
     american: false, tree: 'boulevard',
     facades: { low: ['old', 'inter', 'new'], mid: ['flats', 'inter', 'new'], tower: ['panel'] },
+    paving: { red: ['бул. Княз Борис I'] },
     oldTown: { x: -150, z: 250, r: 750 },
     wallTints: ['#f2ead8', '#dfe6ea', '#f0d9b5', '#cddbe0', '#efe3c6', '#e7cfc0'],
     roofTints: ['#a84f33', '#9a4a33', '#b8623f', '#77675e'], hipRoofs: true,
