@@ -60,6 +60,8 @@ export interface Details {
   shops: Shop[];
 }
 export interface CityMap {
+  /** Latitude and longitude of the origin. */
+  center: [number, number];
   half: number;
   attribution: string;
   roads: Road[];
@@ -97,7 +99,7 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
   };
   const rings = (coords: unknown) => (coords as Position[][]).map((r) => flat(r.slice(0, -1)));
   const map: Omit<CityMap, 'graph' | 'terrain'> = {
-    half: geo.properties.size / 2, attribution: geo.properties.attribution,
+    center: [lat0, lon0], half: geo.properties.size / 2, attribution: geo.properties.attribution,
     roads: [], buildings: [], water: [], parks: [], beaches: [], plazas: [], signals: [],
     details: { trees: [], conifers: [], jets: [], statues: [], paths: [], walls: [], pools: [], shops: [] },
   };

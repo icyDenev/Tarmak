@@ -10,6 +10,7 @@ import { emptyFixtures, type Fixtures } from './facade/furniture';
 import { buildingMaterial, ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
+import { findPortraits, type Portrait, PORTRAITS } from './facade/portraits';
 import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
@@ -147,7 +148,7 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: FacadeSet, i
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map) };
+  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map), portraits: findPortraits(map, PORTRAITS[city.id] ?? []) };
   map.buildings.forEach((b, i) => addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, i, site, makeRng(i * 7919 + 13), tenants.get(i) ?? []));
   const backdrop = new ChunkBuilder();
   addBackdrop(backdrop, map, city);
@@ -178,6 +179,7 @@ interface Site {
   fixtures: Fixtures;
   /** Ordinary shops to fill gaps in the survey with. */
   spare: Shop[];
+  portraits: Map<number, Portrait>;
 }
 
 /** Trade names that several shops of the district share, so none of them stands for one real business. */
@@ -231,12 +233,18 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   cz /= outer.length / 2;
 
   const total = b.height;
-  const id = styleOf(b, cx, cz, area, city, rng);
-  const style = STYLES[id];
-  const motif = pick(rng, style.motifs);
-  const tint = new THREE.Color(b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
+  const seen = site.portraits.get(self);
+  const guess = styleOf(b, cx, cz, area, city, rng);
+  const id = seen?.style ?? guess;
+  let style = STYLES[id];
+  const motif = seen?.columns ?? pick(rng, style.motifs);
+  if (seen?.balcony !== undefined) {
+    const on = seen.columns?.find((c) => c.endsWith('Door')) ?? style.balcony?.on;
+    style = { ...style, balcony: seen.balcony && on ? { on, kinds: [seen.balcony], share: 1 } : undefined };
+  }
+  const tint = new THREE.Color(seen?.wall ?? b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
   const seed = Math.floor(rng() * 64);
-  const roofColor = new THREE.Color(pick(rng, city.roofTints));
+  const roofColor = new THREE.Color(seen?.roof ?? pick(rng, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
