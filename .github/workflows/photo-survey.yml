@@ -1,0 +1,24 @@
+name: Photo survey
+# Temporary: looks for openly licensed street photos of Varna.
+on:
+  push:
+    branches: ['claude/project-thread-aq8iig']
+    paths: ['scripts/photos/**', '.github/workflows/photo-survey.yml']
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/photos/survey.mjs out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: survey
+          path: out
+          retention-days: 5
