@@ -1,4 +1,5 @@
 // Temporary: finds openly licensed photos of five places in Varna on Wikimedia Commons and saves small copies, with their credits, for study.
+import { execSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const UA = { 'user-agent': 'street-photo-survey/1.0 (one-off, low volume)' };
 const API = 'https://commons.wikimedia.org/w/api.php?format=json&formatversion=2&action=query&';
@@ -7,13 +8,13 @@ await mkdir(`${out}/img`, { recursive: true });
 const seen = new Set(JSON.parse(await readFile(new URL('./seen.json', import.meta.url), 'utf8')).map((t) => `File:${t}`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 6; i++) {
     try {
       const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(25000) });
       if (r.ok) return r;
       console.log(r.status, url.slice(0, 140));
       if (r.status !== 429 && r.status < 500) return null;
-      await sleep(Math.min(20, Number(r.headers.get('retry-after')) || 5 * (i + 1)) * 1000);
+      await sleep((Number(r.headers.get('retry-after')) || 15 * (i + 1)) * 1000);
     } catch (e) { console.log(String(e)); await sleep(3000); }
   }
   return null;
@@ -29,14 +30,14 @@ for (const [name, [lat, lon]] of Object.entries(PLACES))
     const d = await query(`list=geosearch&gscoord=${lat}|${lon}&gsradius=${r}&gslimit=500&gsnamespace=6`);
     for (const p of d.query?.geosearch ?? []) add(p.title, rank);
     console.log('near', name, r, d.query?.geosearch?.length, found.size);
-    await sleep(300);
+    await sleep(2000);
   }
 for (const q of ['Sea Garden Varna', 'Морска градина Варна', 'Приморски парк Варна', 'Seaside park Varna Bulgaria', 'Приморский парк Варна', 'Hotel Cherno More Varna', 'хотел Черно море Варна', 'Slivnitsa boulevard Varna', 'бул. Сливница Варна', 'Sevastopol square Varna', 'площад Севастопол Варна', 'Knyaz Boris I Varna', 'Княз Борис I Варна', 'Крайбрежна алея Варна', 'Varna beach promenade', 'Varna beach Bulgaria', 'Плаж Варна', 'Varna Bulgaria street', 'Varna Bulgaria pedestrian', 'Варна център', 'Varna Center panoramio', 'Morska gradina Varna', 'Независимост площад Варна', 'Primorski park Varna'])
   for (let off = 0; off < 200; off += 100) {
     const d = await query(`list=search&srnamespace=6&srlimit=100&sroffset=${off}&srsearch=${encodeURIComponent(q)}`);
     for (const p of d.query?.search ?? []) if (/varna|варна|панорамио|panoramio/i.test(p.title + p.snippet)) add(p.title, 3);
     if ((d.query?.search ?? []).length < 100) break;
-    await sleep(300);
+    await sleep(2000);
   }
 const queue = ['Category:Sea Garden (Varna)', 'Category:Primorski Park, Varna', 'Category:Beaches of Varna', 'Category:Hotels in Varna', 'Category:Streets in Varna', 'Category:Squares in Varna', 'Category:Varna, Bulgaria', 'Category:Buildings in Varna'].map((t) => [t, 0]);
 const cats = new Set();
@@ -47,13 +48,13 @@ while (queue.length && cats.size < 140) {
   const d = await query(`list=categorymembers&cmlimit=500&cmtype=file|subcat&cmtitle=${encodeURIComponent(t)}`);
   for (const p of d.query?.categorymembers ?? []) {
     if (p.ns === 6) add(p.title, 3);
-    else if (depth < 2 && !/museum|ship|people|sport|history|football|university|airport|map|coat|naval|port of|train|bus/i.test(p.title)) queue.push([p.title, depth + 1]);
+    else if (depth < 0 && !/museum|ship|people|sport|history|football|university|airport|map|coat|naval|port of|train|bus/i.test(p.title)) queue.push([p.title, depth + 1]);
   }
-  await sleep(200);
+  await sleep(2000);
 }
 console.log('titles', found.size, 'categories', cats.size);
 
-const BAD = /\bship|vessel|museum|necropolis|gold|coat of arms|map|football|volley|festival|concert|portrait|bird|gull|larus|cat\b|dog|insect|flower|plant|aquarium|dolphin|fish|airport|aircraft|locomotive|tram|frigate|navy|coin|stamp|manuscript|1[89]\d\d|кораб|музей|чайк/i;
+const BAD = /BASA-|\bship|vessel|museum|necropolis|gold|coat of arms|map|football|volley|festival|concert|portrait|bird|gull|larus|cat\b|dog|insect|flower|plant|aquarium|dolphin|fish|airport|aircraft|locomotive|tram|frigate|navy|coin|stamp|manuscript|1[89]\d\d|кораб|музей|чайк/i;
 const all = [...found.entries()], usable = [];
 for (let i = 0; i < all.length; i += 40) {
   const part = all.slice(i, i + 40);
@@ -69,19 +70,25 @@ for (let i = 0; i < all.length; i += 40) {
     const rank = (found.get(p.title) ?? 3) + (BAD.test(about) ? 4 : 0) + (c ? Math.min(far / 1000, 2) : 1);
     usable.push({ rank, url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
   }
-  await sleep(200);
+  await sleep(2000);
 }
 usable.sort((a, b) => a.rank - b.rank);
 console.log('usable', usable.length, 'without ships, exhibits and animals', usable.filter((u) => u.rank < 4).length);
+/** Hand over what there is, so that a stop loses little. */
+async function save() {
+  await writeFile(`${out}/credits.json`, JSON.stringify(credits, null, 1));
+  execSync('bash scripts/photos/commit.sh', { stdio: 'inherit' });
+}
 const credits = [], t0 = Date.now();
 for (const { url, rank, ...u } of usable.slice(0, LIMIT)) {
-  if (Date.now() - t0 > 24 * 60000) break;
+  if (Date.now() - t0 > 75 * 60000) break;
   const r = await get(url);
   if (!r) continue;
   const file = `${String(credits.length).padStart(3, '0')}.jpg`;
   await writeFile(`${out}/img/${file}`, Buffer.from(await r.arrayBuffer()));
   credits.push({ file, rank: +rank.toFixed(2), ...u });
-  await sleep(250);
+  if (credits.length % 100 === 0) await save();
+  await sleep(1500);
 }
-await writeFile(`${out}/credits.json`, JSON.stringify(credits, null, 1));
+await save();
 console.log('saved', credits.length);
