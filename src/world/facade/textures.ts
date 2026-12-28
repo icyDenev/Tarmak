@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { clamp, makeRng } from '../../util';
 import { tileNoise } from '../textures';
-import { drawGoods, TRADES } from './goods';
+import { drawScenes, SHOP_SCENES, TRADES } from './goods';
 import { BAY, FLOOR, ModulePainter, MODULES } from './modules';
+import { ROOM_SCENES, ROOMS } from './rooms';
 
 export interface FacadeSet {
   /** Colour, and in alpha what the surface does: 0 takes the wall's tint, 0.5 keeps its own, 1 is glass. */
@@ -13,6 +14,8 @@ export interface FacadeSet {
   meta: THREE.DataTexture;
   /** Shop interiors: back wall and window display of every trade. */
   goods: THREE.DataArrayTexture;
+  /** Rooms without a shop window, seen only through a broken wall, so at half the detail. */
+  rooms: THREE.DataArrayTexture;
   dispose(): void;
 }
 
@@ -77,9 +80,11 @@ export function makeFacadeSet(n: number): FacadeSet {
   });
   const info = new THREE.DataTexture(meta, 2, count, THREE.RGBAFormat, THREE.FloatType);
   info.needsUpdate = true;
+  const half = Math.max(128, n / 2);
   const set = {
     albedo: arrayTexture(albedo, n, n, count, true), detail: arrayTexture(detail, n, n, count, false), meta: info,
-    goods: arrayTexture(drawGoods(n), n * 2, n, TRADES.length * 2, true, true),
+    goods: arrayTexture(drawScenes(TRADES.map((t) => SHOP_SCENES[t]), n), n * 2, n, TRADES.length * 2, true, true),
+    rooms: arrayTexture(drawScenes(ROOMS.map((r) => ROOM_SCENES[r]), half), half * 2, half, ROOMS.length * 2, true, true),
   };
   return { ...set, dispose: () => Object.values(set).forEach((t) => t.dispose()) };
 }
