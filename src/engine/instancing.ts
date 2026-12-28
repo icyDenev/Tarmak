@@ -23,6 +23,24 @@ const p = new THREE.Vector3();
 const s = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** How often the list is refreshed, as a share of the radius. */
+const STEP = 0.05;
+
+/**
+ * GLSL: how much of an instance shows at its distance, 0..1, so that copies come and go gradually and
+ * not in batches. Needs `attribute float iReach`, which every InstanceField
+ * provides: 0 means always, and a negative reach marks lights, which dim and do not shrink.
+ */
+export const REACH_GLSL = /* glsl */ `
+float reachFade() {
+  #ifdef USE_INSTANCING
+    float reach = abs(iReach);
+    if (reach > 0.0) return 1.0 - smoothstep(reach * 0.85, reach, distance((modelMatrix * instanceMatrix[3]).xz, cameraPosition.xz));
+  #endif
+  return 1.0;
+}
+`;
+
 /**
  * A prop type drawn with one InstancedMesh. Only copies within `radius` of the camera are uploaded;
  * the list is refreshed when the camera has moved far enough to matter.
@@ -33,13 +51,18 @@ export class InstanceField {
   readonly live: number[] = [];
   private lastX = Infinity;
   private lastZ = Infinity;
+  /** Everything closer than this is certain to be in the list until the next refresh. */
+  reach = 0;
+  private shown: THREE.InstancedBufferAttribute;
   private grid = new Map<number, number[]>();
   private readonly cell = 80;
 
-  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly items: Placement[], public radius: number, capacity: number) {
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly items: Placement[], public radius: number, capacity: number, private lights = false) {
     this.mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, Math.min(capacity, items.length)));
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
+    this.shown = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1);
+    geometry.setAttribute('iReach', this.shown);
     if (items.some((i) => i.color)) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3).fill(1), 3);
     items.forEach((it, i) => {
       const k = this.key(it.x, it.z);
@@ -67,7 +90,7 @@ export class InstanceField {
 
   /** Returns true when the set of live instances changed. */
   update(x: number, z: number, force = false): boolean {
-    if (!force && Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * 0.1) return false;
+    if (!force && Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * STEP) return false;
     this.lastX = x;
     this.lastZ = z;
     const found: [number, number][] = [];
@@ -78,8 +101,12 @@ export class InstanceField {
           const d = Math.hypot(this.items[i].x - x, this.items[i].z - z);
           if (d < r) found.push([d, i]);
         }
-    if (found.length > this.capacity) found.sort((a, b) => a[0] - b[0]);
+    const full = found.length > this.capacity;
+    if (full) found.sort((a, b) => a[0] - b[0]);
     const n = Math.min(found.length, this.capacity);
+    this.reach = (full ? found[n - 1][0] : r) - r * STEP;
+    this.shown.array.fill(this.lights ? -this.reach : this.reach);
+    this.shown.needsUpdate = true;
     this.live.length = n;
     for (let k = 0; k < n; k++) {
       const i = found[k][1];

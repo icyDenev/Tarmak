@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import { groundPose } from '../world/terrain';
-import { GROUND_LIFT } from '../world/ground';
+import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { type CarBody, carById } from '../config';
 import type { StreetModels } from './carFormat';
 import { fleetGeometry, SURF } from './carBuilder';
@@ -125,7 +125,7 @@ export class Fleet {
     // Soft contact shadow under every car, for the times when no sun casts one.
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.shadow = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: GROUND_OFFSET * 1.3, polygonOffsetUnits: -8,
       vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; vec4 v = viewMatrix * instanceMatrix * vec4(position, 1.0); v.xyz *= ${GROUND_LIFT}; gl_Position = projectionMatrix * v; }`,
       fragmentShader: 'varying vec2 vUv; void main() { vec2 a = smoothstep(vec2(1.0), vec2(0.45), abs(vUv)); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.82 * a.x * a.y); }',
     }), 170);
@@ -148,19 +148,19 @@ export class Fleet {
     this.shadow.setMatrixAt(i, this.m);
   }
 
-  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE) {
+  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1) {
     const mesh = this.meshes[id];
     const i = mesh.count;
     if (i >= CAPACITY[id]) return;
     mesh.count++;
     const b = MODEL_BODY[id];
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
-    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.set(1, 1, 1));
+    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
     mesh.setMatrixAt(i, this.m);
     mesh.setColorAt(i, color);
     this.info[id].setXYZW(i, brake, lights, spin, phase);
     this.hurt[id].setXYZW(i, ...hurt);
-    this.addShadow(x, z, yaw, b.length, b.width);
+    this.addShadow(x, z, yaw, b.length * size, b.width * size);
   }
 
   end() {

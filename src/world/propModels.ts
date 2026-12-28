@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityMaterial } from '../engine/cityMaterial';
+import { REACH_GLSL } from '../engine/instancing';
 import { makeRng } from '../util';
 
 /** Glow codes stored per vertex. */
@@ -33,9 +34,10 @@ export const box = (w: number, h: number, d: number, x: number, y: number, z: nu
 export function makePropMaterial(): THREE.MeshStandardMaterial {
   return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), {
     key: 'prop',
-    vertexPars: 'attribute vec2 aGlow; attribute float iState; varying vec3 vGlow;',
-    vertexMain: 'vGlow = vec3(aGlow, iState);',
-    fragmentPars: 'varying vec3 vGlow; float pRust;',
+    vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; varying vec3 vGlow; varying float vShine; ${REACH_GLSL}`,
+    // Distant lamps and signals brighten where they stand; everything else grows out of the ground.
+    vertexMain: 'vGlow = vec3(aGlow, iState); vShine = 1.0; if (iReach < 0.0) vShine = reachFade(); else transformed *= reachFade();',
+    fragmentPars: 'varying vec3 vGlow; varying float vShine; float pRust;',
     // Weathered paint: streaks and scuffs everywhere, rust on bare metal, splashed dirt near the ground.
     color: /* glsl */ `
       pRust = 0.0;
@@ -60,6 +62,7 @@ export function makePropMaterial(): THREE.MeshStandardMaterial {
           totalEmissiveRadiance += c * on * 5.5;
         } else if (vGlow.x > 5.5) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 3.2, uNight);
         else totalEmissiveRadiance += vec3(1.0, 0.35, 0.04) * (0.4 + 2.6 * step(0.5, fract(uTime * 0.9 + vCityPos.x * 0.03)));
+        totalEmissiveRadiance *= vShine;
       }`,
   });
 }
@@ -210,8 +213,9 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
       #ifdef USE_INSTANCING
         float sway = sin(uTimeV * 1.3 + instanceMatrix[3].x * 0.7 + position.y) * 0.012 * max(position.y - 2.0, 0.0);
         transformed.xz += sway;
+        transformed *= reachFade();
       #endif`,
-    vertexPars: 'uniform float uTimeV;',
+    vertexPars: `uniform float uTimeV; attribute float iReach; ${REACH_GLSL}`,
     uniforms: leafTime,
     // Leaves scatter light: soften the terminator by pulling the normal upwards.
     normal: 'normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0) + (viewMatrix * vec4(0.0, 0.5, 0.0, 0.0)).xyz);',

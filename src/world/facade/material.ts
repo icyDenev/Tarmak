@@ -35,7 +35,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         vec2 s = vec2(${BAY}, ${SHOP_FLOOR}) / vec2(${GOODS_W}, ${GOODS_H});
         gx *= s; gy *= s;
         vec2 size = vec2(${GOODS_W}, ${GOODS_H});
-        vec3 lim = vec3(((rd.x > 0.0 ? width : 0.0) - p.x) / (abs(rd.x) < 0.001 ? 0.001 : rd.x), ((rd.y > 0.0 ? 3.1 : 0.04) - p.y) / (abs(rd.y) < 0.001 ? 0.001 : rd.y), 3.0 / rd.z);
+        vec3 lim = vec3(((rd.x > 0.0 ? width : 0.0) - p.x) / rd.x, ((rd.y > 0.0 ? 3.1 : 0.04) - p.y) / rd.y, 3.0 / rd.z);
         float t = max(min(lim.x, min(lim.y, lim.z)), 0.0);
         vec3 hit = vec3(p, 0.0) + rd * t;
         float slide = floor(seed * 7.0) * ${(GOODS_W / 2).toFixed(1)};
@@ -79,6 +79,8 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         vec3 vd = normalize(vCityPos - cameraPosition);
         vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
         vec3 rd = vec3(dot(vd, vec3(wn.z, 0.0, -wn.x)), vd.y, max(-dot(vd, wn), 0.04));
+        // Keep level rays off zero without changing their side; the wrong side gives a blinding streak at eye height.
+        rd.xy = mix(vec2(-1.0), vec2(1.0), step(0.0, rd.xy)) * max(abs(rd.xy), 0.001);
         // Openings are set back: follow the view past the edge of the wall to what lies behind it.
         float side = 0.0, dim = 1.0;
         vec2 q = (st - hole.xy) / max(hole.zw, 0.001);
@@ -130,7 +132,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
               float room = 1.0;
               ${interiors ? /* glsl */ `
               // A box-shaped room behind the glass, traced once per pixel.
-              vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / (abs(rd.x) < 0.001 ? 0.001 : rd.x), ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / (abs(rd.y) < 0.001 ? 0.001 : rd.y), 4.5 / rd.z);
+              vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / rd.x, ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / rd.y, 4.5 / rd.z);
               float t = min(lim.x, min(lim.y, lim.z));
               room = t == lim.y ? (rd.y > 0.0 ? 1.5 : 0.35) : t == lim.x ? 0.62 : 0.85;
               room *= 1.15 - 0.6 * t * rd.z / 4.5;` : ''}
