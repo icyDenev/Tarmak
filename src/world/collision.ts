@@ -161,6 +161,8 @@ export interface PostRule {
   /** Kilograms that have to be set moving when it does. */
   mass: number;
   radius: number;
+  /** Metres it stands tall, where a car could go over it. */
+  height?: number;
 }
 export interface BrokenPost {
   id: number;

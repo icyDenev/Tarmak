@@ -7,8 +7,11 @@ import pipUrl from './models/pip.glb?url';
 import trafficUrl from './models/traffic.glb?url';
 import ventoUrl from './models/vento.glb?url';
 
-/** Panels that can come off. Keep these lists in step with scripts/cars/carlib.py. */
-export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof'] as const;
+/**
+ * Panels that can come off. Keep these lists in step with scripts/cars/carlib.py, except for the lamps at the
+ * end: the files store each lamp with the panel around it, and `mountLamps` gives it a mount of its own.
+ */
+export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof', 'lampFL', 'lampFR', 'lampRL', 'lampRR'] as const;
 export type PartId = (typeof PARTS)[number];
 /** Panes and lamps that can break. */
 export const ZONES = ['none', 'windshield', 'winL', 'winR', 'sideL', 'sideR', 'rear', 'headL', 'headR', 'tailL', 'tailR', 'screen'] as const;
@@ -53,7 +56,43 @@ function boxes(geos: THREE.BufferGeometry[], channel: 'x' | 'z', count: number):
   return lo.map((a, i) => (a.x > hi[i].x ? { center: new THREE.Vector3(), half: new THREE.Vector3() } : { center: a.clone().add(hi[i]).multiplyScalar(0.5), half: hi[i].clone().sub(a).multiplyScalar(0.5) }));
 }
 
+/** The panel that carries each lamp. */
+export const LAMPS = { headL: 'lampFL', headR: 'lampFR', tailL: 'lampRL', tailR: 'lampRR' } as const satisfies Partial<Record<ZoneId, PartId>>;
+
+/** Lamps are bolted to the frame of a car, not to its bumper, so each becomes a panel of its own. */
+function mountLamps(g: THREE.BufferGeometry) {
+  const info = g.getAttribute('aInfo'), pos = g.getAttribute('position'), index = g.index;
+  const count = index ? index.count : pos.count;
+  const up = Int32Array.from({ length: pos.count }, (_, i) => i);
+  const root = (i: number) => {
+    while (up[i] !== i) i = up[i] = up[up[i]];
+    return i;
+  };
+  for (let t = 0; t < count; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => root(index ? index.getX(t + k) : t + k));
+    up[b] = up[c] = a;
+  }
+  // Pieces that run across the middle of the car, such as a high brake light, belong to no lamp.
+  const reach = new Map<number, [number, number]>();
+  for (let i = 0; i < pos.count; i++) {
+    const r = root(i), x = pos.getX(i), e = reach.get(r);
+    if (!e) reach.set(r, [x, x]);
+    else {
+      e[0] = Math.min(e[0], x);
+      e[1] = Math.max(e[1], x);
+    }
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const zone = ZONES[info.getZ(i)];
+    if (!(zone in LAMPS)) continue;
+    const [lo, hi] = reach.get(root(i))!;
+    if (zone.endsWith('L') ? lo > -0.12 : hi < 0.12) info.setX(i, PARTS.indexOf(LAMPS[zone as keyof typeof LAMPS]));
+  }
+}
+
 function finish(m: Omit<CarModel, 'parts' | 'zones' | 'headlights'>): CarModel {
+  mountLamps(m.body);
+  mountLamps(m.glass);
   const zones = boxes([m.body, m.glass], 'z', ZONES.length);
   const lamp = (id: ZoneId) => {
     const b = zones[ZONES.indexOf(id)];

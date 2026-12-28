@@ -355,12 +355,11 @@ export class Game {
       const at = e.type === 'glass' ? e.at : damage.model.parts[PARTS.indexOf(e.id)].center;
       const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
       const y = groundAt(x, z) + at.y;
-      if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
+      if (e.type === 'panel' && e.id.startsWith('lamp')) this.shards.burst(x, y, z, v.vx, v.vz, 10, e.id.startsWith('lampR') ? 'red' : 'glass');
+      else if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
       else if (e.id.startsWith('head') || e.id.startsWith('tail')) {
         const tail = e.id.startsWith('tail');
         this.shards.burst(x, y, z, v.vx, v.vz, tail ? 10 : 12, tail ? 'red' : 'glass');
-        // The whole unit is knocked out of its mounts and bounces away.
-        if (e.out) this.scrap.add(tail ? 'taillamp' : 'lamp', x, y + 0.1, z, v.before[0] * 0.6 + (Math.random() - 0.5) * 4, 1.5 + Math.random() * 2, v.before[1] * 0.6 + (Math.random() - 0.5) * 4);
       } else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
       else this.shards.burst(x, y, z, v.vx, v.vz, 34, 'glass');
     }
