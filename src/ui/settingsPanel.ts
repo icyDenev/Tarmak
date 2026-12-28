@@ -69,7 +69,7 @@ export function settingsPanel(o: SettingsHooks) {
       h('p.hint', {}, 'Resolution, reflections and light change at once. Street detail changes on the next drive.'), modelCredits()),
     group('Speed units', segmented('Speed units', [['kmh', 'km/h'], ['mph', 'mph']] as const, s.units, (v) => { s.units = v; o.changed('units'); }).el),
     group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); }), soundCredits()),
-    group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['C', 'camera'], ['T', 'time of day'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
+    group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['C', 'camera'], ['T', 'time of day'], ['V', 'car condition'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
   );
   refresh();
   /** Move the live tilt indicator. */

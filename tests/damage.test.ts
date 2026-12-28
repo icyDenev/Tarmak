@@ -33,6 +33,7 @@ function crash(speed: number, build: (w: CollisionWorld) => void, { seconds = 1.
       d.assess(s.impact.strength, s.jerk);
       v.handicap = d.handling();
     }
+    if (d.run(STEP, 0, v.speed)) v.handicap = d.handling();
     holes.push(...s.breaches.map((h) => h.half));
     top = Math.max(top, s.impact.strength);
     peak = Math.max(peak, s.jerk / STEP);

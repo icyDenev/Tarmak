@@ -25,6 +25,7 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | `Space` | Handbrake |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
+| `V` | Car condition: open or close the list of parts |
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
 
@@ -33,6 +34,10 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 - `src/engine/airborne.ts`: gravity, air drag and a car's wake. `src/vehicles/footing.ts`: how far tyres sink, what that costs, and when they float on water. Both use SI units and are tested against measured values.
 - `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
 - `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
+
+### Car condition
+
+The panel at the top right shows the engine temperature, the coolant, the pressure in each tyre and the car from above, dented where the real one is. Tap it for the engine, radiator, gearbox, battery, steering and suspension. `src/vehicles/condition.ts` turns the damage model into what is shown and holds the colour scale; `src/ui/conditionView.ts` draws it.
 
 ## Put it online
 

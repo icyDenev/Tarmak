@@ -192,7 +192,7 @@ async function drive() {
     return;
   }
   game.rig.mode = settings.camera;
-  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair }, settings.mode === 'wanted');
+  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
   hud.setSteering(settings.steering);
   ui.replaceChildren(hud.el);
   if (isTouch()) ui.append(rotateHint());
@@ -219,7 +219,7 @@ function repair() {
   hud?.offerTow(false);
 }
 const FAULTS: Record<Fault, string> = {
-  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', tyre: 'Tyre burst',
+  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
   wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead',
 };
 
@@ -235,6 +235,10 @@ function nextTime() {
   settings.time = order[(order.indexOf(game.time) + 1) % 3];
   game.setTime(settings.time);
   hud?.showTime(settings.time);
+  saveSettings(settings);
+}
+function showCondition(open: boolean) {
+  settings.condition = open;
   saveSettings(settings);
 }
 function switchUnits() {
@@ -308,6 +312,7 @@ input.onAction = (a) => {
   else if (a === 'camera') nextCamera();
   else if (a === 'time') nextTime();
   else if (a === 'units') switchUnits();
+  else if (a === 'condition') hud?.toggleCondition();
   else if (a === 'reset') repair();
 };
 document.addEventListener('visibilitychange', () => {
