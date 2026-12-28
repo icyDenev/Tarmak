@@ -285,6 +285,13 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     const s = sides.filter((q) => q.kind === 'street' && q.bays > 1).sort((p, q) => q.len - p.len)[0];
     if (s) lots.push({ ...pick(rng, site.spare), x: (s.ax + s.bx) / 2, z: (s.az + s.bz) / 2 });
   }
+  // A row of shops along every front, between the ones the survey knows.
+  if (trades && b.portrait?.shops && site.spare.length)
+    for (const s of sides)
+      for (let k = 1.5; s.kind === 'street' && k < s.bays; k += 3) {
+        const [x, z] = [s.ax + ((s.bx - s.ax) * k) / s.bays, s.az + ((s.bz - s.az) * k) / s.bays];
+        if (!lots.some((l) => Math.hypot(l.x - x, l.z - z) < 7)) lots.push({ ...pick(rng, site.spare), x, z });
+      }
   const storey = !grounded ? 0 : wallTop < 5.2 ? wallTop : lots.length ? SHOP_FLOOR : FLOOR;
   for (const s of grounded ? sides : [])
     for (let k = 0; k < s.bays; k++) {

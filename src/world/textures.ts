@@ -12,7 +12,7 @@ export interface SurfaceSet {
 }
 
 /** Ground layers. */
-export const GROUND = { asphalt: 0, sidewalk: 1, cobble: 2, grass: 3, sand: 4, concrete: 5, water: 6 } as const;
+export const GROUND = { asphalt: 0, sidewalk: 1, cobble: 2, grass: 3, sand: 4, concrete: 5, water: 6, pavers: 7 } as const;
 
 // ---- noise --------------------------------------------------------------------------------------
 
@@ -220,7 +220,21 @@ export function makeGroundTextures(size: number): SurfaceSet {
     water.rough[i] = 0.06;
     return [10, 34, 44];
   });
-  return packLayers([asphalt, sidewalk, cobble, grass, sand, concrete, water]);
+  // Flat rectangular stones in a running bond; the shader gives them their colour.
+  const pavers = newLayer(n, 3);
+  const across = 8, courses = 16;
+  const shade = new Float32Array(across * courses).map(() => rng());
+  each(pavers, (i, x, y) => {
+    const v = (y / n) * courses, row = Math.floor(v);
+    const u = ((x / n) * across + (row % 2) * 0.5) % across;
+    const joint = Math.min(u % 1, 1 - (u % 1)) < 0.022 || Math.min(v % 1, 1 - (v % 1)) < 0.044;
+    pavers.height[i] = joint ? 0 : 0.7 + fine[i] * 0.25;
+    pavers.rough[i] = 0.85;
+    pavers.mask[i] = mid[i];
+    const c = joint ? 88 : 126 + shade[row * across + Math.floor(u)] * 30 + (mid[i] - 0.5) * 34 + fine[i] * 14;
+    return [c, c, c];
+  });
+  return packLayers([asphalt, sidewalk, cobble, grass, sand, concrete, water, pavers]);
 }
 
 /** Low-frequency noise used for puddles, clouds and dirt. Four independent channels. */

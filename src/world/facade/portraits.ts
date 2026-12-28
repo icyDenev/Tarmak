@@ -40,6 +40,8 @@ export interface Portrait extends Look {
   height?: number;
   /** Colour of a steep roof with dormer windows. */
   mansard?: string;
+  /** Shops all along the ground floor. */
+  shops?: boolean;
   add?: Mass[];
 }
 
@@ -47,6 +49,7 @@ const TOWN_HALL = { style: 'tower', wall: '#a9a59d', roof: '#5a5650' } as const;
 const BLACK_SEA = { style: 'panel', wall: '#dfe0dc', balcony: null, roof: '#c9c5ba' } as const;
 const THEATRE = { wall: '#a7625e', roof: '#46544c' } as const;
 const MINT = { style: 'old', wall: '#b9cdc0', roof: '#c9d2c4' } as const;
+const PINK = { style: 'old', wall: '#e4cdcc', balcony: null, roof: '#a5573f' } as const;
 const MUSEUM: Look = { style: 'old', wall: '#d6cfb5', columns: ['oldArch'] };
 
 /**
@@ -90,11 +93,14 @@ export const PORTRAITS: Record<string, Portrait[]> = {
     { at: [-93, -450], ...TOWN_HALL, height: 12 },
     // Hotel tower on the boulevard: rows of balconies and a restaurant under the roof.
     { at: [95, -110], ...BLACK_SEA, height: 66, columns: ['loggiaSolid'] },
-    { at: [130, -90], style: 'grid', wall: '#c9c8c2', roof: '#b9b4a8' },
+    { at: [130, -90], style: 'glass', wall: '#7b8285', height: 10.6, roof: '#b9b4a8' },
     // Hotel by the Sea Garden: a white grid of loggias.
     { at: [232, 35], style: 'panel', wall: '#eef0ee', height: 15, columns: ['loggiaOpen'], balcony: null },
     // Knyaz Boris I, from the square eastwards.
-    { at: [-128, 38], style: 'old', wall: '#e0c1c2', height: 8.6, columns: ['oldWindowWhite'], balcony: null },
+    {
+      at: [-128, 38], ...PINK, wall: '#e0c1c2', height: 8.6, columns: ['oldWindowWhite'], shops: true, mansard: '#a5573f',
+      add: [{ at: [-129.6, 45], size: [4.6, 4.6], sides: 12, from: 3.9, to: 9.8, storeys: 1, cap: ['y', 2.4], ...PINK, wall: '#e0c1c2', columns: ['oldWindowWhite'] }],
+    },
     { at: [-92, 51], style: 'inter', wall: '#ebe9e4', height: 14.6, columns: ['oldArch', 'flatWindow', 'interDoor'], balcony: 'iron' },
     { at: [-55, 1], style: 'inter', wall: '#ba947f', height: 12, columns: ['decoWindowWhite'], balcony: 'solid' },
     { at: [-38, -15], style: 'old', wall: '#d8b0a8', height: 11.4, columns: ['oldWindowWhite', 'oldDoorWhite'], balcony: 'iron' },
@@ -126,7 +132,15 @@ export const PORTRAITS: Record<string, Portrait[]> = {
     { at: [323, -356], style: 'old', wall: '#c8ad7a', columns: ['oldWindow'], balcony: null },
     { at: [-1, 200], style: 'old', wall: '#d0ae7e', height: 9, columns: ['oldWindow'], balcony: null },
     { at: [61, -321], style: 'brick', height: 14, columns: ['brickWindow'], roof: '#7d9486' },
-    { at: [68, -168], style: 'old', wall: '#e4cdcc', height: 15, columns: ['oldWindowWhite', 'oldWindowWhite', 'decoWindowWhite'], balcony: null },
+    // Pink corner house on Sevastopol square: a round corner that rises above the roof, and a gable on each front.
+    {
+      at: [68, -168], ...PINK, height: 14.4, storeys: 3, columns: ['oldWindowWhite', 'oldWindowWhite', 'decoWindowWhite'], shops: true,
+      add: [
+        { at: [74.1, -171.3], size: [8, 8], sides: 14, from: 3.9, to: 17.4, storeys: 4, cap: ['d', 1.1], ...PINK, columns: ['oldWindowWhite'] },
+        { at: [69.4, -164.2], size: [8, 3.2], turn: -41, from: 13.8, to: 15.8, cap: ['y', 2.2], ...PINK, columns: ['plain'] },
+        { at: [69.7, -177.6], size: [6, 3.2], turn: 44, from: 13.8, to: 15.8, cap: ['y', 2.2], ...PINK, columns: ['plain'] },
+      ],
+    },
     {
       at: [-412, 681], style: 'old', wall: '#a35955', height: 10.5, storeys: 1, columns: ['columnWhite', 'oldArchWhite'], ground: ['stoneBlank', 'groundOld'], balcony: null, roof: '#b0573c',
       add: [

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import { InstanceField, type Placement } from '../engine/instancing';
@@ -13,6 +14,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
+import { buildPlaces, clearPlaces, GROVES, isOpen, placeProps, type PlaceProp } from './places';
 import { separateOverlaps } from './overlaps';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { signMaterial, type Board, type SignAtlas } from './shops';
@@ -102,14 +104,16 @@ export class City {
     const tex = getTextures(q);
     useTerrain(map.terrain);
     completeMap(map);
+    clearPlaces(map, config.id);
     applyPortraits(map, PORTRAITS[config.id] ?? []);
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
-    const land = buildGround(map, config.american, tex.ground, reflection, banks);
+    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving);
     this.ground = land.group;
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.world.tag = 0;
+    const places = buildPlaces(config.id, map, this.world);
     this.group.add(this.ground, ...built.meshes);
     this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
 
@@ -156,12 +160,14 @@ export class City {
     if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
     const marks = buildLandmarks(map);
     if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
-    if (marks.geometry) {
-      const mesh = new THREE.Mesh(marks.geometry, propMat);
+    for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) field(placeProps[kind](), propMat, places.props[kind], 160 * k, 90, true, false);
+    for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
+      if (!geometry) continue;
+      const mesh = new THREE.Mesh(geometry, propMat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
-      this.disposables.push(marks.geometry);
+      this.disposables.push(geometry);
     }
     this.addSigns(built.signs, built.atlas);
     for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
@@ -301,7 +307,7 @@ export class City {
           graph.at(e, cutA + (i + 0.5) * ((e.len - cutA - cutB) / n), at);
           const [rx, rz] = [-at.dz * s, at.dx * s];
           const x = at.x + rx * off, z = at.z + rz * off;
-          if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
+          if (isOpen(config.id, x, z) || !free(x, z, 0.35, walk ? -99 : 0.3)) continue;
           lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: world.addPost(x, z, 0.13, POST_RULES.lamp) });
         }
       // Trees and small props share the kerb line, between the lamps.
@@ -312,6 +318,7 @@ export class City {
           const w = walk ? hw - 1 : hw + 1.15;
           const x = at.x + rx * w, z = at.z + rz * w;
           const roll = rng();
+          if (isOpen(config.id, x, z)) continue;
           const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
           if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
             if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
@@ -377,6 +384,14 @@ export class City {
       }
     }
 
+    // Old, tall trees stand close together in some parks.
+    for (const g of GROVES[config.id] ?? [])
+      for (let i = 0; i < g.tries; i++) {
+        const a = rng() * 6.2832, d = Math.sqrt(rng()) * g.r;
+        const x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d;
+        if (g.view(x, z) || !map.parks.some((p) => pointInArea(x, z, p)) || !free(x, z, 2.2, 1.8)) continue;
+        trees.push(tree(x, z, 1.35 + rng() * 0.65, 0.3, true));
+      }
     const target = config.tree === 'palm' ? parkTrees : trees;
     const scatter = (a: Area, density: number, cap: number) => {
       const r = a.rings[0];
