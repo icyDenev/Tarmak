@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { completeMap } from '../src/world/landmarks';
 import { parseCity } from '../src/world/osmLoader';
-import { findTenants, freeSpot } from '../src/world/shops';
+import { findTenants } from '../src/world/shops';
 // @ts-expect-error plain JS build tool
 import { convertDetail } from '../scripts/osm/detail.mjs';
 // @ts-expect-error plain JS build tool
@@ -19,12 +19,6 @@ describe('invented signs', () => {
     const own = signFor({ name: 'Ivanov & Daughters', shop: 'bakery' }, 'en');
     expect(own.n).not.toMatch(/ivanov/i);
     expect(signFor({ name: 'Ivanov & Daughters', shop: 'bakery' }, 'en')).toEqual(own);
-  });
-  it('finds room on a wall without overlaps', () => {
-    expect(freeSpot(5, 3, 20, [])).toBeCloseTo(5);
-    const next = freeSpot(5, 3, 20, [[3.5, 6.5]])!;
-    expect(Math.abs(next - 5)).toBeGreaterThan(3);
-    expect(freeSpot(2, 3, 4, [[0.5, 3.5]])).toBeNull();
   });
   it('keeps trees and shops from the survey, but no real name', () => {
     const { district, water } = fakeOverpass();

@@ -1,3 +1,5 @@
+import type { StyleId } from './world/facade/plan';
+
 export type CityId = 'miami' | 'miami-beach' | 'nyc' | 'sofia' | 'varna';
 export type TimeId = 'day' | 'golden' | 'night';
 export type WeatherId = 'clear' | 'rain' | 'snow';
@@ -22,8 +24,10 @@ export interface CityConfig {
   /** Yellow centre lines and US-style mast signals. */
   american: boolean;
   tree: 'palm' | 'boulevard' | 'street';
-  /** Facade texture layers with weights, by building height. */
-  facades: { low: number[]; mid: number[]; tower: number[] };
+  /** Building styles with weights, by height. European districts use them for the distant scenery only; see `styleOf`. */
+  facades: Record<'low' | 'mid' | 'tower', StyleId[]>;
+  /** Circle around the historic centre, in local metres. */
+  oldTown?: { x: number; z: number; r: number };
   wallTints: string[];
   roofTints: string[];
   hipRoofs: boolean;
@@ -34,10 +38,6 @@ export interface CityConfig {
   grade: Grade;
   sign: { bg: string; fg: string };
 }
-
-/** Facade layers in the texture atlas. */
-export const FACADE = { glass: 0, brick: 1, plaster: 2, stone: 3, deco: 4, panel: 5, shop: 6, grid: 7 } as const;
-const F = FACADE;
 
 const miamiBase = {
   name: 'Miami',
@@ -59,18 +59,18 @@ const miamiBase = {
 export const CITIES: CityConfig[] = [
   {
     ...miamiBase, id: 'miami', district: 'Brickell and Biscayne Blvd', blurb: 'Glass towers, palms and the bay',
-    facades: { low: [F.deco, F.deco, F.plaster, F.panel], mid: [F.panel, F.deco, F.grid, F.glass], tower: [F.glass, F.glass, F.grid, F.panel] },
+    facades: { low: ['deco', 'deco', 'deco', 'panel'], mid: ['panel', 'deco', 'grid', 'glass'], tower: ['glass', 'glass', 'grid', 'panel'] },
     litWindows: 0.42,
   },
   {
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
-    facades: { low: [F.deco, F.deco, F.deco, F.plaster], mid: [F.deco, F.panel], tower: [F.panel, F.grid] },
+    facades: { low: ['deco', 'deco', 'deco', 'deco'], mid: ['deco', 'panel'], tower: ['panel', 'grid'] },
     litWindows: 0.5,
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',
     american: true, tree: 'street',
-    facades: { low: [F.brick, F.brick, F.stone], mid: [F.brick, F.stone, F.stone, F.grid], tower: [F.glass, F.grid, F.stone, F.glass] },
+    facades: { low: ['brick', 'brick', 'stone'], mid: ['brick', 'stone', 'stone', 'grid'], tower: ['glass', 'grid', 'stone', 'glass'] },
     wallTints: ['#ffffff', '#e9dfd2', '#d8c9b8', '#cfd4d8', '#c7b8a6', '#e6e2da'],
     roofTints: ['#5d5a57', '#77716a', '#4a4a4c'], hipRoofs: false,
     litWindows: 0.5,
@@ -84,7 +84,8 @@ export const CITIES: CityConfig[] = [
   {
     id: 'sofia', name: 'Sofia', district: 'Vitosha Blvd to Alexander Nevsky', blurb: 'Boulevards, domes and yellow paving',
     american: false, tree: 'boulevard',
-    facades: { low: [F.plaster, F.plaster, F.stone], mid: [F.plaster, F.stone, F.plaster, F.panel], tower: [F.panel, F.grid, F.glass] },
+    facades: { low: ['old', 'inter', 'flats'], mid: ['inter', 'flats', 'flats', 'new'], tower: ['panel'] },
+    oldTown: { x: 0, z: 0, r: 900 },
     wallTints: ['#f3dfb0', '#ecd0a0', '#f5ead2', '#dcc7a9', '#e9c9b4', '#d5d6c4'],
     roofTints: ['#a5492f', '#93422c', '#b25a3a', '#6f5a50'], hipRoofs: true,
     litWindows: 0.36,
@@ -98,7 +99,8 @@ export const CITIES: CityConfig[] = [
   {
     id: 'varna', name: 'Varna', district: 'Centre and the Sea Garden', blurb: 'Primorski Blvd above the Black Sea',
     american: false, tree: 'boulevard',
-    facades: { low: [F.plaster, F.plaster, F.stone], mid: [F.plaster, F.panel, F.stone], tower: [F.panel, F.grid] },
+    facades: { low: ['old', 'inter', 'new'], mid: ['flats', 'inter', 'new'], tower: ['panel'] },
+    oldTown: { x: -150, z: 250, r: 750 },
     wallTints: ['#f2ead8', '#dfe6ea', '#f0d9b5', '#cddbe0', '#efe3c6', '#e7cfc0'],
     roofTints: ['#a84f33', '#9a4a33', '#b8623f', '#77675e'], hipRoofs: true,
     litWindows: 0.34,
@@ -241,6 +243,6 @@ export const WEATHER: Record<WeatherId, WeatherConfig> = {
 
 export const QUALITY: Record<QualityId, QualityConfig> = {
   high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 2048, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, rain: 900 },
-  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 512, interiors: true, aberration: true, rain: 500 },
-  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 256, interiors: false, aberration: false, rain: 160 },
+  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, rain: 500 },
+  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, rain: 160 },
 };

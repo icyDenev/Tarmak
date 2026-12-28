@@ -1,4 +1,5 @@
 import type { CityId } from '../config';
+import type { Trade } from './facade/goods';
 import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
 import { RoadGraph, type Road, type RoadKind } from './roadGraph';
 
@@ -44,6 +45,7 @@ export interface Shop {
   name: string;
   back: string;
   letters: string;
+  trade: Trade;
 }
 /** Smaller things surveyed by OpenStreetMap. Points are flat x, z lists. */
 export interface Details {
@@ -130,7 +132,7 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
       case 'pool': d.pools.push({ rings: rings(c), swim: !!p.s }); break;
       case 'shop': {
         const [x, z] = flat([c as Position]);
-        d.shops.push({ x, z, name: p.n as string, back: p.b as string, letters: p.f as string });
+        d.shops.push({ x, z, name: p.n as string, back: p.b as string, letters: p.f as string, trade: (p.k as Trade) ?? 'other' });
         break;
       }
       case 'signal': {
@@ -138,6 +140,15 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
         map.signals.push({ x, z });
       }
     }
+  }
+  // Ground floors stand clear of the highest ground around them, or a hill would bury their windows.
+  for (const b of map.buildings) {
+    if (b.base >= 1) continue;
+    for (const r of b.rings)
+      for (let i = 0; i < r.length; i += 2) {
+        const j = (i + 2) % r.length;
+        b.y = Math.max(b.y, terrain.grid.at(r[i], r[i + 1]) + 0.05, terrain.grid.at((r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2) + 0.05);
+      }
   }
   return { ...map, terrain, graph: new RoadGraph(map.roads, map.signals) };
 }

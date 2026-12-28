@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { Building, CityMap, Shop } from './osmLoader';
 import { pointInArea } from './osmLoader';
-import type { RoadGraph } from './roadGraph';
 
 /** A shop sign fixed to a wall. */
 export interface Board {
@@ -14,18 +13,6 @@ export interface Board {
   height: number;
   shop: Shop;
 }
-/** A wall at street level; (nx, nz) points out of the building. */
-export interface Front {
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
-  nx: number;
-  nz: number;
-  y: number;
-  top: number;
-}
-
 /** The businesses of each building, by building index. A shop just outside a wall belongs to the nearest one. */
 export function findTenants(map: CityMap): Map<number, Shop[]> {
   const CELL = 40;
@@ -75,52 +62,6 @@ function offset(x: number, z: number, ax: number, az: number, bx: number, bz: nu
   const dx = bx - ax, dz = bz - az;
   const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
   return [x - ax - dx * t, z - az - dz * t];
-}
-
-const HEIGHT = 0.9;
-const FASCIA = 3.42;
-/** Hang a building's signs on the walls nearest to its shops, side by side and facing a street where possible. */
-export function hangSigns(shops: Shop[], fronts: Front[], graph: RoadGraph, atlas: SignAtlas, out: Board[], grand = false) {
-  const size = grand ? 2 : HEIGHT;
-  const lift = grand ? 1.1 : 0.04;
-  const taken = new Map<Front, [number, number][]>();
-  const street = fronts.map((f) => graph.clearance((f.x0 + f.x1) / 2 + f.nx * 3, (f.z0 + f.z1) / 2 + f.nz * 3, 20) < 14);
-  for (const s of shops) {
-    const aspect = atlas.aspect(s.name);
-    const order = fronts
-      .map((f, i) => ({ f, d: Math.hypot(...offset(s.x, s.z, f.x0, f.z0, f.x1, f.z1)) + (street[i] ? 0 : 30) }))
-      .sort((a, b) => a.d - b.d);
-    for (const { f, d } of order) {
-      if (d > 55) break;
-      const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
-      const width = Math.min(len - 0.3, size * aspect);
-      if (width < 1.6) continue;
-      const [ux, uz] = [(f.x1 - f.x0) / len, (f.z1 - f.z0) / len];
-      const used = taken.get(f) ?? [];
-      const wish = (s.x - f.x0) * ux + (s.z - f.z0) * uz;
-      const at = freeSpot(wish, width, len, used);
-      if (at === null) continue;
-      used.push([at - width / 2, at + width / 2]);
-      taken.set(f, used);
-      out.push({
-        x: f.x0 + ux * at + f.nx * lift, z: f.z0 + uz * at + f.nz * lift, y: f.y + Math.min(grand ? 6 : FASCIA, f.top - 0.6), yaw: Math.atan2(f.nx, f.nz),
-        width, height: width / aspect, shop: s,
-      });
-      break;
-    }
-  }
-}
-/** Middle of the free stretch closest to `wish`, or null when the wall is full. */
-export function freeSpot(wish: number, width: number, len: number, used: [number, number][]): number | null {
-  const h = width / 2 + 0.12;
-  const spots = [wish, h, len - h, ...used.flatMap(([a, b]) => [a - h, b + h])];
-  let best: number | null = null;
-  for (const raw of spots) {
-    const c = Math.min(len - h, Math.max(h, raw));
-    if (used.some(([a, b]) => c - width / 2 < b && c + width / 2 > a)) continue;
-    if (best === null || Math.abs(c - wish) < Math.abs(best - wish)) best = c;
-  }
-  return best;
 }
 
 const CELL_W = 512, CELL_H = 64, COLS = 3;

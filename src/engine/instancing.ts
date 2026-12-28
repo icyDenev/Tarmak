@@ -8,6 +8,8 @@ export interface Placement {
   yaw: number;
   sx: number;
   sy: number;
+  /** Depth, where it differs from the width. */
+  sz?: number;
   color?: THREE.Color;
   /** Collision post that belongs to this copy. */
   post?: number;
@@ -83,7 +85,7 @@ export class InstanceField {
       const i = found[k][1];
       const it = this.items[i];
       this.live[k] = i;
-      this.mesh.setMatrixAt(k, it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sx)));
+      this.mesh.setMatrixAt(k, it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sz ?? it.sx)));
       if (it.color) this.mesh.setColorAt(k, it.color);
     }
     this.mesh.count = n;

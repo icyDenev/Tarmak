@@ -1,20 +1,20 @@
 import * as THREE from 'three';
-import { FACADE, type CityConfig } from '../config';
-import { cityMaterial } from '../engine/cityMaterial';
+import type { CityConfig } from '../config';
 import { makeRng, pick, type Rng } from '../util';
 import type { CollisionWorld } from './collision';
 import { flatArea, triangulate } from './ground';
 import { groundAt } from './terrain';
 import { pointInArea, type Building, type CityMap, type Shop } from './osmLoader';
-import { findTenants, hangSigns, SignAtlas, type Board, type Front } from './shops';
-import { BAY, FACADE_BAYS, FLOOR, type SurfaceSet } from './textures';
+import { TRADES } from './facade/goods';
+import { emptyFixtures, type Fixtures } from './facade/furniture';
+import { buildingMaterial, ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
+import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
+import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
+import type { FacadeSet } from './facade/textures';
+import { findTenants, SignAtlas, type Board } from './shops';
 
-const CHUNK = 500;
-const SHOP_HEIGHT = 4;
-/** Roof codes share the facade-layer attribute. */
-const ROOF_FLAT = 20;
-const ROOF_TILE = 21;
-const ROOF_METAL = 22;
+/** Small enough that the shadow pass and a narrow street skip most of the city. */
+const CHUNK = 250;
 
 class ChunkBuilder {
   /** Height added to everything: the ground floor of the building being added. */
@@ -22,7 +22,7 @@ class ChunkBuilder {
   pos: number[] = [];
   nor: number[] = [];
   uv: number[] = [];
-  /** layer, seed, shop flag, share of lit windows */
+  /** See `buildingMaterial`. */
   fac: number[] = [];
   col: number[] = [];
   idx: number[] = [];
@@ -34,6 +34,14 @@ class ChunkBuilder {
     this.fac.push(...f);
     this.col.push(c.r, c.g, c.b);
     return this.pos.length / 3 - 1;
+  }
+  /** Upright rectangle over the ground line from (ax, az) to (bx, bz). */
+  wall(ax: number, az: number, bx: number, bz: number, y0: number, y1: number, k: number[], u0: number, u1: number, v0: number, v1: number, f: number[], t: THREE.Color) {
+    const i = this.vert(ax, y0, az, k, u0, v0, f, t);
+    this.vert(bx, y0, bz, k, u1, v0, f, t);
+    this.vert(bx, y1, bz, k, u1, v1, f, t);
+    this.vert(ax, y1, az, k, u0, v1, f, t);
+    this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
   /** Flat polygon from world points, wound so that it faces `up`. */
   face(p: number[][], f: number[], c: THREE.Color) {
@@ -124,111 +132,10 @@ export interface BuiltBuildings {
   signs: Board[];
   atlas: SignAtlas;
   roofs: RoofSpot[];
+  fixtures: Fixtures;
 }
 
-export function buildingMaterial(tex: SurfaceSet, interiors: boolean): THREE.MeshStandardMaterial {
-  return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true }), {
-    key: `building-${interiors}`,
-    uniforms: { uFA: { value: tex.albedo }, uFD: { value: tex.detail } },
-    vertexPars: 'attribute vec2 aUv; attribute vec4 aFac; varying vec2 vFUv; flat varying vec4 vFac;',
-    vertexMain: 'vFUv = aUv; vFac = aFac;',
-    fragmentPars: /* glsl */ `
-      precision highp sampler2DArray;
-      uniform sampler2DArray uFA, uFD;
-      varying vec2 vFUv;
-      flat varying vec4 vFac;
-      vec4 fDetail;
-      vec3 fGlow;
-      float fMask;
-      float h12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`,
-    color: /* glsl */ `
-      fGlow = vec3(0.0); fMask = 0.0;
-      if (vFac.x > 19.0) {
-        vec3 rn = texture2D(uNoise, vCityPos.xz / 23.0).rgb;
-        if (vFac.x > 21.5) { fDetail = vec4(0.5, 0.5, 0.28, 1.0); diffuseColor.rgb *= 0.9 + 0.2 * rn.r; }
-        else if (vFac.x > 20.5) {
-          float row = fract(vFUv.y / 0.34), colm = fract(vFUv.x / 0.24);
-          float shade = 0.78 + 0.22 * smoothstep(0.0, 0.35, row);
-          fDetail = vec4(0.5 + (colm - 0.5) * 0.5, 0.5 + 0.12 * (1.0 - row), 0.82, 0.0);
-          diffuseColor.rgb *= shade * (0.75 + 0.5 * h12(floor(vFUv / vec2(0.24, 0.34)))) * (0.75 + 0.45 * rn.g);
-        } else { fDetail = vec4(0.5, 0.5, 0.9, 0.0); diffuseColor.rgb *= 0.55 + 0.7 * rn.g; }
-      } else {
-        bool shop = vFac.z > 0.5 && vFUv.y < 0.0;
-        vec2 cellUv = shop ? vec2(vFUv.x, vFUv.y * ${(FLOOR / SHOP_HEIGHT).toFixed(4)} + 1.0) : vFUv;
-        vec3 uvw = shop ? vec3(vFUv.x / ${FACADE_BAYS}.0 + vFac.y * 0.25, cellUv.y, ${FACADE.shop}.0) : vec3(vFUv / ${FACADE_BAYS}.0, vFac.x);
-        vec4 a = texture(uFA, uvw);
-        fDetail = texture(uFD, uvw);
-        fMask = a.a;
-        vec3 tint = shop ? vec3(1.0) : mix(diffuseColor.rgb, vec3(1.0), a.a);
-        vec3 grime = texture2D(uNoise, vec2(vFUv.x * 0.09 + vFac.y, vCityPos.y / 31.0)).rgb;
-        diffuseColor.rgb = a.rgb * tint * (0.78 + 0.34 * grime.g) * (0.62 + 0.38 * smoothstep(0.0, 3.5, vCityAGL));
-        vec2 cell = floor(cellUv) + vec2(vFac.y * 91.0, shop ? 57.0 : 0.0);
-        float r = h12(cell), r2 = h12(cell + 17.3);
-        float lit = step(1.0 - (shop ? 0.55 : vFac.w), r) * uNight;
-        if (a.a > 0.05 && lit > 0.0) {
-          vec3 warm = mix(vec3(1.0, 0.50, 0.20), vec3(1.0, 0.78, 0.52), r2);
-          if (r2 > 0.88) warm = vec3(0.42, 0.68, 1.0);
-          float bright = shop ? 0.45 + 0.8 * r2 : 0.28 + 1.0 * r2 * r2;
-          if (shop) {
-            // Goods on shelves, and a different colour scheme for every shop.
-            // The goods stand half a metre behind the glass, so they shift as you drive past.
-            vec3 gd = normalize(vCityPos - cameraPosition);
-            vec3 gn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
-            vec2 g = vec2(vFUv.x * ${BAY}, cellUv.y * ${SHOP_HEIGHT}.0) + vec2(dot(gd, vec3(gn.z, 0.0, -gn.x)), gd.y) * 0.5 / max(-dot(gd, gn), 0.2);
-            float row = floor(g.y / 0.42);
-            vec3 stock = texture2D(uNoise, vec2(g.x * 0.42 + cell.x * 0.17, row * 0.137 + cell.x * 0.31)).rgb;
-            float item = stock.g;
-            float top = 0.18 + 0.7 * smoothstep(0.3, 0.7, stock.b);
-            float shelf = smoothstep(top + 0.06, top, fract(g.y / 0.42)) ;
-            float show = mix(1.0, mix(0.75, 0.1 + 0.5 * item, shelf), smoothstep(0.62, 0.5, cellUv.y));
-            warm = mix(warm, 0.5 + 0.5 * cos(6.283 * (item + vec3(0.0, 0.33, 0.67))), 0.16 * smoothstep(0.62, 0.5, cellUv.y));
-            bright *= show * (0.55 + 0.8 * smoothstep(0.1, 0.65, cellUv.y));
-          }
-          float room = 1.0;
-          ${interiors ? /* glsl */ `
-          // A box-shaped room behind the glass, traced once per pixel.
-          vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
-          vec3 vd = normalize(vCityPos - cameraPosition);
-          vec3 wt = vec3(wn.z, 0.0, -wn.x);
-          vec3 rd = vec3(dot(vd, wt), vd.y, max(-dot(vd, wn), 0.02));
-          vec2 st = fract(cellUv);
-          vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / (abs(rd.x) < 0.001 ? 0.001 : rd.x), ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / (abs(rd.y) < 0.001 ? 0.001 : rd.y), 4.5 / rd.z);
-          float t = min(lim.x, min(lim.y, lim.z));
-          float depth = t * rd.z / 4.5;
-          room = t == lim.y ? (rd.y > 0.0 ? 1.5 : 0.35) : t == lim.x ? 0.62 : 0.85;
-          room *= 1.15 - 0.6 * depth;
-          room *= 0.55 + 0.45 * smoothstep(0.0, 0.2, abs(st.x - 0.5) - 0.1 + r * 0.25);` : ''}
-          fGlow = warm * bright * room * lit * a.a;
-        }
-      }`,
-    roughness: 'roughnessFactor = mix(fDetail.b, fDetail.b * 0.6, uWet * (1.0 - fMask) * 0.6);',
-    metalness: 'metalnessFactor = fDetail.a;',
-    normal: /* glsl */ `
-      {
-        vec3 wn = normalize(inverseTransformDirection(normal, viewMatrix));
-        vec3 wt = normalize(vec3(wn.z, 0.0, -wn.x) + vec3(0.0001, 0.0, 0.0));
-        vec3 wb = cross(wn, wt);
-        vec2 nb = (fDetail.rg - 0.5) * 2.0 * clamp(90.0 / length(vViewPosition), 0.0, 1.0);
-        normal = normalize((viewMatrix * vec4(normalize(wn + wt * nb.x + wb * nb.y), 0.0)).xyz);
-      }`,
-    emissive: 'totalEmissiveRadiance += fGlow;',
-    // Panes mirror the daytime sky. Each hangs a little out of true, so no two show quite the same patch.
-    output: /* glsl */ `
-      if (fMask > 0.5 && uNight < 0.99) {
-        vec3 gn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
-        vec2 pane = floor(vFUv * vec2(2.0, 1.0));
-        gn = normalize(gn + (vec3(h12(pane), h12(pane + 7.1), h12(pane + 3.7)) - 0.5) * 0.05);
-        vec3 gv = normalize(vCityPos - cameraPosition);
-        vec3 gr = reflect(gv, gn);
-        float up = gr.y + (texture2D(uNoise, gr.xz * 0.35 + gr.y * 0.2).r - 0.5) * 0.5;
-        vec3 sky = mix(uHaze * 0.35, uHaze * vec3(0.72, 0.92, 1.15), smoothstep(-0.12, 0.22, up));
-        float fres = 0.10 + 0.9 * pow(1.0 - max(dot(-gv, gn), 0.0), 4.0);
-        outgoingLight += sky * (vFac.x < 0.5 ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
-      }`,
-  });
-}
-
-export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, interiors: boolean, world: CollisionWorld): BuiltBuildings {
+export function buildBuildings(map: CityMap, city: CityConfig, tex: FacadeSet, interiors: boolean, world: CollisionWorld): BuiltBuildings {
   const chunks = new Map<string, ChunkBuilder>();
   const signs: Board[] = [];
   const tenants = findTenants(map);
@@ -240,12 +147,8 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, 
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  map.buildings.forEach((b, i) => {
-    const shops = tenants.get(i) ?? [];
-    const fronts: Front[] = [];
-    addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, city, makeRng(i * 7919 + 13), map, world, shops, fronts, roofs);
-    if (shops.length) hangSigns(shops, fronts, map.graph, atlas, signs, b.landmark === 'festival');
-  });
+  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map) };
+  map.buildings.forEach((b, i) => addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, i, site, makeRng(i * 7919 + 13), tenants.get(i) ?? []));
   const backdrop = new ChunkBuilder();
   addBackdrop(backdrop, map, city);
   const material = buildingMaterial(tex, interiors);
@@ -260,10 +163,52 @@ export function buildBuildings(map: CityMap, city: CityConfig, tex: SurfaceSet, 
     m.matrixAutoUpdate = false;
     meshes.push(m);
   }
-  return { meshes, material, signs, atlas, roofs };
+  return { meshes, material, signs, atlas, roofs, fixtures: site.fixtures };
 }
 
-function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, map: CityMap, world: CollisionWorld, shops: Shop[], fronts: Front[], roofs: RoofSpot[]) {
+/** Everything a building needs to know about its surroundings, and where its parts are collected. */
+interface Site {
+  map: CityMap;
+  city: CityConfig;
+  world: CollisionWorld;
+  index: BuildingIndex;
+  signs: Board[];
+  atlas: SignAtlas;
+  roofs: RoofSpot[];
+  fixtures: Fixtures;
+  /** Ordinary shops to fill gaps in the survey with. */
+  spare: Shop[];
+}
+
+/** Trade names that several shops of the district share, so none of them stands for one real business. */
+function spareNames(map: CityMap): Shop[] {
+  const by = new Map<string, Shop[]>();
+  for (const s of map.details.shops) by.set(s.name, [...(by.get(s.name) ?? []), s]);
+  return [...by.values()].filter((l) => l.length > 3 && !['hotel', 'show', 'museum', 'bank'].includes(l[0].trade)).flat();
+}
+
+const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
+const GREY = new THREE.Color('#a39d92');
+
+/** A stretch of wall between two corners. */
+interface Side {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  nx: number;
+  nz: number;
+  len: number;
+  bays: number;
+  /** Whole bays counted round the building before this side. */
+  u: number;
+  kind: 'street' | 'yard' | 'party';
+  /** What stands in each bay of the ground floor, and the shop it belongs to. */
+  ground: { name: ModuleName; y: number; shop: number }[];
+}
+
+function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng: Rng, tenants: Shop[]) {
+  const { map, city, world, roofs, fixtures } = site;
   const rings = b.rings.map((r, i) => {
     // Outer rings run so that (-dz, dx) points out of the building; holes the other way round.
     if (flatArea(r) > 0 !== i > 0) {
@@ -286,71 +231,157 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
   cz /= outer.length / 2;
 
   const total = b.height;
-  const cls = total > 55 ? 'tower' : total > 21 ? 'mid' : 'low';
-  const usual = pick(rng, city.facades[cls]);
-  const layer = b.landmark === 'festival' ? FACADE.glass : b.landmark === 'nypl' ? FACADE.stone : b.kind ? { c: FACADE.stone, k: FACADE.plaster, g: FACADE.glass, b: FACADE.brick, s: FACADE.stone, p: FACADE.panel }[b.kind] : usual;
-  const tint = new THREE.Color(b.color ?? (b.landmark ? '#f6f1e6' : layer === FACADE.glass ? pick(rng, ['#ffffff', '#cfe3ee', '#dfe8e2', '#b9cfe0']) : pick(rng, city.wallTints)));
+  const id = styleOf(b, cx, cz, area, city, rng);
+  const style = STYLES[id];
+  const motif = pick(rng, style.motifs);
+  const tint = new THREE.Color(b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
   const seed = Math.floor(rng() * 64);
   const roofColor = new THREE.Color(pick(rng, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
   const wallTop = total - Math.max(0, roofH);
-  // Real shops decide which buildings have shopfronts; a few more fill in for gaps in the map.
-  const shop = b.base < 1 && total > 4.6 && b.kind !== 'c' && b.kind !== 'k' && !b.landmark?.startsWith('n') && (shops.length > 0 || (total > 6 && area > 70 && rng() < 0.22)) ? 1 : 0;
-  const fac = [layer, seed, shop, city.litWindows * (0.45 + rng() * 1.0)];
-  const solid = b.base < 3.5;
-  const above = shop ? SHOP_HEIGHT : 0;
-  const floors = Math.max(1, Math.round((wallTop - b.base - above) / FLOOR));
-  const yTop = floors;
-  const yBottom = shop ? -SHOP_HEIGHT / FLOOR : 0;
   const near = Math.abs(cx) < map.half && Math.abs(cz) < map.half;
-  for (const r of rings) {
-    const n = r.length / 2;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const [ax, az, bx, bz] = [r[i * 2], r[i * 2 + 1], r[j * 2], r[j * 2 + 1]];
+  const grounded = b.base < 1;
+  const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near;
+
+  // ---- which walls face a street, a yard or a neighbour
+  const sides: Side[] = [];
+  let u = 0;
+  for (const r of rings)
+    for (let i = 0; i < r.length; i += 2) {
+      const j = (i + 2) % r.length;
+      const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
       const len = Math.hypot(bx - ax, bz - az);
       if (len < 0.05) continue;
-      const nx = -(bz - az) / len;
-      const nz = (bx - ax) / len;
-      // Whole bays only, so windows are never cut; slivers stay blank.
-      const u = len < 2 ? 0.08 : Math.max(1, Math.round(len / BAY));
-      const f = len < 2 ? [fac[0], fac[1], 0, 0] : fac;
-      const k = [nx, 0, nz];
-      // On a slope, a blank plinth reaches from the ground floor down to the pavement.
-      const drop = b.base < 1 ? Math.min(groundAt(ax, az), groundAt(bx, bz), groundAt((ax + bx) / 2, (az + bz) / 2)) - b.y : 0;
-      if (drop < -0.02) {
-        const blank = [fac[0], fac[1], 0, 0];
-        const p0 = c.vert(ax, drop - 0.3, az, k, 0, 0, blank, tint);
-        c.vert(bx, drop - 0.3, bz, k, 0.08, 0, blank, tint);
-        c.vert(bx, b.base, bz, k, 0.08, 0.05, blank, tint);
-        c.vert(ax, b.base, az, k, 0, 0.05, blank, tint);
-        c.idx.push(p0, p0 + 1, p0 + 2, p0, p0 + 2, p0 + 3);
+      const nx = -(bz - az) / len, nz = (bx - ax) / len;
+      const touching = (t: number) => {
+        const [x, z] = [ax + (bx - ax) * t + nx * 0.9, az + (bz - az) * t + nz * 0.9];
+        return site.index.near(x, z).some((o) => o !== self && map.buildings[o].base < 1 && pointInArea(x, z, map.buildings[o]));
+      };
+      const party = near && [0.2, 0.5, 0.8].filter(touching).length > 1;
+      const street = !party && map.graph.clearance((ax + bx) / 2 + nx * 3, (az + bz) / 2 + nz * 3, 20) < 13;
+      const bays = len < 1.7 ? 0 : Math.max(1, Math.round(len / BAY));
+      sides.push({ ax, az, bx, bz, nx, nz, len, bays, u, kind: party ? 'party' : street ? 'street' : 'yard', ground: [] });
+      u += Math.max(1, bays);
+    }
+
+  // ---- ground floor
+  const lots = trades ? tenants.slice() : [];
+  const streetBays = sides.reduce((n, s) => n + (s.kind === 'street' ? s.bays : 0), 0);
+  if (trades && !lots.length && site.spare.length && total > 7 && streetBays > 1 && id !== 'garage' && rng() < (id === 'panel' ? 0.15 : 0.3)) {
+    const s = sides.filter((q) => q.kind === 'street' && q.bays > 1).sort((p, q) => q.len - p.len)[0];
+    if (s) lots.push({ ...pick(rng, site.spare), x: (s.ax + s.bx) / 2, z: (s.az + s.bz) / 2 });
+  }
+  const storey = !grounded ? 0 : wallTop < 5.2 ? wallTop : lots.length ? SHOP_FLOOR : FLOOR;
+  for (const s of grounded ? sides : [])
+    for (let k = 0; k < s.bays; k++) {
+      const at = (t: number) => groundAt(s.ax + ((s.bx - s.ax) * t) / s.bays, s.az + ((s.bz - s.az) * t) / s.bays);
+      const y = Math.min(0, Math.max(at(k), at(k + 0.5), at(k + 1)) + 0.04 - b.y);
+      const plan = style.ground;
+      s.ground.push({ name: s.kind === 'party' ? style.blank : plan[Math.min(k, s.bays - 1 - k) % plan.length], y, shop: -1 });
+    }
+  const point = (s: Side, k: number, out = 0): [number, number] => [s.ax + ((s.bx - s.ax) * k) / s.bays + s.nx * out, s.az + ((s.bz - s.az) * k) / s.bays + s.nz * out];
+  const taken = (s: Side, k: number) => s.ground[k].shop >= 0 || s.ground[k].name.startsWith('entry');
+  // The way in is settled first: every house with flats has a door, long blocks have several.
+  if (grounded && style.entry && id !== 'garage' && total > 4.6) {
+    const free = sides.filter((s) => s.kind !== 'party' && s.bays > 0).sort((p, q) => (q.kind === 'street' ? 1 : 0) - (p.kind === 'street' ? 1 : 0) || q.len - p.len);
+    const doors = Math.max(1, Math.min(5, Math.round((free[0]?.bays ?? 0) / 7)));
+    for (let d = 0; d < doors && free.length; d++) {
+      const s = free[0];
+      const k = s.bays < 3 ? 0 : Math.min(s.bays - 1, Math.floor((s.bays * (d + 0.5)) / doors));
+      if (s.bays === 1 && lots.length && s.kind === 'street') break;
+      s.ground[k].name = style.entry;
+      if (near && id !== 'old' && id !== 'stone') {
+        const [x, z] = point(s, k + 0.5);
+        fixtures.canopy.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: s.len / s.bays / BAY, sy: 1, sz: 1 });
       }
-      const v0 = c.vert(ax, b.base, az, k, 0, yBottom, f, tint);
-      c.vert(bx, b.base, bz, k, u, yBottom, f, tint);
-      if (shop) {
-        c.vert(bx, SHOP_HEIGHT, bz, k, u, 0, f, tint);
-        c.vert(ax, SHOP_HEIGHT, az, k, 0, 0, f, tint);
-        c.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
-        const w0 = c.vert(ax, SHOP_HEIGHT, az, k, 0, 0, f, tint);
-        c.vert(bx, SHOP_HEIGHT, bz, k, u, 0, f, tint);
-        c.vert(bx, wallTop, bz, k, u, yTop, f, tint);
-        c.vert(ax, wallTop, az, k, 0, yTop, f, tint);
-        c.idx.push(w0, w0 + 1, w0 + 2, w0, w0 + 2, w0 + 3);
-      } else {
-        c.vert(bx, wallTop, bz, k, u, yTop, f, tint);
-        c.vert(ax, wallTop, az, k, 0, yTop, f, tint);
-        c.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
-      }
-      if (solid && near) {
-        world.tag = f[2] ? -2 : -1;
-        world.addSegment(ax, az, bx, bz);
-      }
-      if (shops.length && len > 2 && near && b.base < 1) fronts.push({ x0: ax, z0: az, x1: bx, z1: bz, nx, nz, y: b.y, top: wallTop });
     }
   }
+  const suffix = style.shops === 'wood' ? 'Wood' : style.shops === 'dark' ? 'Dark' : '';
+  lots.forEach((shop, n) => {
+    const wish = shop.trade === 'grocery' || shop.trade === 'bank' || shop.trade === 'food' || shop.trade === 'cafe' ? 3 : 2;
+    let best: { s: Side; k: number; w: number } | null = null, score = 60;
+    for (const s of sides) {
+      if (s.kind === 'party') continue;
+      for (let k = 0; k < s.bays; k++) {
+        let w = 0;
+        while (w < wish && k + w < s.bays && !taken(s, k + w)) w++;
+        if (!w) continue;
+        const [x, z] = point(s, k + w / 2);
+        const d = Math.hypot(x - shop.x, z - shop.z) + (s.kind === 'street' ? 0 : 25) + (wish - w) * 3;
+        if (d < score) [best, score] = [{ s, k, w }, d];
+      }
+    }
+    if (!best) return;
+    const { s, k, w } = best;
+    let y = -Infinity;
+    for (let i = k; i < k + w; i++) y = Math.max(y, s.ground[i].y);
+    for (let i = k; i < k + w; i++) Object.assign(s.ground[i], { name: `${i === k + (w >> 1) ? 'shopDoor' : 'shopPane'}${suffix}`, y, shop: n });
+    dressShop(shop, s, k, w, b.y + y, site, rng, wallTop - y > 4);
+  });
+
+  const lit = city.litWindows * (0.45 + rng() * 1.0);
+  const patch = style.patchwork ? -1 : 0;
+  const floors = Math.max(0, Math.round((wallTop - b.base - storey) / FLOOR));
+  const upper = b.base + storey;
+  const rise = floors ? (wallTop - upper) / floors : 0;
+  for (const s of sides) {
+    const { ax, az, bx, bz, nx, nz } = s;
+    const n = Math.max(1, s.bays);
+    const k = [nx, 0, nz];
+    const strip = (i0: number, i1: number, lo: number, hi: number, v0: number, v1: number, f: number[], t = tint, u0 = s.u + i0) => {
+      const p = (i: number) => [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n];
+      const [[px, pz], [qx, qz]] = [p(i0), p(i1)];
+      c.wall(px, pz, qx, qz, lo, hi, k, u0, u0 + i1 - i0, v0, v1, f, t);
+    };
+    const blank = [layerOf(style.blank), seed, 0, 0];
+    const plinth = [layerOf('stoneBlank'), seed, 0, 0];
+
+    // Ground floor, bay by bay where the street climbs.
+    if (grounded) {
+      const cells = s.bays ? s.ground : [{ name: style.blank, y: Math.min(0, groundAt((ax + bx) / 2, (az + bz) / 2) - b.y), shop: -1 }];
+      for (let i = 0; i < n; ) {
+        const g = cells[i];
+        let j = i + 1;
+        while (j < n && cells[j].name === g.name && cells[j].shop === g.shop && Math.abs(cells[j].y - g.y) < 0.02) j++;
+        const shop = g.shop >= 0 ? lots[g.shop] : null;
+        let first = i;
+        while (shop && first > 0 && cells[first - 1].shop === g.shop) first--;
+        let last = j;
+        while (shop && last < n && cells[last].shop === g.shop) last++;
+        const f = shop ? [layerOf(g.name), g.shop * 7 + seed, last - first, 1 + TRADES.indexOf(shop.trade)] : [layerOf(g.name), seed, lit * 0.8, 0];
+        const high = wallTop < 5.2 ? storey : shop ? SHOP_FLOOR : FLOOR;
+        strip(i, j, g.y, g.y + high, 0, 1, f, tint, shop ? i - first : s.u + i);
+        // Between this bay and the floor above: more storeys where the hill leaves room, then plain wall.
+        let y = g.y + high;
+        for (; storey - y > FLOOR * 0.9; y += FLOOR) strip(i, j, y, y + FLOOR, 0, 1, [layerOf(s.kind === 'party' ? style.blank : motif[0] === 'loggia' ? 'flatWindow' : motif[0]), seed + 1, lit, 0]);
+        if (storey - y > 0.01) strip(i, j, y, storey, 0.02, 0.02 + (storey - y) / FLOOR, blank);
+        const low = Math.min(groundAt(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n), groundAt(ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n)) - b.y - 0.3;
+        if (low < g.y - 0.01) strip(i, j, low, g.y, 0, (g.y - low) / FLOOR, plinth, GREY);
+        if (b.base < 3.5 && near) {
+          world.tag = shop ? -2 : -1;
+          world.addSegment(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n);
+        }
+        i = j;
+      }
+    } else if (b.base < 3.5 && near) {
+      world.tag = -1;
+      world.addSegment(ax, az, bx, bz);
+    }
+
+    // Upper floors, in columns.
+    if (!floors) continue;
+    const cols = !s.bays || s.kind === 'party' ? Array.from({ length: n }, () => style.blank) : planColumns(n, motif);
+    for (let i = 0; i < n; ) {
+      let j = i + 1;
+      while (j < n && cols[j] === cols[i]) j++;
+      strip(i, j, upper, wallTop, 0, floors, [layerOf(cols[i]), seed, lit, patch]);
+      i = j;
+    }
+    if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, tint }, fixtures, rng);
+  }
+  if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint);
 
   if (b.roof === 'd') {
     const gold = new THREE.Color(b.color ?? '#c9992e');
@@ -368,7 +399,7 @@ function addBuilding(c: ChunkBuilder, b: Building, city: CityConfig, rng: Rng, m
     }
     return;
   }
-  if ((city.hipRoofs || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
+  if (((city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
     const f = [ROOF_TILE, seed, 0, 0];
     const box = rings.length === 1 ? orientedBox(outer) : null;
     if (box && area / box.area > 0.86 && box.hw < 9) {
@@ -465,9 +496,9 @@ function addBackdrop(c: ChunkBuilder, map: CityMap, city: CityConfig) {
       const hw = 13 + rng() * 9;
       const hl = 13 + rng() * 10;
       const h = typical * (0.7 + rng() * 0.8) + (rng() < 0.12 ? tall * rng() : 0);
-      const layer = pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
-      const tint = new THREE.Color(pick(rng, city.wallTints));
-      const f = [layer, Math.floor(rng() * 64), 0, city.litWindows * (0.5 + rng() * 0.8)];
+      const style = STYLES[pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low'])];
+      const tint = new THREE.Color(pick(rng, style.tints ?? city.wallTints));
+      const f = [layerOf(style.motifs[0][0]), Math.floor(rng() * 64), city.litWindows * (0.5 + rng() * 0.8), 0];
       c.y0 = Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => map.terrain.far.at(px + i * hw, pz + j * hl))) - 0.5;
       const q = [px - hw, pz - hl, px - hw, pz + hl, px + hw, pz + hl, px + hw, pz - hl];
       for (let i = 0; i < 8; i += 2) {
@@ -483,4 +514,94 @@ function addBackdrop(c: ChunkBuilder, map: CityMap, city: CityConfig) {
       }
       capRoof(c, [q], h, [ROOF_FLAT, 0, 0, 0], new THREE.Color(pick(rng, city.roofTints)));
     }
+}
+
+const BALCONY = { iron: 'balconyIron', solid: 'balconySolid', bars: 'balconyBars', glass: 'balconyGlass' } as const;
+const PLAIN_RENDER = new THREE.Color('#ffffff');
+
+/** Balconies and air conditioners of one wall. */
+function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof STYLES)[keyof typeof STYLES]; upper: number; rise: number; floors: number; tint: THREE.Color }, out: Fixtures, rng: Rng) {
+  const yaw = Math.atan2(s.nx, s.nz);
+  const wide = s.len / s.bays / BAY;
+  const place = (i: number, y: number, lift = 0) => ({ x: s.ax + ((s.bx - s.ax) * i) / s.bays + s.nx * lift, y, z: s.az + ((s.bz - s.az) * i) / s.bays + s.nz * lift, yaw, sx: wide, sy: 1, sz: 1 });
+  const { balcony } = h.style;
+  let kind: BalconyKind | null = null;
+  if (balcony) kind = balcony.kinds[Math.floor(rng() * balcony.kinds.length)];
+  cols.forEach((name, i) => {
+    // A column has balconies on every floor or on none.
+    const has = kind && balcony!.on === name && rng() < balcony!.share;
+    for (let f = 0; f < h.floors; f++) {
+      const y = h.upper + f * h.rise;
+      if (has) {
+        // Many owners of older flats have walled their balcony in.
+        const closed = (h.id === 'flats' || h.id === 'inter') && kind !== 'iron' && rng() < (h.id === 'flats' ? 0.45 : 0.2);
+        out[closed ? 'balconyClosed' : BALCONY[kind!]].push({ ...place(i + 0.5, y + 0.04), color: closed ? (rng() < 0.4 ? PLAIN_RENDER : h.tint) : kind === 'solid' ? h.tint : PLAIN_RENDER });
+      } else if (rng() < h.style.coolers && (i > 0 || s.bays === 1)) out.cooler.push({ ...place(i + 0.03, y + 0.75), sx: 1 });
+    }
+  });
+}
+
+/** Sign, awning and whatever a shop puts outside. */
+function dressShop(shop: Shop, s: Side, k: number, w: number, y: number, site: Site, rng: Rng, tall: boolean) {
+  const { fixtures, atlas, map } = site;
+  const wide = s.len / s.bays;
+  const at = (i: number, out: number) => ({ x: s.ax + ((s.bx - s.ax) * i) / s.bays + s.nx * out, z: s.az + ((s.bz - s.az) * i) / s.bays + s.nz * out });
+  const yaw = Math.atan2(s.nx, s.nz);
+  const aspect = atlas.aspect(shop.name);
+  const width = Math.min(w * wide - 0.3, 0.62 * aspect);
+  site.signs.push({ ...at(k + w / 2, 0.15), y: y + 3.38, yaw, width, height: width / aspect, shop });
+  const color = new THREE.Color(shop.back);
+  if (AWNINGS.has(shop.trade) && tall && rng() < 0.6) fixtures.awning.push({ ...at(k + w / 2, 0.08), y, yaw, sx: w * wide - 0.2, sy: 1, sz: 1, color });
+  if (tall && shop.trade === 'pharmacy') fixtures.cross.push({ ...at(k + 0.02, 0), y: y + 4.1, yaw, sx: 1, sy: 1 });
+  if (tall && shop.trade === 'optician') fixtures.spectacles.push({ ...at(k + 0.02, 0), y: y + 4.1, yaw, sx: 1, sy: 1 });
+  // Only where the pavement leaves room.
+  const put = (kind: 'terrace' | 'crates' | 'buckets' | 'aboard', i: number, out: number) => {
+    const p = at(i, out);
+    if (map.graph.clearance(p.x, p.z, 8) < 0.7 || site.index.near(p.x, p.z).some((o) => pointInArea(p.x, p.z, map.buildings[o]))) return;
+    fixtures[kind].push({ ...p, y: 0, yaw, sx: 1, sy: 1 });
+  };
+  const door = k + (w >> 1);
+  for (let i = k; i < k + w; i++) {
+    if (i === door && w > 1) continue;
+    if (shop.trade === 'cafe' || shop.trade === 'bar' || (shop.trade === 'food' && rng() < 0.6)) put('terrace', i + 0.5, 1.15);
+    else if (shop.trade === 'grocery') put('crates', i + 0.5, 0.5);
+    else if (shop.trade === 'flowers') put('buckets', i + 0.5, 0.45);
+  }
+  if (['cafe', 'bakery', 'fast', 'book', 'food', 'optician'].includes(shop.trade) && rng() < 0.5) put('aboard', door + 0.95, 1.5);
+}
+
+/** A moulded edge below the roof, mitred at the corners. */
+function cornice(c: ChunkBuilder, ring: number[], top: number, out: number, f: number[], color: THREE.Color) {
+  const n = ring.length / 2;
+  const rim: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = (i + n - 1) % n, q = (i + 1) % n;
+    const [ax, az] = [ring[i * 2] - ring[p * 2], ring[i * 2 + 1] - ring[p * 2 + 1]], [bx, bz] = [ring[q * 2] - ring[i * 2], ring[q * 2 + 1] - ring[i * 2 + 1]];
+    const la = Math.hypot(ax, az) || 1, lb = Math.hypot(bx, bz) || 1;
+    // Outward normals of the two walls that meet here.
+    const [n0x, n0z, n1x, n1z] = [-az / la, ax / la, -bz / lb, bx / lb];
+    const k = out / Math.max(0.5, 1 + n0x * n1x + n0z * n1z);
+    rim.push(ring[i * 2] + (n0x + n1x) * k, ring[i * 2 + 1] + (n0z + n1z) * k);
+  }
+  const deep = 0.16 + out * 0.4;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [ax, az, bx, bz] = [rim[i * 2], rim[i * 2 + 1], rim[j * 2], rim[j * 2 + 1]];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.3) continue;
+    const k = [-(bz - az) / len, 0, (bx - ax) / len];
+    const y = top + 0.06;
+    c.wall(ax, az, bx, bz, y - deep * 0.6, y, k, 0, len / BAY, 0.5, 0.6, f, color);
+    const [cx, cz, dx, dz] = [ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1]];
+    // The sloping soffit, and the top.
+    for (const [y0, y1, up] of [[y - deep * 0.6, y - deep - out * 0.35, -1], [y, y, 1]]) {
+      const m = up > 0 ? [0, 1, 0] : [k[0] * 0.6, -0.8, k[2] * 0.6];
+      const v = c.vert(ax, y0, az, m, 0, 0.5, f, color);
+      c.vert(bx, y0, bz, m, len / BAY, 0.5, f, color);
+      c.vert(dx, y1, dz, m, len / BAY, 0.6, f, color);
+      c.vert(cx, y1, cz, m, 0, 0.6, f, color);
+      if (up > 0) c.idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      else c.idx.push(v, v + 2, v + 1, v, v + 3, v + 2);
+    }
+  }
 }

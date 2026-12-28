@@ -103,7 +103,7 @@ export function convertDetail(city, detail, district, water) {
   for (const s of shops) {
     if (kept.some((k) => Math.hypot(k.p[0] - s.p[0], k.p[1] - s.p[1]) < SIGN_GAP)) continue;
     kept.push(s);
-    push('Point', toLonLat(s.p), { t: 'shop', n: s.n, b: s.b, f: s.f });
+    push('Point', toLonLat(s.p), { t: 'shop', n: s.n, b: s.b, f: s.f, k: s.k });
   }
   return out;
 }
