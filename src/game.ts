@@ -60,7 +60,7 @@ export class Game {
   private rotor: THREE.Mesh;
   private heliMat = makePropMaterial();
   private scars = new WallScars();
-  private breaches = new Breaches();
+  private breaches!: Breaches;
   private scrap!: Scrap;
   private smoke = new Smoke();
   private leaves = new Leaves(floorAt);
@@ -105,6 +105,7 @@ export class Game {
     await nextFrame();
     g.city = new City(map, cityConfig, q, pipeline.reflection);
     g.scene.add(g.city.group);
+    g.breaches = new Breaches(g.city.facade);
     progress(0.7, 'Parking the traffic');
     await nextFrame();
     const [model, street] = await Promise.all([getCarModel(car), getStreetModels()]);

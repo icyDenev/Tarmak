@@ -197,6 +197,29 @@ export function speedToSnap(strength: number, mass: number) {
   return c >= CRUSH_MAX ? Infinity : Math.sqrt((2 * crushEnergy(c) * NARROW) / mass) + Math.min(1, strength / 9e4) * 0.8;
 }
 
+/** What lies behind a stretch of building wall that starts and ends with a segment. */
+export interface Interior {
+  /** The room behind each bay, from the segment's start. Equal neighbours are one room. See `pictureOf`. */
+  rooms: readonly number[];
+  /** Where along its picture a room begins, in metres. */
+  slide: number;
+  /** A shop that is closed for the night. */
+  closed?: boolean;
+}
+/** The room that a hole opens into. */
+export interface HoleRoom {
+  picture: number;
+  /** Metres from the middle of the hole to the side walls, seen from the street. */
+  left: number;
+  right: number;
+  /** Metres along the picture at the middle of the hole, and metres of picture per metre of wall. */
+  at: number;
+  scale: number;
+  closed: boolean;
+}
+/** Width of a bay in the pictures. */
+const PICTURE_BAY = 3.2;
+
 /** A hole that a car has punched into a wall. */
 export interface Hole {
   x: number;
@@ -210,6 +233,8 @@ export interface Hole {
   depth: number;
   limit: number;
   shop: boolean;
+  /** Null where nothing is known about the building. */
+  room: HoleRoom | null;
   seed: number;
   /** Set until the drawing has caught up with a change. */
   fresh: boolean;
@@ -227,6 +252,24 @@ export interface WallHit {
   shop: boolean;
 }
 
+/** The room behind a point of a wall, wide enough for the whole hole to open into it. */
+function roomAt({ rooms, slide, closed = false }: Interior, along: number, len: number, half: number): HoleRoom {
+  const bay = len / rooms.length;
+  const k = clamp(Math.floor(along / bay), 0, rooms.length - 1);
+  let from = k, to = k + 1;
+  while (from > 0 && rooms[from - 1] === rooms[k]) from--;
+  while (to < rooms.length && rooms[to] === rooms[k]) to++;
+  const scale = PICTURE_BAY / bay;
+  return {
+    picture: rooms[k],
+    left: Math.max(along - from * bay, half + 0.2),
+    right: Math.max(to * bay - along, half + 0.2),
+    at: slide + (along - from * bay) * scale,
+    scale,
+    closed,
+  };
+}
+
 /** Solid scenery: wall segments and round posts, in a uniform grid. */
 export class CollisionWorld {
   private segs: number[] = [];
@@ -235,6 +278,9 @@ export class CollisionWorld {
   private tags: number[] = [];
   /** Tag given to the segments added next: 0 plain, -1 building, -2 shopfront, n + 1 for the parked car with index n. */
   tag = 0;
+  /** What lies behind the segments added next. */
+  interior: Interior | null = null;
+  private interiors: (Interior | null)[] = [];
   /** Posts knocked down since the owner last looked. */
   readonly broken: BrokenPost[] = [];
   /** Parked cars that were hit hard enough to move. */
@@ -265,6 +311,7 @@ export class CollisionWorld {
     const id = this.segs.length / 4;
     this.segs.push(x0, z0, x1, z1);
     this.tags.push(this.tag);
+    this.interiors.push(this.tag < 0 ? this.interior : null);
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.max(1, Math.ceil(len / (CELL / 3)));
     let last = NaN;
@@ -444,19 +491,22 @@ export class CollisionWorld {
     return null;
   }
 
-  /** Break through wall `i` around a point. Returns null where the wall is too short to hold a hole. */
+  /** Break through wall `i` around a point. Returns null where the wall is too short to hold a hole, or was hit from indoors. */
   breach(i: number, x: number, z: number, nx: number, nz: number, half: number): Hole | null {
     const w = this.wallAt(i, x, z, nx, nz);
     half = Math.min(half, (w.left + w.right) / 2 - 0.25);
     if (half < 0.7) return null;
     const S = this.segs;
-    // Onto the wall, and far enough from its ends.
-    const off = (x - S[i]) * w.nx + (z - S[i + 1]) * w.nz;
-    const slide = Math.max(0, half + 0.2 - w.left) - Math.max(0, half + 0.2 - w.right);
-    x += -w.nx * off + w.nz * slide;
-    z += -w.nz * off - w.nx * slide;
+    const len = w.left + w.right;
+    const ux = (S[i + 2] - S[i]) / len, uz = (S[i + 3] - S[i + 1]) / len;
+    const inside = this.interiors[i / 4];
+    if (inside && ux * w.nz - uz * w.nx < 0) return null;
+    // Onto the wall, and far enough from its ends. The point may lie well past them after a slanting hit.
+    const along = clamp((x - S[i]) * ux + (z - S[i + 1]) * uz, half + 0.2, len - half - 0.2);
+    x = S[i] + ux * along;
+    z = S[i + 1] + uz * along;
     const shop = w.shop;
-    const h: Hole = { x, z, nx: w.nx, nz: w.nz, half, height: shop ? 2.5 : 1.75, depth: 0.05, limit: shop ? 1.7 : 0.95, shop, seed: Math.random(), fresh: true };
+    const h: Hole = { x, z, nx: w.nx, nz: w.nz, half, height: shop ? 2.5 : 1.75, depth: 0.05, limit: shop ? 1.7 : 0.95, shop, room: inside && roomAt(inside, along, len, half), seed: Math.random(), fresh: true };
     this.holes[this.nextHole] = h;
     this.nextHole = (this.nextHole + 1) % MAX_HOLES;
     return h;

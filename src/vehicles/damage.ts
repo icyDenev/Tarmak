@@ -43,7 +43,7 @@ const BRITTLE: Partial<Record<ZoneId, [number, number]>> = {
   headL: [0.05, 9], headR: [0.05, 9], tailL: [0.05, 9], tailR: [0.05, 9],
 };
 
-export type Fault = 'radiator' | 'overheating' | 'engine' | 'suspension' | 'tyre' | 'wheel' | 'steering' | 'gearbox' | 'battery' | 'overturned';
+export type Fault = 'radiator' | 'overheating' | 'engine' | 'suspension' | 'leak' | 'tyre' | 'wheel' | 'steering' | 'gearbox' | 'battery' | 'overturned';
 export type DamageEvent =
   | { type: 'panel'; id: PartId }
   | { type: 'glass'; id: ZoneId; at: THREE.Vector3; out: boolean }
@@ -56,13 +56,21 @@ export interface WheelState {
   camber: number;
   /** Radians the wheel points away from straight ahead, positive to the right. */
   toe: number;
+  /** Air in the tyre, in bar. Below `FLAT` it runs on its rim. */
+  pressure: number;
   flat: boolean;
   /** The suspension has collapsed: the wheel folds under the arch and drags. */
   broken: boolean;
   gone: boolean;
   body: RigidBody | null;
 }
-const whole = (): WheelState => ({ hurt: 0, camber: 0, toe: 0, flat: false, broken: false, gone: false, body: null });
+/** Pressure of a sound tyre, below which it starts to feel soft, and at which it no longer carries the car, in bar. */
+export const FULL = 2.4, SOFT = 2, FLAT = 0.6;
+/** Metres a hub is knocked out of place before the rim lets air past, and before the tyre bursts. */
+const LEAKS = 0.05, BURSTS = 0.1;
+/** 0 for a tyre with enough air, 1 for a flat one. */
+export const softness = (w: WheelState) => clamp((SOFT - w.pressure) / (SOFT - FLAT), 0, 1);
+const whole = (): WheelState => ({ hurt: 0, camber: 0, toe: 0, pressure: FULL, flat: false, broken: false, gone: false, body: null });
 
 const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
 
@@ -209,10 +217,8 @@ export class CarDamage {
       // Pushed in at the front edge the wheel toes in; pushed in at the rear edge it splays.
       w.toe = clamp((a.x - b.x) * -1.6 + (w.toe || (this.rng() - 0.5) * hurt * 0.5), -0.6, 0.6);
       w.camber = clamp((hurt - 0.05) * 1.1, 0, 0.32) * side;
-      if (hurt > 0.1 && !w.flat) {
-        w.flat = true;
-        this.fail('tyre');
-      }
+      if (hurt > BURSTS) this.fail('tyre');
+      else if (hurt > LEAKS) this.fail('leak');
       if (hurt > 0.17 && !w.broken) {
         w.broken = true;
         w.camber = side * (0.4 + this.rng() * 0.25);
@@ -232,6 +238,7 @@ export class CarDamage {
     const w = this.wheels[i];
     if (w.gone) return;
     w.gone = w.flat = w.broken = true;
+    w.pressure = 0;
     this.events.push({ type: 'wheel', index: i });
     this.fail('wheel');
   }
@@ -311,8 +318,9 @@ export class CarDamage {
   run(dt: number, load: number, speed: number): boolean {
     this.shake *= Math.exp(-dt * 4);
     let changed = false;
+    // A holed radiator empties itself whether the engine runs or not.
+    if (this.radiator < 1) this.coolant = Math.max(0, this.coolant - (dt * (1.05 - this.radiator)) / 22);
     if (this.engine > 0) {
-      if (this.radiator < 1) this.coolant = Math.max(0, this.coolant - (dt * (1.05 - this.radiator)) / 22);
       const cooling = this.coolant * this.radiator * (0.4 + Math.min(1, speed / 20) * 0.6);
       const want = 88 + Math.max(0, 0.55 - cooling) * (70 + load * 90);
       this.heat += clamp(want - this.heat, -3 * dt, (1.2 + load * 3.2) * dt);
@@ -326,6 +334,14 @@ export class CarDamage {
           changed = true;
         }
       }
+    }
+    for (const w of this.wheels) {
+      if (w.hurt <= LEAKS || w.pressure <= 0) continue;
+      const before = w.pressure;
+      // A burst tyre is empty in a second; a bent rim takes from one to several minutes.
+      w.pressure = w.hurt > BURSTS ? (w.pressure < 0.02 ? 0 : w.pressure * Math.exp(-dt * 4)) : Math.max(0, w.pressure - dt * (0.004 + (w.hurt - LEAKS) * 0.5));
+      w.flat ||= w.pressure < FLAT;
+      if (Math.floor(before * 10) !== Math.floor(w.pressure * 10)) changed = true;
     }
     // A wheel that hangs by a thread comes off after a while at speed.
     this.wheels.forEach((w, i) => {
@@ -379,12 +395,12 @@ export class CarDamage {
     let pull = this.rack, drag = 0, grip = 1, lock = 1, driven = 1;
     this.wheels.forEach((w, i) => {
       const side = i % 2 ? 1 : -1;
-      const d = w.gone ? 1.9 : w.broken ? 1.5 : w.flat ? 0.45 : Math.abs(w.toe) * 1.5;
+      const d = w.gone ? 1.9 : w.broken ? 1.5 : Math.max(softness(w) * 0.45, w.flat ? 0 : Math.abs(w.toe) * 1.5);
       drag += d;
       // A corner that drags turns the car towards itself.
       pull += side * d * 0.09 + (i < 2 && !w.gone ? w.toe * 0.45 : 0);
-      grip -= w.gone ? 0.17 : w.broken ? 0.14 : w.flat ? 0.08 : 0;
-      if (i < 2) lock -= w.gone || w.broken ? 0.32 : w.flat ? 0.1 : 0;
+      grip -= w.gone ? 0.17 : w.broken ? 0.14 : softness(w) * 0.08;
+      if (i < 2) lock -= w.gone || w.broken ? 0.32 : softness(w) * 0.1;
       // An open differential spins the wheel that carries nothing.
       if (i > 1 && (w.gone || w.broken)) driven *= 0.45;
     });
@@ -393,10 +409,15 @@ export class CarDamage {
     return { pull: clamp(pull, -0.6, 0.6), power: engine * fade * driven * (0.5 + 0.5 * this.gearbox), drag, grip, lock, dead: this.engine <= 0 };
   }
 
+  /** How badly the steering is bent, 0 straight to 1. */
+  get bent() {
+    return Math.min(1, Math.max(Math.abs(this.rack) / 0.35, this.known.has('steering') ? 0.5 : 0));
+  }
+
   /** How far each corner of the car has sunk, in metres. */
   sunk(i: number) {
     const w = this.wheels[i];
-    return w.gone ? 0.13 : w.broken ? 0.09 : w.flat ? 0.04 : 0;
+    return w.gone ? 0.13 : w.broken ? 0.09 : softness(w) * 0.04;
   }
 
   repair() {

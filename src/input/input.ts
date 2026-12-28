@@ -3,13 +3,13 @@ import { clamp } from '../util';
 import type { DriveInput } from '../vehicles/physics';
 import { TiltController } from './tilt';
 
-export type Action = 'camera' | 'pause' | 'reset' | 'time' | 'units';
+export type Action = 'camera' | 'pause' | 'reset' | 'time' | 'units' | 'condition';
 
 const KEYS: Record<string, 'left' | 'right' | 'up' | 'down' | 'hand' | 'lookLeft' | 'lookRight'> = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', Space: 'hand',
   KeyQ: 'lookLeft', KeyE: 'lookRight',
 };
-const ACTIONS: Record<string, Action> = { KeyC: 'camera', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyT: 'time', KeyU: 'units' };
+const ACTIONS: Record<string, Action> = { KeyC: 'camera', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyT: 'time', KeyU: 'units', KeyV: 'condition' };
 
 /** Merges keyboard, touch and tilt in one normalised input. */
 export class InputManager {

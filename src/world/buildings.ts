@@ -6,6 +6,7 @@ import { flatArea, triangulate } from './ground';
 import { groundAt } from './terrain';
 import { pointInArea, type Building, type CityMap, type Shop } from './osmLoader';
 import { TRADES } from './facade/goods';
+import { housePlan, pictureOf, shopOpen, shopSlide } from './facade/interiors';
 import { emptyFixtures, type Fixtures } from './facade/furniture';
 import { buildingMaterial, ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
@@ -187,6 +188,8 @@ function spareNames(map: CityMap): Shop[] {
   return [...by.values()].filter((l) => l.length > 3 && !['hotel', 'show', 'museum', 'bank'].includes(l[0].trade)).flat();
 }
 
+/** Parts of buildings that start higher than this can be driven under. */
+const HEADROOM = 2.3;
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
 
@@ -356,6 +359,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       strip(0, n, low, wallTop, 0, (wallTop - low) / FLOOR, blank);
       if (near) {
         world.tag = -1;
+        world.interior = { rooms: housePlan(id, s.ground.map((g) => g.name), self + s.u), slide: 0 };
         world.addSegment(ax, az, bx, bz);
       }
       continue;
@@ -387,11 +391,16 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       // Each shop front is one wall to crash into, and so is each stretch between shops.
       for (let i = 0, j = 0; near && i < n; i = j) {
         while (j < n && cells[j].shop === cells[i].shop) j++;
-        world.tag = cells[i].shop >= 0 ? -2 : -1;
+        const { shop } = cells[i];
+        world.tag = shop >= 0 ? -2 : -1;
+        world.interior = shop >= 0
+          ? { rooms: cells.slice(i, j).map(() => pictureOf(lots[shop].trade)), slide: shopSlide(shop * 7 + seed), closed: !shopOpen(shop * 7 + seed) }
+          : { rooms: b.landmark === 'nypl' ? [pictureOf('book')] : housePlan(id, cells.slice(i, j).map((g) => g.name), self + s.u + i), slide: 0 };
         world.addSegment(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n);
       }
-    } else if (b.base < 3.5 && near) {
-      world.tag = -1;
+    } else if (b.base < HEADROOM && near) {
+      // Too low to drive under, but there is no wall down here that could break.
+      world.tag = 0;
       world.addSegment(ax, az, bx, bz);
     }
 
