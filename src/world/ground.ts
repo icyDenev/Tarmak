@@ -81,7 +81,7 @@ export const GROUND_OFFSET = -PIXEL_LIFT * 11;
 /** Surfaces up to this rank stop where the water begins. */
 const DRY_RANK = 3;
 /** Paved ground reaches this far beyond the edge of a pedestrian street, up to the walls. */
-const APRON = 10;
+const APRON = 14;
 
 /** An upright face below the ground's edge: a quay (down to `foot`) or the side of a bridge deck (`thick`). */
 export interface Bank {

@@ -168,7 +168,10 @@ export class City {
     if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
     const marks = buildLandmarks(map);
     if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
-    for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) field(placeProps[kind](), propMat, places.props[kind], 160 * k, 90, true, false);
+    for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
+      const beach = kind === 'parasol' || kind === 'lounger';
+      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
+    }
     for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
       if (!geometry) continue;
       const mesh = new THREE.Mesh(geometry, propMat);

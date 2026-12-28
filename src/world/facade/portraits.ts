@@ -42,6 +42,8 @@ export interface Portrait extends Look {
   mansard?: string;
   /** Shops all along the ground floor. */
   shops?: boolean;
+  /** A bar on the beach. */
+  beach?: boolean;
   add?: Mass[];
 }
 
@@ -101,6 +103,17 @@ export const PORTRAITS: Record<string, Portrait[]> = {
       at: [-128, 38], ...PINK, wall: '#e0c1c2', height: 8.6, columns: ['oldWindowWhite'], shops: true, mansard: '#a5573f',
       add: [{ at: [-129.6, 45], size: [4.6, 4.6], sides: 12, from: 3.9, to: 9.8, storeys: 1, cap: ['y', 2.4], ...PINK, wall: '#e0c1c2', columns: ['oldWindowWhite'] }],
     },
+    // The department store on the south side of the square, and the two old houses beside it.
+    { at: [-110, 88], style: 'tower', wall: '#b4b5b2', height: 11.6, columns: ['plain'], shops: true, balcony: null, roof: '#8a8a86' },
+    { at: [-125, 88], style: 'tower', wall: '#b4b5b2', height: 11.6, columns: ['plain'], shops: true, balcony: null, roof: '#8a8a86' },
+    {
+      at: [-94, 82], style: 'old', wall: '#d18a82', height: 8.8, storeys: 1, columns: ['oldWindowWhite'], shops: true, balcony: null, mansard: '#8f3f38',
+      add: [{ at: [-95, 79.2], size: [4, 2.6], turn: -5, sides: 8, from: 4.1, to: 11.6, storeys: 2, cap: ['d', 1.3], style: 'old', wall: '#d18a82', columns: ['oldWindowWhite'], roof: '#8f3f38' }],
+    },
+    { at: [-85, 85], style: 'old', wall: '#b8a898', height: 9.4, storeys: 1, columns: ['oldDoorWhite', 'oldArchWhite'], shops: true, balcony: 'iron', roof: '#8d5a45', add: [{ at: [-85.5, 78.9], size: [4, 1.4], turn: -5, from: 9, to: 10.4, cap: ['d', 1.4], style: 'old', wall: '#b8a898', columns: ['plain'], roof: '#8d5a45' }] },
+    // Festival complex: the low part in dark glass round the hall.
+    { at: [320, -45], style: 'glass', wall: '#6f665e', height: 5.6, roof: '#a39c90' },
+    { at: [297, -60], style: 'tower', wall: '#857a70', columns: ['plain'], balcony: null, height: 17, roof: '#8a9a86' },
     { at: [-92, 51], style: 'inter', wall: '#ebe9e4', height: 14.6, columns: ['oldArch', 'flatWindow', 'interDoor'], balcony: 'iron' },
     { at: [-55, 1], style: 'inter', wall: '#ba947f', height: 12, columns: ['decoWindowWhite'], balcony: 'solid' },
     { at: [-38, -15], style: 'old', wall: '#d8b0a8', height: 11.4, columns: ['oldWindowWhite', 'oldDoorWhite'], balcony: 'iron' },

@@ -12,7 +12,7 @@ import { groundAt } from './terrain';
  * Well-known squares of Varna, drawn after openly licensed photos: only facts are taken from the
  * photos, such as sizes, counts and colours. Positions are metres east and south of the map's centre.
  */
-export type PlaceProp = 'pottedPalm' | 'flowerBox' | 'parasol';
+export type PlaceProp = 'pottedPalm' | 'flowerBox' | 'parasol' | 'lounger';
 export interface Places {
   /** Fixed geometry in the prop material's format, in world coordinates. */
   parts: THREE.BufferGeometry[];
@@ -31,6 +31,8 @@ const COLONNADES: Spot[][] = [
 /** The middle of the paved square in front of them. */
 const GATE_SQUARE: Spot = [298, 14];
 
+const ALLEY = [309, 26, 322, 36, 335, 45.5, 352, 57, 372, 71];
+
 /** Open squares, where no trees or lamps are made up. */
 const OPEN: [x: number, z: number, r: number][] = [[298, 14, 27]];
 export const isOpen = (id: CityId, x: number, z: number) => id === 'varna' && OPEN.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
@@ -38,7 +40,7 @@ export const isOpen = (id: CityId, x: number, z: number) => id === 'varna' && OP
 /** Dense old woods, with the views that are kept free through them. */
 export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; tries: number; view(x: number, z: number): boolean }[]>> = {
   // Behind the colonnades, on both sides of the central alley.
-  varna: [{ x: 385, z: 60, r: 125, tries: 420, view: (x, z) => Math.abs((x - 316) * 0.55 - (z - 32) * 0.835) < 8 || Math.hypot(x - GATE_SQUARE[0], z - GATE_SQUARE[1]) < 33 }],
+  varna: [{ x: 385, z: 60, r: 125, tries: 420, view: (x, z) => Math.abs((x - 316) * 0.55 - (z - 32) * 0.835) < 11 || Math.hypot(x - GATE_SQUARE[0], z - GATE_SQUARE[1]) < 33 }],
 };
 
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
@@ -46,6 +48,8 @@ export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details'>, id: Cit
   if (id !== 'varna') return;
   const hotel = map.details.shops.find((s) => s.trade === 'hotel' && Math.hypot(s.x - 116, s.z + 94) < 40);
   if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: 'ХОТЕЛ ЧЕРНО МОРЦЕ', back: '#23303f', letters: '#f0d58a' });
+  // The broad way behind the gate, which the map draws as a footpath.
+  if (!map.details.paths.some((p) => p.pts === ALLEY)) map.details.paths.push({ pts: ALLEY, width: 17, steps: false });
   const walls = COLONNADES.map((c) => c[2]);
   map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)));
 }
@@ -60,21 +64,28 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
     const near = (x: number, z: number) => map.beaches.some((a) => pointInArea(x, z, a));
     let sand = 0;
     for (let i = 0; i < r.length; i += 2) if ([[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9], [22, 0], [15, 15]].some(([x, z]) => near(r[i] + x, r[i + 1] + z))) sand++;
-    if (sand * 4 < r.length) continue;
+    if (sand * 7 < r.length) continue;
     n++;
     b.height = 4.4;
     b.roof = undefined;
-    b.portrait = { at: [r[0], r[1]], style: n % 3 ? 'new' : 'timber', wall: ['#ece8dd', '#e3d9c4', '#d5c3a5'][n % 3], ground: ['groundWindow', 'glass', 'glass'], shops: true, balcony: null, roof: '#d8d2c4' };
+    b.portrait = { at: [r[0], r[1]], style: n % 4 ? 'old' : 'timber', wall: ['#f3f0e8', '#eef0ee', '#efe4cd'][n % 3], ground: ['oldArchWhite', 'oldArchWhite', 'glass'], shops: true, balcony: null, roof: '#d8d2c4', beach: true };
   }
   return n;
 }
 
-export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings'>, world: CollisionWorld): Places {
-  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [] }, lamps: [] };
+export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water'>, world: CollisionWorld): Places {
+  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], lounger: [] }, lamps: [] };
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
-    const base = map.buildings.find((b) => b.base < 1 && pointInArea(130, -90, b));
+    const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && pointInArea(x, z, b));
+    const base = at(130, -90), tower = at(95, -110), hall = at(297, -60), stores = [at(-110, 88), at(-125, 88)];
     if (base) hotelBase(base, out, world);
+    if (tower) hotelCrown(tower, out);
+    if (hall) festivalHall(hall, out);
+    for (const b of stores) if (b) storeFront(b, out);
+    flowerBed(out, world);
+    fisherman(out, world);
+    beach(map, out);
   }
   return out;
 }
@@ -102,11 +113,15 @@ function fluted(foot: number, top: number, h: number, y: number, flutes = 14): T
   return flat.translate(0, y + h / 2, 0);
 }
 
-/** Tall column beside the gate: a pedestal, a fluted shaft and a top of white rings. */
+/** Tall pylon beside the gate: three fluted shafts on one pedestal, each with a top of white rings. */
 function gateColumn(): THREE.BufferGeometry[] {
-  const g = [part(box(1.9, 0.5, 1.9, 0, 0.25, 0), SHADOW), part(box(1.6, 2.5, 1.6, 0, 1.75, 0), STONE), part(box(1.9, 0.3, 1.9, 0, 3.15, 0), PALE), part(fluted(0.66, 0.58, 7.2, 3.3), STONE)];
-  for (let i = 0; i < 4; i++) g.push(part(cyl(0.72, 0.72, 0.14, 0, 10.5 + i * 0.42, 0, 18), PALE), part(cyl(0.5, 0.5, 0.28, 0, 10.64 + i * 0.42, 0, 14), STONE));
-  g.push(part(cyl(0.5, 0.3, 0.35, 0, 12.2, 0, 14), PALE));
+  const g = [part(box(2.5, 0.5, 2.5, 0, 0.25, 0), SHADOW), part(box(2.15, 2.5, 2.15, 0, 1.75, 0), STONE), part(box(2.5, 0.3, 2.5, 0, 3.15, 0), PALE)];
+  for (let k = 0; k < 3; k++) {
+    const x = Math.cos(k * 2.0944) * 0.55, z = Math.sin(k * 2.0944) * 0.55;
+    g.push(part(fluted(0.52, 0.47, 7.2, 3.3, 9).translate(x, 0, z), STONE));
+    for (let i = 0; i < 3; i++) g.push(part(cyl(0.62, 0.62, 0.13, x, 10.5 + i * 0.45, z, 14), PALE), part(cyl(0.44, 0.44, 0.32, x, 10.63 + i * 0.45, z, 10), STONE));
+    g.push(part(cyl(0.44, 0.2, 0.3, x, 11.85, z, 10), PALE));
+  }
   return g;
 }
 
@@ -149,8 +164,14 @@ function colonnade(line: Spot[], out: Places, world: CollisionWorld) {
   };
   const [ux, uz] = [line[0][0] - line[1][0], line[0][1] - line[1][1]], l = Math.hypot(ux, uz);
   const gate = { x: line[0][0] + (ux / l) * 1.5, z: line[0][1] + (uz / l) * 1.5 };
-  put(gateColumn(), gate.x, groundAt(gate.x, gate.z), gate.z, Math.atan2(-uz, ux));
-  world.addBox({ ...gate, yaw: Math.atan2(-uz, ux), hl: 0.95, hw: 0.95 });
+  const pylon = (x: number, z: number, yaw: number) => {
+    put(gateColumn(), x, groundAt(x, z), z, yaw);
+    world.addBox({ x, z, yaw, hl: 1.2, hw: 1.2 });
+  };
+  pylon(gate.x, gate.z, Math.atan2(-uz, ux));
+  // The southern one has a second pylon at its far end.
+  const last = along(line, total);
+  if (line === COLONNADES[0]) pylon(last.x + last.dx * 1.5, last.z + last.dz * 1.5, Math.atan2(-last.dz, last.dx));
   for (const share of [0.36, 0.76]) {
     const p = along(line, total * share), [fx, fz] = front(p), at = { x: p.x - fx * 1.7, z: p.z - fz * 1.7 };
     put(flaredColumn(), at.x, groundAt(at.x, at.z), at.z, Math.atan2(-p.dz, p.dx));
@@ -166,30 +187,37 @@ function colonnade(line: Spot[], out: Places, world: CollisionWorld) {
   }
 }
 
+interface Front { len: number; mid: Spot; ux: number; uz: number; nx: number; nz: number; put(g: THREE.BufferGeometry, color: string, k?: number, metal?: number): void }
+/** The straight fronts of a building. Things are put before a wall with local +z pointing away from it, `k` metres along it. */
+function fronts(b: Building, out: Places, shortest: number): Front[] {
+  const r = b.rings[0], list: Front[] = [];
+  let area = 0;
+  for (let i = 0; i < r.length; i += 2) {
+    const j = (i + 2) % r.length;
+    area += r[i] * r[j + 1] - r[j] * r[i + 1];
+  }
+  const s = Math.sign(area);
+  for (let i = 0; i < r.length; i += 2) {
+    const j = (i + 2) % r.length;
+    const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
+    if (len < shortest) continue;
+    const ux = (r[j] - r[i]) / len, uz = (r[j + 1] - r[i + 1]) / len, nx = uz * s, nz = -ux * s;
+    const yaw = Math.atan2(nx, nz), mid: Spot = [(r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2];
+    const flip = Math.cos(yaw) * ux - Math.sin(yaw) * uz;
+    list.push({ len, mid, ux, uz, nx, nz, put: (g, color, k = 0, metal = 0) => out.parts.push(part(g, color, 0, metal).rotateY(yaw).translate(mid[0] + ux * k * flip, 0, mid[1] + uz * k * flip)) });
+  }
+  return list;
+}
+
 const CONCRETE = '#c3c1b8', GOLD = '#b3a263';
 /** The hotel's entrance, on the front along Slivnitsa. */
 const HOTEL_DOOR: Spot = [102, -128.7];
 
 /** Low wide base of the hotel: a deep concrete roof edge on curved brackets, a parapet halfway up and a flat golden canopy over the door. */
 function hotelBase(b: Building, out: Places, world: CollisionWorld) {
-  const r = b.rings[0], top = b.y + b.height;
-  let area = 0;
-  for (let i = 0; i < r.length; i += 2) {
-    const j = (i + 2) % r.length;
-    area += r[i] * r[j + 1] - r[j] * r[i + 1];
-  }
-  for (let i = 0; i < r.length; i += 2) {
-    const j = (i + 2) % r.length;
-    const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
-    if (len < 2.5) continue;
-    const s = Math.sign(area), ux = (r[j] - r[i]) / len, uz = (r[j + 1] - r[i + 1]) / len, nx = uz * s, nz = -ux * s;
-    const yaw = Math.atan2(nx, nz), mid: Spot = [(r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2];
-    // Local +z points away from the wall.
-    const put = (g: THREE.BufferGeometry, color: string, k = 0, metal = 0) => {
-      // Local +x runs along the wall, one way or the other.
-      const d = k * (Math.cos(yaw) * ux - Math.sin(yaw) * uz);
-      out.parts.push(part(g, color, 0, metal).rotateY(yaw).translate(mid[0] + ux * d, 0, mid[1] + uz * d));
-    };
+  const top = b.y + b.height;
+  for (const { len, mid, ux, uz, nx, nz, put } of fronts(b, out, 2.5)) {
+    const yaw = Math.atan2(nx, nz);
     put(box(len + 3.4, 1.9, 0.35, 0, top - 0.55, 2.05), CONCRETE);
     put(box(len + 3.2, 0.3, 2.2, 0, top - 1.35, 0.95), '#a9a79e');
     put(box(len + 0.4, 0.95, 0.9, 0, b.y + 4.35, 0.5), CONCRETE);
@@ -219,6 +247,136 @@ function hotelBase(b: Building, out: Places, world: CollisionWorld) {
       out.props.flowerBox.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
       world.addBox({ x, z, yaw, hl: 0.5, hw: 1.1 });
     }
+  }
+}
+
+/** Dark top floor of the hotel tower behind a row of concrete teeth. */
+function hotelCrown(b: Building, out: Places) {
+  const top = b.y + b.height;
+  for (const { len, put } of fronts(b, out, 4)) {
+    put(box(len, 2.6, 0.3, 0, top - 0.6, 0.2), '#3b3936');
+    const n = Math.max(2, Math.round(len / 3.4));
+    for (let k = 0; k < n; k++) put(box((len / n) * 0.72, 1.9, 1.5, len * ((k + 0.5) / n - 0.5), top + 0.35, 0.85), CONCRETE);
+    put(box(len + 1, 0.3, 1.7, 0, top + 1.42, 0.7), '#d2d0c8');
+  }
+}
+
+const BROWN = '#8d7b6d';
+/** The big hall of the festival complex: brown panels that lean outwards in facets under a wide, flat, green roof. */
+function festivalHall(b: Building, out: Places) {
+  const r = b.rings[0];
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < r.length; i += 2) {
+    x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]);
+    z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]);
+  }
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, rx = (x1 - x0) / 2 + 0.6, rz = (z1 - z0) / 2 + 0.6;
+  const FACETS = 12, low = 7.4, high = b.height + 0.6, lean = 2.6;
+  for (let i = 0; i < FACETS; i++) {
+    const a = ((i + 0.5) / FACETS) * 2 * Math.PI, step = Math.PI / FACETS;
+    const nx = Math.cos(a) / rx, nz = Math.sin(a) / rz, l = Math.hypot(nx, nz);
+    const yaw = Math.atan2(nx / l, nz / l);
+    const w = 2 * Math.hypot(rx * Math.sin(a), rz * Math.cos(a)) * Math.sin(step);
+    const h = high - low, tilt = Math.atan2(lean, h), face = Math.hypot(lean, h);
+    const [mx, mz] = [cx + rx * Math.cos(a) * Math.cos(step), cz + rz * Math.sin(a) * Math.cos(step)];
+    const put = (g: THREE.BufferGeometry, color: string) => out.parts.push(part(g.rotateX(tilt).rotateY(yaw).translate(mx + (nx / l) * lean * 0.5, b.y + (low + high) / 2, mz + (nz / l) * lean * 0.5), color));
+    // Dark joints behind, panels in front of them.
+    put(box(w + 0.9, face, 0.5, 0, 0, 0.1), '#4a413a');
+    const cols = 4, rows = 7;
+    for (let c = 0; c < cols; c++) for (let q = 0; q < rows; q++) put(box((w * 0.94) / cols - 0.07, face / rows - 0.07, 0.12, w * 0.94 * ((c + 0.5) / cols - 0.5), face * ((q + 0.5) / rows - 0.5), 0.42), (c * 5 + q * 3 + i) % 4 ? BROWN : '#827062');
+  }
+  const roof = new THREE.SphereGeometry(1, 28, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+  out.parts.push(part(roof.scale(rx + lean - 0.4, 2.6, rz + lean - 0.4).translate(cx, b.y + high - 0.2, cz), '#8a9a86'));
+}
+
+/** Department store of the 1970s: a grey wall of raised concrete tiles with a strip of small red-framed windows. */
+function storeFront(b: Building, out: Places) {
+  const top = b.y + b.height, from = b.y + 5.2;
+  for (const { len, put } of fronts(b, out, 5)) {
+    put(box(len + 0.2, 0.55, 0.5, 0, from - 0.3, 0.3), '#b5302a');
+    put(box(len + 0.3, 0.35, 0.7, 0, top + 0.1, 0.2), '#8d8d8a');
+    const nx = Math.round(len / 1.5), ny = Math.round((top - from) / 1.05);
+    const w = len / nx, h = (top - from) / ny;
+    for (let i = 0; i < nx; i++)
+      for (let k = 0; k < ny; k++) {
+        const x = (i + 0.5) * w - len / 2, y = from + (k + 0.5) * h;
+        if (k === ny - 2 && i > 0 && i < nx - 1) {
+          put(box(w * 0.86, h * 1.02, 0.3, x, y, 0.2), '#b5302a');
+          put(box(w * 0.58, h * 0.74, 0.1, x, y, 0.34), '#1f2325', 0, 2);
+          continue;
+        }
+        const tile = new THREE.CylinderGeometry(0.5, 0.72, 0.2, 6).rotateX(Math.PI / 2).toNonIndexed();
+        tile.computeVertexNormals();
+        put(tile.scale(w * 0.72, h * 0.68, 1).translate(x, y, 0.16), (i + k) % 2 ? '#a9aaa8' : '#b5b6b3');
+      }
+  }
+}
+
+/** Beds of flowers in a low stone rim inside the garden, with a palm and a pillar of flowers. */
+function flowerBed(out: Places, world: CollisionWorld) {
+  const rng = makeRng(8);
+  const [x, z] = [335, 45.5], y = groundAt(x, z);
+  const put = (g: THREE.BufferGeometry, color: string) => out.parts.push(part(g.translate(x, y, z), color));
+  put(cyl(4.4, 4.4, 1.0, 0, -0.55, 0, 28), '#c9c2b2');
+  put(cyl(4.05, 3.9, 0.12, 0, 0.45, 0, 24), '#4d6b34');
+  for (let i = 0; i < 260; i++) {
+    const a = rng() * 6.283, d = Math.sqrt(rng()) * 3.8;
+    put(new THREE.OctahedronGeometry(0.11).translate(Math.cos(a) * d, 0.62, Math.sin(a) * d), d > 2.7 ? '#e6bf2f' : d > 1.6 ? '#cf3d38' : '#f1ece2');
+  }
+  put(cyl(0.75, 0.6, 2.9, 2.2, 0.4, 1, 10), '#3f5c2c');
+  for (let i = 0; i < 150; i++) {
+    const a = rng() * 6.283, h = rng();
+    put(new THREE.OctahedronGeometry(0.1).translate(2.2 + Math.cos(a) * (0.79 - h * 0.15), 0.6 + h * 2.6, 1 + Math.sin(a) * (0.79 - h * 0.15)), i % 4 ? '#c2283a' : '#e8899a');
+  }
+  out.props.pottedPalm.push({ x: x - 0.8, y: 0.45, z: z - 0.6, yaw: 1, sx: 1.3, sy: 1.3 });
+  world.addPost(x, z, 4.4);
+}
+
+/** A bronze man in a cap and a long coat who holds something up. A simple figure, not the real statue's likeness. */
+function fisherman(out: Places, world: CollisionWorld) {
+  const [x, z] = [-124.5, 67.5], y = groundAt(x, z), BRONZE = '#5b4a37';
+  for (const g of [
+    cyl(0.1, 0.11, 0.55, -0.14, 0, 0), cyl(0.1, 0.11, 0.55, 0.14, 0, 0), cyl(0.33, 0.21, 0.95, 0, 0.45, 0, 9), cyl(0.25, 0.17, 0.35, 0, 1.38, 0, 9),
+    new THREE.SphereGeometry(0.135, 9, 7).translate(0, 1.84, 0.02), cyl(0.17, 0.13, 0.12, 0, 1.9, 0, 9),
+    new THREE.CylinderGeometry(0.055, 0.075, 0.55, 6).rotateX(1.1).rotateZ(-0.2).translate(0.2, 1.52, 0.25), new THREE.CylinderGeometry(0.055, 0.075, 0.55, 6).rotateX(1.1).rotateZ(0.2).translate(-0.2, 1.52, 0.25),
+    new THREE.SphereGeometry(0.12, 8, 6).scale(1.5, 0.8, 0.7).translate(0, 1.7, 0.5),
+  ]) out.parts.push(part(g, BRONZE, 0, 0.45).rotateY(2.4).translate(x, y, z));
+  world.addPost(x, z, 0.33);
+}
+
+/** Rows of white parasols with loungers by the water, and coloured ones before the bars. */
+function beach(map: Pick<CityMap, 'buildings' | 'beaches' | 'water'>, out: Places) {
+  const sea = (x: number, z: number, d: number) => [0, 1, 2, 3, 4, 5, 6, 7].some((k) => map.water.some((w) => pointInArea(x + Math.cos(k * 0.785) * d, z + Math.sin(k * 0.785) * d, w)));
+  const built = (x: number, z: number) => map.buildings.some((b) => b.base < 1 && [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].some(([a, c]) => pointInArea(x + a, z + c, b)));
+  const white = new THREE.Color('#ece6d8');
+  for (const a of map.beaches) {
+    const r = a.rings[0];
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < r.length; i += 2) {
+      x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]);
+      z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]);
+    }
+    // The shore runs from south-west to north-east here, and the rows with it.
+    for (let u = -900; u < 900; u += 5)
+      for (let v = -900; v < 900; v += 5) {
+        const x = (x0 + x1) / 2 + u * 0.55 + v * 0.835, z = (z0 + z1) / 2 - u * 0.835 + v * 0.55;
+        if (x < x0 || x > x1 || z < z0 || z > z1 || !pointInArea(x, z, a) || sea(x, z, 7) || !sea(x, z, 24) || built(x, z)) continue;
+        out.props.parasol.push({ x, y: 0, z, yaw: 0.58, sx: 0.8, sy: 0.85, color: white });
+        for (const s of [-1, 1]) out.props.lounger.push({ x: x + 0.55 * s * 1.1, y: 0, z: z - 0.835 * s * 1.1, yaw: 0.99, sx: 1, sy: 1 });
+      }
+  }
+  const colors = ['#3f9fc4', '#2f7d4c', '#e2b93b', '#ece6d8'].map((c) => new THREE.Color(c));
+  let n = 0;
+  for (const b of map.buildings) {
+    if (!b.portrait?.beach) continue;
+    n++;
+    for (const { len, mid, ux, uz, nx, nz } of fronts(b, out, 6))
+      for (let k = 2 - len / 2; k < len / 2 - 1.5; k += 3.9)
+        for (const d of [3.6, 7.6]) {
+          const x = mid[0] + ux * k + nx * d, z = mid[1] + uz * k + nz * d;
+          if (!map.beaches.some((q) => pointInArea(x, z, q)) || built(x, z) || sea(x, z, 9)) continue;
+          out.props.parasol.push({ x, y: 0, z, yaw: Math.atan2(nx, nz), sx: 1.15, sy: 1, color: colors[n % colors.length] });
+        }
   }
 }
 
@@ -269,4 +427,9 @@ function parasol(): THREE.BufferGeometry {
   return mergeGeometries([part(cyl(0.035, 0.035, 2.9, 0, 0, 0, 6), '#d9d5ca', 0, 0.5), part(box(0.6, 0.12, 0.6, 0, 0.06, 0), '#55585a'), part(top.translate(0, 2.74, 0), '#ffffff'), part(under, '#b8b2a4'), ...[0, 1, 2, 3].map((k) => part(new THREE.BoxGeometry(2.92, 0.22, 0.03).translate(0, 2.27, 1.45).rotateY((k * Math.PI) / 2), '#f2efe8'))]);
 }
 
-export const placeProps: Record<PlaceProp, () => THREE.BufferGeometry> = { pottedPalm, flowerBox, parasol };
+/** Sunbed with its back raised. */
+function lounger(): THREE.BufferGeometry {
+  return mergeGeometries([part(box(0.62, 0.07, 1.3, 0, 0.34, 0.2), '#e9e6de'), part(new THREE.BoxGeometry(0.62, 0.07, 0.75).rotateX(0.55).translate(0, 0.52, -0.72), '#e9e6de'), ...[[-0.26, 0.75], [0.26, 0.75], [-0.26, -0.4], [0.26, -0.4]].map(([x, z]) => part(box(0.05, 0.34, 0.05, x, 0.17, z), '#cfcbc0'))]);
+}
+
+export const placeProps: Record<PlaceProp, () => THREE.BufferGeometry> = { pottedPalm, flowerBox, parasol, lounger };
