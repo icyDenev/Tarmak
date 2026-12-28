@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityMaterial } from '../engine/cityMaterial';
+import { BREACH_GLSL, breachUniforms } from '../engine/breach';
 import { REACH_GLSL } from '../engine/instancing';
 import { makeRng } from '../util';
 
 /** Glow codes stored per vertex. */
-export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5 } as const;
+export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6 } as const;
 
 /** Give a primitive the attributes every prop shares, so primitives can be merged. */
 export function part(g: THREE.BufferGeometry, color: string, glow: number = 0, metal = 0): THREE.BufferGeometry {
@@ -30,16 +31,32 @@ export const box = (w: number, h: number, d: number, x: number, y: number, z: nu
 /**
  * Shared prop material. `aGlow.x` selects lamps and signals, and the per-instance `iState` says which
  * signal lamp is lit (0 red, 1 amber, 2 green).
+ * `onWall` is for things fixed to a wall, which go when a car makes a hole there.
  */
-export function makePropMaterial(): THREE.MeshStandardMaterial {
+export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
   return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), {
-    key: 'prop',
+    key: `prop-${onWall}`,
+    uniforms: onWall ? breachUniforms : undefined,
     vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; varying vec3 vGlow; varying float vShine; ${REACH_GLSL}`,
     // Distant lamps and signals brighten where they stand; everything else grows out of the ground.
     vertexMain: 'vGlow = vec3(aGlow, iState); vShine = 1.0; if (iReach < 0.0) vShine = reachFade(); else transformed *= reachFade();',
-    fragmentPars: 'varying vec3 vGlow; varying float vShine;',
-    roughness: 'roughnessFactor = mix(roughnessFactor, 0.35, vGlow.y); roughnessFactor *= 1.0 - 0.35 * uWet;',
-    metalness: 'metalnessFactor = vGlow.y * 0.8;',
+    fragmentPars: `varying vec3 vGlow; varying float vShine; float pRust; ${onWall ? BREACH_GLSL : ''}`,
+    // Weathered paint: streaks and scuffs everywhere, rust on bare metal, splashed dirt near the ground.
+    color: /* glsl */ `
+      ${onWall ? 'if (uHoles > 0 && breached(vCityPos)) discard;' : ''}
+      pRust = 0.0;
+      if (vGlow.x < 0.5 && vGlow.y < 1.5) {
+        vec2 around = vec2(dot(vCityPos.xz, vec2(1.9, 1.3)), vCityPos.y);
+        vec4 streak = texture2D(uNoise, around * vec2(0.9, 0.13)), spot = texture2D(uNoise, around * 1.1);
+        float low = smoothstep(1.1, 0.0, vCityAGL);
+        diffuseColor.rgb *= 0.80 + 0.28 * streak.g + 0.10 * spot.b;
+        pRust = vGlow.y * smoothstep(0.60, 0.78, spot.r * 0.55 + streak.b * 0.35 + low * 0.22);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.085, 0.035) * (0.6 + 0.8 * spot.g), pRust * 0.85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.175, 0.14), low * 0.42 * spot.g);
+      }`,
+    // A metal value of 2 stands for glass.
+    roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); roughnessFactor *= 1.0 - 0.35 * uWet;',
+    metalness: 'metalnessFactor = vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
     emissive: /* glsl */ `
       if (vGlow.x > 0.5) {
         if (vGlow.x < 1.5) totalEmissiveRadiance += uLampColor * 7.0 * uNight * step(vGlow.z, 2.5);
@@ -47,7 +64,8 @@ export function makePropMaterial(): THREE.MeshStandardMaterial {
           float on = step(abs(vGlow.x - 2.0 - vGlow.z), 0.1);
           vec3 c = vGlow.x < 2.5 ? vec3(1.0, 0.05, 0.03) : vGlow.x < 3.5 ? vec3(1.0, 0.5, 0.03) : vec3(0.05, 1.0, 0.45);
           totalEmissiveRadiance += c * on * 5.5;
-        } else totalEmissiveRadiance += vec3(1.0, 0.35, 0.04) * (0.4 + 2.6 * step(0.5, fract(uTime * 0.9 + vCityPos.x * 0.03)));
+        } else if (vGlow.x > 5.5) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 3.2, uNight);
+        else totalEmissiveRadiance += vec3(1.0, 0.35, 0.04) * (0.4 + 2.6 * step(0.5, fract(uTime * 0.9 + vCityPos.x * 0.03)));
         totalEmissiveRadiance *= vShine;
       }`,
   });
@@ -64,7 +82,10 @@ export function lampGeometry(american: boolean): THREE.BufferGeometry {
       part(box(0.8, 0.13, 0.3, 2.3, 8.22, 0), '#5c6166', 0, 1), part(box(0.55, 0.05, 0.22, 2.32, 8.13, 0), '#fff2dc', GLOW.lamp),
     ]);
   }
-  const parts = [part(cyl(0.2, 0.13, 0.9, 0, 0, 0, 10), '#23282a', 0, 1), part(cyl(0.075, 0.055, 5.6, 0, 0.9, 0), '#262b2e', 0, 1), part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 6.6, 0), '#262b2e', 0, 1)];
+  const parts = [part(cyl(0.27, 0.25, 0.07, 0, 0, 0, 12), '#4a4d4e', 0, 1), part(cyl(0.155, 0.12, 0.05, 0, 0.9, 0, 10), '#2d3335', 0, 1), part(cyl(0.085, 0.085, 0.05, 0, 3.4, 0, 10), '#2d3335', 0, 1),
+    // Door to the wiring, and what people stick to a lamp post.
+    part(box(0.13, 0.34, 0.03, 0, 0.5, 0.155), '#31383a', 0, 1), part(cyl(0.077, 0.075, 0.28, 0, 1.45, 0, 10), '#d9d5c8'), part(cyl(0.078, 0.077, 0.16, 0, 1.78, 0, 10), '#c9b13e'), part(cyl(0.073, 0.073, 0.2, 0, 2.05, 0, 10), '#e6e4dd'),
+    part(cyl(0.2, 0.13, 0.9, 0, 0, 0, 10), '#23282a', 0, 1), part(cyl(0.075, 0.055, 5.6, 0, 0.9, 0), '#262b2e', 0, 1), part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 6.6, 0), '#262b2e', 0, 1)];
   for (const s of [1, -1]) {
     parts.push(part(new THREE.CylinderGeometry(0.028, 0.035, 0.95, 5).rotateZ((-Math.PI / 2) * s * 0.86).translate(0.45 * s, 6.42, 0), '#262b2e', 0, 1));
     parts.push(part(new THREE.CylinderGeometry(0.06, 0.2, 0.13, 10).translate(0.9 * s, 6.72, 0), '#1f2426', 0, 1));
@@ -91,34 +112,106 @@ export function signalGeometry(american: boolean): THREE.BufferGeometry {
   return mergeGeometries([part(cyl(0.09, 0.07, 3.4, 0, 0, 0), '#3b4043', 0, 1), ...signalHead(0, 2.9, -0.2)]);
 }
 
-/** Leaf-cluster sprite with an opaque patch in the corner that solid parts (trunks) use. */
+/** Where the pictures lie in the foliage texture: leaves, bark, needles. Shares of its width. */
+const LEAF_U = [0, 0.5], BARK_U = [0.5, 0.75], NEEDLE_U = [0.75, 1];
+
+/** A spray of leaves, a wrap of bark that joins up round the trunk, and a bough of needles. */
 function leafTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = 1024;
+  c.height = 512;
   const g = c.getContext('2d')!;
   const rng = makeRng(77);
-  for (let i = 0; i < 620; i++) {
-    const a = rng() * Math.PI * 2;
-    const r = Math.sqrt(rng()) * 104;
+  const leaf = (x: number, y: number, a: number, l: number, v: number) => {
     g.save();
-    g.translate(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.92);
-    g.rotate(rng() * 6.28);
-    const v = 130 + rng() * 125;
-    g.fillStyle = `rgb(${v},${v},${v * 0.9})`;
+    g.translate(x, y);
+    g.rotate(a);
+    // Broad, pointed blade with a pale midrib and one half in shade.
+    const warm = rng() < 0.12 ? 1.25 : 1;
+    for (const [s, k] of [[-1, 1], [1, 0.8]]) {
+      g.fillStyle = `rgb(${Math.min(255, v * k * warm)},${v * k},${v * k * 0.86})`;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.bezierCurveTo(l * 0.15, s * l * 0.48, l * 0.7, s * l * 0.42, l, 0);
+      g.fill();
+    }
+    g.strokeStyle = `rgba(255,255,225,0.35)`;
+    g.lineWidth = 1;
     g.beginPath();
-    g.ellipse(0, 0, 12 + rng() * 5, 4.5 + rng() * 2.5, 0, 0, 6.29);
-    g.fill();
+    g.moveTo(-l * 0.2, 0);
+    g.lineTo(l * 0.92, 0);
+    g.stroke();
     g.restore();
+  };
+  // Twigs fan out from the foot of the picture; leaves sit along them, the shaded ones first.
+  const twigs = Array.from({ length: 15 }, (_, i) => ({ a: -Math.PI / 2 + ((i - 7) / 7) * 1.35 + (rng() - 0.5) * 0.15, l: 330 + rng() * 120 - Math.abs(i - 7) * 14 }));
+  for (const pass of [0, 1, 2])
+    for (const t of twigs) {
+      const at = (k: number): [number, number] => [256 + Math.cos(t.a) * t.l * k, 492 + Math.sin(t.a) * t.l * k - 26 * Math.sin(k * 3)];
+      if (!pass) {
+        g.strokeStyle = '#6b6050';
+        g.lineWidth = 5;
+        g.beginPath();
+        for (let k = 0; k <= 1; k += 0.1) g.lineTo(...at(k));
+        g.stroke();
+      }
+      for (let k = 0.16; k < 1.02; k += 0.075) {
+        const [x, y] = at(k + rng() * 0.05);
+        const s = rng() < 0.5 ? -1 : 1;
+        if (x > 26 && x < 486 && y > 26) leaf(x, y, t.a + s * (0.5 + rng() * 0.9), 34 + rng() * 20, [105, 160, 215][pass] + rng() * 35);
+      }
+    }
+  // Bark: long furrows between ridges, wrapping from side to side.
+  const [bx, bw] = [1024 * BARK_U[0], 1024 * (BARK_U[1] - BARK_U[0])];
+  g.save();
+  g.beginPath();
+  g.rect(bx, 0, bw, 512);
+  g.clip();
+  g.fillStyle = '#a89c8a';
+  g.fillRect(bx, 0, bw, 512);
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * bw, y = rng() * 512 - 40, l = 30 + rng() * 90, w = 2 + rng() * 6;
+    const dark = i % 3 > 0;
+    g.strokeStyle = dark ? `rgba(38,30,24,${0.35 + rng() * 0.4})` : `rgba(226,214,194,${0.2 + rng() * 0.25})`;
+    g.lineWidth = w;
+    for (const o of [-bw, 0, bw]) {
+      g.beginPath();
+      g.moveTo(bx + x + o, y);
+      g.bezierCurveTo(bx + x + o + 9, y + l * 0.3, bx + x + o - 9, y + l * 0.7, bx + x + o + 3, y + l);
+      g.stroke();
+    }
   }
-  g.fillStyle = '#fff';
-  g.fillRect(0, 0, 14, 14);
+  for (let i = 0; i < 40; i++) {
+    g.fillStyle = `rgba(${120 + rng() * 40},${135 + rng() * 30},96,0.22)`; // lichen
+    g.beginPath();
+    g.ellipse(bx + rng() * bw, rng() * 512, 6 + rng() * 16, 5 + rng() * 12, 0, 0, 7);
+    g.fill();
+  }
+  g.restore();
+  // Needles along a drooping bough, with side shoots.
+  const nx = 1024 * NEEDLE_U[0] + 128;
+  const shoot = (x: number, y: number, a: number, l: number, v: number) => {
+    for (let k = 0; k < l; k += 2.5)
+      for (const s of [-1, 1]) {
+        const q = v + rng() * 60;
+        g.strokeStyle = `rgb(${q * 0.95},${q},${q * 0.92})`;
+        g.lineWidth = 2;
+        const [px, py] = [x + Math.cos(a) * k, y + Math.sin(a) * k], b = a + s * (0.75 + rng() * 0.3), n = 15 * (1 - (k / l) * 0.5);
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(px + Math.cos(b) * n, py + Math.sin(b) * n);
+        g.stroke();
+      }
+  };
+  for (let k = 0; k < 13; k++) for (const s of [-1, 1]) shoot(nx, 496 - k * 34, -Math.PI / 2 + s * 0.95, 112 * (1 - k / 15), 110 + rng() * 50);
+  shoot(nx, 505, -Math.PI / 2, 480, 150);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }
 export function makeLeafMaterial(): THREE.MeshStandardMaterial {
-  const mat = cityMaterial(new THREE.MeshStandardMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85 }), {
+  const mat = cityMaterial(new THREE.MeshStandardMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 }), {
     key: 'leaf',
     vertexMain: /* glsl */ `
       #ifdef USE_INSTANCING
@@ -137,16 +230,31 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
 }
 export const leafTime = { uTimeV: { value: 0 } };
 
-function solid(g: THREE.BufferGeometry, color: string) {
-  const geo = g.index ? g.toNonIndexed() : g;
-  const n = geo.getAttribute('position').count;
-  // The texture is flipped vertically on upload, so the canvas's top-left patch sits at v = 1.
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2).map((_, i) => (i % 2 ? 0.98 : 0.02)), 2));
+/** An opaque spot of the foliage texture, for parts that need no picture. */
+export const PLAIN_UV = [0.6, 0.5];
+/** Round timber with bark: radii at the foot and the top, length, and its place. */
+function timber(r0: number, r1: number, len: number, color: string, seg = 8, rows = 1) {
+  const geo = new THREE.CylinderGeometry(r1, r0, len, seg, rows, true).translate(0, len / 2, 0).toNonIndexed();
+  const uv = geo.getAttribute('uv');
+  const span = BARK_U[1] - BARK_U[0];
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, BARK_U[0] + 0.003 + uv.getX(i) * (span - 0.006), uv.getY(i) * Math.min(1, len / 3.2));
   const c = new THREE.Color(color);
+  const n = uv.count;
   geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, i) => [c.r, c.g, c.b][i % 3]), 3));
   return geo;
 }
+/** Picture on a card, its foot at the origin and its tip up; `shade` gives the brightness of each corner. */
+function card(w: number, h: number, u: number[], color: THREE.Color) {
+  const g = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0).toNonIndexed();
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setX(i, u[0] + 0.004 + uv.getX(i) * (u[1] - u[0] - 0.008));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(uv.count * 3).map((_, i) => color.toArray()[i % 3]), 3));
+  return g;
+}
+const UP = new THREE.Vector3(0, 1, 0);
+const aim = (g: THREE.BufferGeometry, d: THREE.Vector3, from: THREE.Vector3, spin = 0) => g.rotateY(spin).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.clone().normalize())).translate(from.x, from.y, from.z);
 
+/** Trees stand upright on the y axis, one geometry per kind, so that they can be cut through when hit. */
 export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'): THREE.BufferGeometry {
   const rng = makeRng(kind.length);
   if (kind === 'palm') {
@@ -154,7 +262,7 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'):
     let px = 0;
     for (let i = 0; i < 6; i++) {
       const x = 0.5 * ((i + 1) / 6) ** 2;
-      parts.push(solid(new THREE.CylinderGeometry(0.15 - i * 0.008, 0.175 - i * 0.008, 1.42, 7, 1, true).rotateZ(-(x - px) / 1.4).translate((x + px) / 2, 0.7 + i * 1.4, 0), i % 2 ? '#8d7a62' : '#7c6a55'));
+      parts.push(timber(0.175 - i * 0.008, 0.15 - i * 0.008, 1.42, i % 2 ? '#b3a48c' : '#a39179', 8).translate(0, -0.71, 0).rotateZ(-(x - px) / 1.4).translate((x + px) / 2, 0.7 + i * 1.4, 0));
       px = x;
     }
     const verts: number[] = [];
@@ -185,58 +293,73 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'):
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(verts.flatMap((_, i) => (i % 3 === 0 ? [0.02, 0.98] : [])), 2));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(verts.flatMap((_, i) => (i % 3 === 0 ? PLAIN_UV : [])), 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    return mergeGeometries([...parts, g]);
+    return mergeGeometries([...parts.map(upright), g]);
   }
   if (kind === 'conifer') {
-    // Overlapping skirts of needles, narrowing upwards.
-    const parts = [solid(new THREE.CylinderGeometry(0.08, 0.2, 2.2, 6, 1, true).translate(0, 1.1, 0), '#54473b')];
-    const dark = new THREE.Color('#2f4a30');
-    for (let i = 0; i < 6; i++) {
-      const g = new THREE.ConeGeometry(2.1 - i * 0.31, 2.7, 9, 1, true).translate(0, 2.6 + i * 1.25, 0).toNonIndexed();
-      const n = g.getAttribute('position').count;
-      const pos = g.getAttribute('position');
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).map((_, k) => dark.toArray()[k % 3] * (0.75 + ((pos.getY(Math.floor(k / 3)) - 2) / 9) * 0.7)), 3));
-      parts.push(g);
+    // Whorls of drooping boughs, shorter towards the top.
+    const parts = [timber(0.21, 0.05, 9, '#8f7d6b', 8)];
+    const tiers = 9;
+    for (let i = 0; i < tiers; i++) {
+      const y = 1.7 + i * 0.92, len = 2.5 * (1 - i / (tiers + 1.2)), n = i > 6 ? 5 : 7;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + i * 0.7 + rng() * 0.3, droop = -0.12 - 0.3 * (1 - i / tiers) + (i > 6 ? 0.5 : 0);
+        const col = new THREE.Color('#3f6141').multiplyScalar(0.62 + (i / tiers) * 0.5 + rng() * 0.15);
+        const d = new THREE.Vector3(Math.cos(a), droop, Math.sin(a));
+        parts.push(aim(card(len * 0.8, len, NEEDLE_U, col), d, new THREE.Vector3(0, y, 0), a + Math.PI / 2));
+      }
     }
-    return mergeGeometries(parts);
+    for (const s of [0, Math.PI / 2]) parts.push(card(0.9, 1.5, NEEDLE_U, new THREE.Color('#52794f')).rotateY(s).translate(0, 8.9, 0));
+    return mergeGeometries(parts.map(upright));
   }
   const tall = kind === 'boulevard';
-  const parts = [solid(new THREE.CylinderGeometry(0.11, 0.19, tall ? 3.6 : 2.8, 7, 1, true).translate(0, tall ? 1.8 : 1.4, 0), '#5d5044')];
-  const cy = tall ? 5.8 : 4.3;
-  const [rx, ry] = tall ? [2.5, 2.7] : [1.9, 1.9];
-  for (let i = 0; i < 3; i++) {
-    const a = i * 2.1;
-    parts.push(solid(new THREE.CylinderGeometry(0.04, 0.09, 2.2, 5, 1, true).rotateZ(0.6).rotateY(a).translate(Math.cos(a) * -0.6, cy - ry * 0.55, Math.sin(a) * 0.6), '#5d5044'));
-  }
-  const cards = tall ? 26 : 18;
-  const green = new THREE.Color(tall ? '#4d6b2c' : '#597a34');
-  for (let i = 0; i < cards; i++) {
-    // Even spread over a sphere, jittered.
-    const y = 1 - (i / (cards - 1)) * 1.75;
-    const a = i * 2.39996;
-    const r = Math.sqrt(Math.max(0, 1 - y * y));
-    const d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
-    const k = 0.62 + rng() * 0.25;
-    const size = (tall ? 2.9 : 2.3) * (0.85 + rng() * 0.3);
-    const g = new THREE.PlaneGeometry(size, size).toNonIndexed();
-    g.rotateZ(rng() * 6.28).rotateX((rng() - 0.5) * 1.6).rotateY(rng() * 6.28);
-    g.translate(d.x * rx * k, cy + d.y * ry * k, d.z * rx * k);
-    const nrm = g.getAttribute('normal');
-    const pos = g.getAttribute('position');
-    const col: number[] = [];
-    for (let v = 0; v < nrm.count; v++) {
-      const n = new THREE.Vector3(pos.getX(v), (pos.getY(v) - cy) * 0.9, pos.getZ(v)).normalize();
-      nrm.setXYZ(v, n.x, n.y, n.z);
-      const s = 0.62 + 0.5 * (d.y * 0.5 + 0.5) + rng() * 0.1;
-      col.push(green.r * s, green.g * s, green.b * s);
+  const bark = tall ? '#a0917e' : '#94836f';
+  const bole = tall ? 2.7 : 2.1;
+  // The foot flares into the roots; the stem carries on into the crown.
+  const parts = [timber(0.3, 0.19, 0.45, bark, 9), timber(0.19, 0.145, bole, bark, 9).translate(0, 0.4, 0), timber(0.145, 0.05, tall ? 3.2 : 2.1, bark, 7).translate(0, bole + 0.36, 0)];
+  const cy = tall ? 5.9 : 4.3;
+  const [rx, ry] = tall ? [2.6, 2.7] : [1.95, 1.9];
+  const green = new THREE.Color(tall ? '#5d8034' : '#6c8f3f');
+  const mid = new THREE.Vector3(0, cy, 0);
+  const sprays = (from: THREE.Vector3, d: THREE.Vector3, size: number, n: number) => {
+    for (let k = 0; k < n; k++) {
+      const dir = d.clone().add(new THREE.Vector3(rng() - 0.5, rng() - 0.35, rng() - 0.5).multiplyScalar(0.9)).normalize();
+      // Light reaches the top and the outside of the crown; the inside is dim.
+      const tip = from.clone().addScaledVector(dir, size * 0.7).sub(mid);
+      const out = Math.min(1, Math.hypot(tip.x / rx, tip.y / ry, tip.z / rx));
+      const col = green.clone().multiplyScalar((0.34 + 0.6 * out) * (0.86 + 0.24 * (tip.y / ry)) * (0.88 + rng() * 0.24));
+      parts.push(aim(card(size, size, LEAF_U, col), dir, from, rng() * 6.28));
     }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    parts.push(g);
+  };
+  const limbs = tall ? 7 : 6;
+  for (let i = 0; i < limbs; i++) {
+    const a = i * 2.39996, steep = 0.45 + (i / limbs) * 0.9;
+    const d = new THREE.Vector3(Math.cos(a), steep, Math.sin(a)).normalize();
+    const foot = new THREE.Vector3(0, bole + (i / limbs) * (tall ? 1.9 : 1.2), 0);
+    const len = (tall ? 2.3 : 1.7) * (1 - (i / limbs) * 0.25);
+    parts.push(aim(timber(0.085, 0.03, len, bark, 5), d, foot));
+    for (const t of [0.45, 0.75, 1]) sprays(foot.clone().addScaledVector(d, len * t), d, tall ? 1.9 : 1.5, 2);
   }
-  return mergeGeometries(parts);
+  // Fill the rest of the crown evenly.
+  const fill = tall ? 20 : 16;
+  for (let i = 0; i < fill; i++) {
+    const y = 1 - (i / (fill - 1)) * 1.7, a = i * 2.39996 + 0.5, r = Math.sqrt(Math.max(0, 1 - y * y));
+    const d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+    sprays(new THREE.Vector3(d.x * rx * 0.45, cy + d.y * ry * 0.45, d.z * rx * 0.45), d, tall ? 1.8 : 1.4, 1);
+  }
+  const merged = mergeGeometries(parts.map(upright));
+  // Leaves are lit as one rounded crown, not card by card.
+  const [pos, nor, uv] = ['position', 'normal', 'uv'].map((n) => merged.getAttribute(n));
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    if (uv.getX(i) > LEAF_U[1]) continue;
+    v.set(pos.getX(i), (pos.getY(i) - cy) * 0.9, pos.getZ(i)).normalize();
+    nor.setXYZ(i, v.x, v.y, v.z);
+  }
+  return merged;
 }
+const upright = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
 
 export const smallProps = {
   /** Folding bistro chair. */

@@ -18,7 +18,9 @@ import { signMaterial, type Board, type SignAtlas } from './shops';
 import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
-import { makeFacadeTextures, makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
+import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind } from './facade/furniture';
+import { makeFacadeSet, type FacadeSet } from './facade/textures';
+import { makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
 export interface ParkedCar {
   x: number;
@@ -33,7 +35,7 @@ export interface ParkedCar {
 
 interface SharedTextures {
   ground: SurfaceSet;
-  facade: SurfaceSet;
+  facade: FacadeSet;
   facadeSize: number;
 }
 let shared: SharedTextures | null = null;
@@ -41,11 +43,8 @@ let shared: SharedTextures | null = null;
 export function getTextures(q: QualityConfig): SharedTextures {
   if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
   if (!shared || shared.facadeSize !== q.facade) {
-    if (shared) for (const s of [shared.facade, shared.ground]) {
-      s.albedo.dispose();
-      s.detail.dispose();
-    }
-    shared = { ground: makeGroundTextures(512), facade: makeFacadeTextures(q.facade), facadeSize: q.facade };
+    shared?.facade.dispose();
+    shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
   }
   return shared;
 }
@@ -113,8 +112,9 @@ export class City {
     this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
 
     const propMat = makePropMaterial();
+    const wallMat = makePropMaterial(true);
     const leafMat = makeLeafMaterial();
-    this.disposables.push(propMat, leafMat, leafMat.map!);
+    this.disposables.push(propMat, wallMat, leafMat, leafMat.map!);
     const street = this.placeStreet();
     const k = q.propScale;
     const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind | 'roof') => {
@@ -162,6 +162,11 @@ export class City {
       this.disposables.push(marks.geometry);
     }
     this.addSigns(built.signs, built.atlas);
+    for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
+      if (!items.length) continue;
+      const [radius, cap] = FIXTURE_REACH[kind];
+      field(fixtureGeometry[kind](), ON_PAVEMENT.has(kind) ? propMat : wallMat, items, radius * k, Math.round(cap * k), kind === 'balconySolid' || kind === 'balconyClosed' || kind === 'awning', false, ON_PAVEMENT.has(kind) ? 'bin' : 'roof');
+    }
 
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);

@@ -67,6 +67,8 @@ Each has a `.terrain.json` beside it with the height of the ground. They live in
 
 Trees, park paths, walls, pools, fountains and shops stand where OpenStreetMap has them. Real shop names never reach the game: `scripts/osm/parody.mjs` swaps them for invented ones while baking. `src/world/landmarks.ts` adds the finishing touches to Bryant Park, the library behind it and the Festival Complex in Varna.
 
+Building fronts are put together in code from storeys and bays drawn after the kinds of house that stand in these cities: town houses of around 1900, apartment houses of the 1930s, flats and panel blocks with glazed balconies, new blocks. Which kind a building gets depends on its height, its size and how close it is to the old town (`src/world/facade/plan.ts`). Shops show what they sell, block entrances have intercoms and notices, and ground floors follow the slope of the street.
+
 Where OpenStreetMap has no building height, the game estimates one. The ground follows real elevation data, smoothed a little along the streets so a coarse survey does not put bumps in the road. The blocks beyond the edge of each district are scenery.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Keep that credit visible if you publish the game.
@@ -101,6 +103,7 @@ To rebuild `src/audio/sounds/`, run `node scripts/sounds/fetch.mjs` and then `py
 | --- | --- |
 | `src/engine` | Renderer, post-processing, reflections, light cones, instancing |
 | `src/world` | Map loader, road graph, buildings, textures |
+| `src/world/facade` | Building styles, facade drawings, shop interiors, balconies and awnings |
 | `src/vehicles` | Physics, car models and damage, traffic, police |
 | `src/gameplay` | Modes, heat levels, busted meter |
 | `src/input` | Tilt, touch and keyboard, merged into one input |

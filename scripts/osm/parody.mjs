@@ -148,13 +148,13 @@ const hashText = (s) => {
   return h;
 };
 
-/** Sign for one business: { n: name, b: background, f: letters }. The same real name always gives the same sign. */
+/** Sign for one business: { n: name, b: background, f: letters, k: trade }. The same real name always gives the same sign. */
 export function signFor(tags, language) {
   const real = [tags.brand, tags['brand:en'], tags.name, tags['name:en']].filter(Boolean).map((s) => s.trim());
-  for (const [pattern, n, b, f] of BRANDS) if (real.some((r) => pattern.test(r))) return { n, b, f, known: true };
   const kind = KIND[tags.shop ?? tags.amenity ?? tags.tourism] ?? 'other';
+  for (const [pattern, n, b, f] of BRANDS) if (real.some((r) => pattern.test(r))) return { n, b, f, k: kind, known: true };
   const h = hashText(real[0] ?? '');
   const list = GENERIC[language][kind];
   const [b, f] = PALETTE[(h >>> 8) % PALETTE.length];
-  return { n: list[h % list.length], b, f, known: false };
+  return { n: list[h % list.length], b, f, k: kind, known: false };
 }

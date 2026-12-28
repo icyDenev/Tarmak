@@ -238,7 +238,8 @@ export function bakeTerrain(city, geo, elevation) {
     }
   });
   for (const g of groups.values()) {
-    const y = +Math.min(g.hi, g.lo + 1.2).toFixed(1);
+    // The ground floor stands clear of the highest ground around it; the game fills in what a slope leaves below.
+    const y = +(g.hi + 0.05).toFixed(1);
     if (y) for (const f of g.fs) f.properties.y = y;
   }
 

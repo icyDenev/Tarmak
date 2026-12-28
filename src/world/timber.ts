@@ -4,6 +4,7 @@ import { cityMaterial } from '../engine/cityMaterial';
 import type { Placement } from '../engine/instancing';
 import { makeRng } from '../util';
 import type { PostRule } from './collision';
+import { PLAIN_UV } from './propModels';
 
 /** Height at which a trunk breaks, in the tree model's own units: where a bumper hits it. */
 export const SNAP_AT = 0.46;
@@ -93,7 +94,7 @@ function dress(g: THREE.BufferGeometry, names: string[], like: THREE.BufferAttri
   names.forEach((k, a) => {
     if (k === 'position' || k === 'normal') return;
     const size = like[a].itemSize;
-    const v = k === 'color' ? [c.r, c.g, c.b, 1] : k === 'uv' ? [0.02, 0.98] : Array.from({ length: size }, (_, i) => like[a].getComponent(0, i));
+    const v = k === 'color' ? [c.r, c.g, c.b, 1] : k === 'uv' ? PLAIN_UV : Array.from({ length: size }, (_, i) => like[a].getComponent(0, i));
     geo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * size).map((_, i) => v[i % size]), size));
   });
   for (const k of Object.keys(geo.attributes)) if (!names.includes(k)) geo.deleteAttribute(k);
