@@ -24,8 +24,6 @@ export interface CarUniforms {
   uToWorld: { value: THREE.Matrix4 };
   /** Wheel centres: height, front, rear, and tyre radius. */
   uHubs: { value: THREE.Vector4 };
-  /** 1 when there is no cabin to look into, so the windows are kept dark. */
-  uDark: { value: number };
 }
 
 export function carUniforms(): CarUniforms {
@@ -40,7 +38,6 @@ export function carUniforms(): CarUniforms {
     uGrime: { value: new THREE.Vector4() },
     uToWorld: { value: new THREE.Matrix4() },
     uHubs: { value: new THREE.Vector4(0.36, 1.4, -1.4, 0.36) },
-    uDark: { value: 0 },
   };
 }
 
@@ -125,7 +122,9 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       uniform vec2 uLamps;
       uniform float uOpen;
       float cRough, cMetal, cCoat, cAo, cFlake;
-      bool is(int k) { return vSurf.x == k; }`,
+      bool is(int k) { return vSurf.x == k; }
+      // Light guides behind the red lenses, blurred out with distance.
+      float ribs(float y) { return mix(1.0, 0.25 + 1.5 * smoothstep(0.25, 0.4, abs(fract(y * 42.0) - 0.5)), clamp(1.4 - fwidth(y) * 90.0, 0.0, 1.0)); }`,
     color: /* glsl */ `
       cRough = 0.5; cMetal = 0.0; cCoat = 0.0; cAo = mix(vAo, max(vAo, 0.55), uOpen); cFlake = 0.0;
       vec3 cc = mix(vec3(0.012), vec3(0.03), uOpen);
@@ -153,14 +152,14 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       else if (is(${SURF.mirror})) { cc = vec3(0.85); cRough = 0.02; cMetal = 1.0; }
       else if (is(${SURF.white})) { cc = vec3(0.68, 0.68, 0.65); }
       else if (is(${SURF.head})) { cc = vec3(0.75, 0.8, 0.85); cRough = 0.08; cMetal = 0.2; cCoat = 1.0; }
-      else if (is(${SURF.tail})) { cc = vec3(0.2, 0.004, 0.006); cRough = 0.12; cCoat = 1.0; }
+      else if (is(${SURF.tail})) { cc = vec3(0.2, 0.004, 0.006) * ribs(vObj.y); cRough = 0.12; cCoat = 1.0; }
       else if (is(${SURF.signal})) { cc = vec3(0.45, 0.1, 0.008); cRough = 0.12; cCoat = 1.0; }
       else if (is(${SURF.tyre})) {
         cc = vec3(0.011); cRough = 0.88;
         float r = length(vObj.yz), a = atan(vObj.y, vObj.z);
         // Tread blocks across the running surface, moulded rings on the wall.
         float groove = step(0.8, fract(abs(vObj.x) * 26.0)) + step(0.72, fract(a * 11.5 + abs(vObj.x) * 7.0)) * step(0.045, abs(vObj.x));
-        float run = smoothstep(0.93, 0.96, r / 0.39) * step(abs(vObj.x), 0.125);
+        float run = smoothstep(0.93, 0.96, r / uHubs.w) * step(abs(vObj.x), 0.125);
         cc *= 1.0 - 0.75 * clamp(groove, 0.0, 1.0) * run;
         cc *= 1.0 + 0.5 * (1.0 - run) * step(0.8, fract(r * 70.0));
       }
@@ -216,7 +215,7 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       }
       float whole = 1.0 - step(0.5, uZone[vSurf.y]);
       if (is(${SURF.head})) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * uLamps.x * whole;
-      else if (is(${SURF.tail})) totalEmissiveRadiance += vec3(1.0, 0.012, 0.006) * uLamps.y * whole;
+      else if (is(${SURF.tail})) totalEmissiveRadiance += vec3(1.0, 0.012, 0.006) * uLamps.y * whole * ribs(vObj.y);
       else if (vSurf.y == ${ZONES.indexOf('screen')} && uNight > 0.2) totalEmissiveRadiance += vec3(0.05, 0.16, 0.24) * step(0.55, hash2(floor(vObj.xy * vec2(60.0, 90.0))));`,
   });
 }
@@ -231,7 +230,6 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
     vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
-      uniform float uDark;
       float gWeb, gWet;
       // Cracks run out from the blow and are joined by rings.
       float web(vec3 p, vec3 c) {
@@ -253,7 +251,7 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       gWeb = state > 0.5 ? web(vObj, uCrack[vSurf.y]) : 0.0;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.68, 0.7), gWeb);
       float facing = abs(dot(normalize(vViewPosition), normalize(vNormal)));
-      diffuseColor.a = max(mix(mix(0.88, 0.42, uDark < 0.5 ? 1.0 : 0.0), 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);
+      diffuseColor.a = max(mix(vSurf.y == ${ZONES.indexOf('headL')} || vSurf.y == ${ZONES.indexOf('headR')} ? 0.06 : 0.42, 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);
       // Dirt film and snow on the panes; the wipers keep two arcs of the windscreen clear.
       float swept = 0.0;
       if (vSurf.y == 1) {

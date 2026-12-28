@@ -78,8 +78,8 @@ export class CameraRig {
       fov = (portrait ? 70 : 56) + clamp(speed / 70, 0, 1) * 17;
     } else {
       const hood = this.mode === 1;
-      const f = hood ? body.belt.z1 - 0.2 : body.length / 2 + 0.12;
-      const y = hood ? body.belt.y + 0.36 : 0.62;
+      const f = hood ? body.cowl.z - 0.2 : body.length / 2 + 0.12;
+      const y = hood ? body.cowl.y + 0.36 : 0.62;
       const base = groundAt(v.x, v.z) + y;
       cam.position.set(v.x + s * f, base + climb * f + v.heave, v.z + c * f);
       this.look.set(v.x + s * 40, base + climb * 40 - 1.2 + v.pitch * -20, v.z + c * 40);

@@ -270,7 +270,7 @@ export class GameAudio {
     const src = this.bank.source(ctx, kind[long ? 1 : 0]);
     if (!src) return;
     const h: Honk = {
-      car, src, rate: (0.92 + ((car.phase * 31) % 1) * 0.18) * (car.model === 'van' ? 0.82 : 1),
+      car, src, rate: (0.92 + ((car.phase * 31) % 1) * 0.18) * (car.model === 'camper' ? 0.82 : 1),
       gain: ctx.createGain(), pan: ctx.createStereoPanner(), filter: ctx.createBiquadFilter(),
     };
     h.filter.type = 'lowpass';

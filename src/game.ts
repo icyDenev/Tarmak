@@ -15,8 +15,8 @@ import { NO_REFLECT } from './engine/reflection';
 import { makeConeMesh, setCone } from './engine/volumetrics';
 import { Session } from './gameplay/session';
 import { makeRng, pick } from './util';
-import { getCarModel, PARTS } from './vehicles/carFormat';
-import { Fleet } from './vehicles/fleet';
+import { getCarModel, getStreetModels, PARTS } from './vehicles/carFormat';
+import { Fleet, randomModel } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
 import { Weathering } from './vehicles/weathering';
@@ -97,9 +97,9 @@ export class Game {
     g.scene.add(g.city.group);
     progress(0.7, 'Parking the traffic');
     await nextFrame();
-    const model = await getCarModel(car);
+    const [model, street] = await Promise.all([getCarModel(car), getStreetModels()]);
     g.session = new Session(g.city, cityConfig, car, model, mode, q);
-    g.fleet = new Fleet();
+    g.fleet = new Fleet(street);
     g.playerCar = new PlayerCar(car, model, color);
     g.marks = new TyreMarks();
     g.particles = new Particles();
@@ -115,7 +115,7 @@ export class Game {
     for (const p of g.city.parked) {
       const taxi = rng() < cityConfig.taxiShare * 0.25;
       const r = rng();
-      p.model = taxi ? 'taxi' : r < 0.56 ? 'sedan' : r < 0.92 ? 'suv' : 'van';
+      p.model = taxi ? 'taxi' : randomModel(r, true);
       p.color = taxi ? new THREE.Color(cityConfig.taxi) : pick(rng, PARKED_COLORS);
     }
     g.shadowSize = q.shadow;

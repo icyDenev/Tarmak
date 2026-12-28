@@ -70,7 +70,6 @@ export class PlayerCar {
 
   constructor(readonly config: CarConfig, readonly model: CarModel, color: string) {
     const u = this.uniforms;
-    u.uDark.value = model.interior ? 0 : 1;
     u.uToWorld.value = this.body.matrixWorld;
     u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
     this.paint = makeCarMaterial(u);
