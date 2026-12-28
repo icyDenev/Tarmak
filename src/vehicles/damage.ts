@@ -1,32 +1,20 @@
 import * as THREE from 'three';
-import { clamp, smoothstep } from '../util';
-import type { CollisionWorld } from '../world/collision';
-import { floorAt } from '../world/floor';
+import { clamp } from '../util';
 import { PARTS, ZONES, type CarModel, type PartId, type ZoneId } from './carFormat';
+import { Crumple } from './crumple';
+import type { RigidBody } from '../world/loose';
+import type { Handicap } from './physics';
 
-export type HitKind = 'post' | 'wall' | 'car';
-
-/** One blow, in the car's own space. */
-export interface Dent {
-  /** Where the obstacle first met the car's outline. */
-  p: THREE.Vector3;
-  /** Unit direction of the push, into the car. */
-  n: THREE.Vector3;
-  /** How far the skin is driven in at the centre, in metres. */
-  depth: number;
-  /** Half-width of the dent, in metres. Poles are narrow, walls are wide. */
-  radius: number;
-  seed: number;
-}
+export type { HitKind } from './crash';
 
 export type PartState = 'fixed' | 'loose' | 'gone';
-type HingeKind = 'up' | 'door' | 'sag' | 'none';
+type HingeKind = 'up' | 'door' | 'sag' | 'hang';
 
 export interface Panel {
   id: PartId;
   state: PartState;
   hurt: number;
-  /** Damage at which it comes loose, and at which it tears off. */
+  /** Shift of the metal, in metres, at which it comes loose, and at which it tears off. */
   loosen: number;
   tear: number;
   hinge: HingeKind;
@@ -35,228 +23,268 @@ export interface Panel {
   angle: number;
   spin: number;
   max: number;
-  body: RigidPanel | null;
+  body: RigidBody | null;
+  /** Some points of the panel, for its size and shape once it is off. */
+  cloud: Float32Array;
 }
 
-const G = 9.81;
-
-/** A torn-off panel: a box that tumbles, slides and comes to rest. */
-export class RigidPanel {
-  readonly q = new THREE.Quaternion();
-  readonly w = new THREE.Vector3();
-  asleep = false;
-  private inv: THREE.Vector3;
-  private r = new THREE.Vector3();
-  private vp = new THREE.Vector3();
-  private j = new THREE.Vector3();
-  private t = new THREE.Vector3();
-  private dq = new THREE.Quaternion();
-  private qi = new THREE.Quaternion();
-  private still = 0;
-
-  constructor(readonly pos: THREE.Vector3, readonly half: THREE.Vector3, readonly v: THREE.Vector3) {
-    const h = half.clone().max(new THREE.Vector3(0.05, 0.05, 0.05));
-    // Inverse inertia of a solid box with unit mass.
-    this.inv = new THREE.Vector3(3 / (h.y * h.y + h.z * h.z), 3 / (h.x * h.x + h.z * h.z), 3 / (h.x * h.x + h.y * h.y));
-  }
-
-  /** World-space inverse inertia times a vector. */
-  private turn(v: THREE.Vector3) {
-    this.qi.copy(this.q).conjugate();
-    return v.applyQuaternion(this.qi).multiply(this.inv).applyQuaternion(this.q);
-  }
-
-  private push(j: THREE.Vector3, r: THREE.Vector3) {
-    this.v.add(j);
-    this.w.add(this.turn(this.t.copy(r).cross(j)));
-  }
-
-  step(dt: number, world?: CollisionWorld) {
-    if (this.asleep) return;
-    this.v.y -= G * dt;
-    // Sheet metal catches the air.
-    this.v.multiplyScalar(1 - Math.min(0.5, 0.012 * this.v.length() * dt * 3));
-    this.w.multiplyScalar(1 - 0.35 * dt);
-    if (this.w.lengthSq() > 900) this.w.setLength(30);
-    this.pos.addScaledVector(this.v, dt);
-    this.dq.set(this.w.x * dt * 0.5, this.w.y * dt * 0.5, this.w.z * dt * 0.5, 0).multiply(this.q);
-    this.q.set(this.q.x + this.dq.x, this.q.y + this.dq.y, this.q.z + this.dq.z, this.q.w + this.dq.w).normalize();
-
-    if (world && this.v.x * this.v.x + this.v.z * this.v.z > 0.5) {
-      const d = world.distance(this.pos.x, this.pos.z, 0.35);
-      if (d < 0.25) {
-        this.pos.x -= this.v.x * dt * 1.5;
-        this.pos.z -= this.v.z * dt * 1.5;
-        this.v.x *= -0.3;
-        this.v.z *= -0.3;
-      }
-    }
-
-    let touching = 0;
-    let deep = 0;
-    for (let c = 0; c < 8; c++) {
-      this.r.set(c & 1 ? this.half.x : -this.half.x, c & 2 ? this.half.y : -this.half.y, c & 4 ? this.half.z : -this.half.z).applyQuaternion(this.q);
-      const gap = this.pos.y + this.r.y - floorAt(this.pos.x + this.r.x, this.pos.z + this.r.z);
-      if (gap > 0) continue;
-      touching++;
-      deep = Math.max(deep, -gap);
-      this.vp.copy(this.w).cross(this.r).add(this.v);
-      if (this.vp.y >= 0) continue;
-      const k = (n: THREE.Vector3) => {
-        this.t.copy(this.r).cross(n);
-        const a = this.t.clone();
-        return 1 / (1 + a.dot(this.turn(this.t)));
-      };
-      const bounce = this.vp.y < -1.2 ? 0.28 : 0;
-      const jn = -(1 + bounce) * this.vp.y * k(UP);
-      const slide = Math.hypot(this.vp.x, this.vp.z);
-      this.push(this.j.set(0, jn, 0), this.r);
-      if (slide > 1e-3) {
-        const dir = new THREE.Vector3(this.vp.x / slide, 0, this.vp.z / slide);
-        const jt = Math.min(0.42 * jn, slide * k(dir));
-        this.push(this.j.copy(dir).multiplyScalar(-jt), this.r);
-      }
-    }
-    this.pos.y += deep * 0.6;
-    this.still = touching && this.v.lengthSq() < 0.05 && this.w.lengthSq() < 0.12 ? this.still + dt : 0;
-    if (this.still > 0.4) this.asleep = true;
-  }
-
-  /** A blow at `r` from the centre that would give a free point there the velocity `v`. */
-  strike(r: THREE.Vector3, v: THREE.Vector3) {
-    this.push(v, r);
-  }
-
-  /** Knocked by something that drives over it. */
-  kick(vx: number, vz: number) {
-    this.asleep = false;
-    this.still = 0;
-    this.v.set(vx * 0.75, 1 + Math.hypot(vx, vz) * 0.12, vz * 0.75);
-    this.w.set(vz * 0.35, (vx - vz) * 0.1, -vx * 0.35);
-  }
-}
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** [loosen, tear, hinge, how far it can swing]. Damage is measured in metres of crush. */
+/** [loosen, tear, hinge, how far it can swing]. */
 const RULES: Record<PartId, [number, number, HingeKind, number]> = {
-  body: [9, 9, 'none', 0], roof: [9, 9, 'none', 0],
-  hood: [0.2, 0.62, 'up', 0.95], hatch: [0.22, 0.7, 'up', 0.7],
-  bumperF: [0.13, 0.4, 'sag', 0.16], bumperR: [0.13, 0.4, 'sag', 0.16],
-  fenderFL: [0.24, 0.5, 'none', 0], fenderFR: [0.24, 0.5, 'none', 0], quarterL: [0.4, 0.85, 'none', 0], quarterR: [0.4, 0.85, 'none', 0],
-  doorL: [0.16, 0.5, 'door', 1.15], doorR: [0.16, 0.5, 'door', 1.15], mirrorL: [0.05, 0.07, 'none', 0], mirrorR: [0.05, 0.07, 'none', 0],
+  body: [9, 9, 'hang', 0], roof: [9, 9, 'hang', 0],
+  hood: [0.16, 0.62, 'up', 0.95], hatch: [0.18, 0.66, 'up', 0.7],
+  bumperF: [0.1, 0.3, 'sag', 0.24], bumperR: [0.1, 0.3, 'sag', 0.24],
+  fenderFL: [0.2, 0.46, 'hang', 0.1], fenderFR: [0.2, 0.46, 'hang', 0.1], quarterL: [0.4, 9, 'hang', 0.05], quarterR: [0.4, 9, 'hang', 0.05],
+  doorL: [0.15, 0.42, 'door', 1.15], doorR: [0.15, 0.42, 'door', 1.15], mirrorL: [0.04, 0.05, 'hang', 0], mirrorR: [0.04, 0.05, 'hang', 0],
 };
-/** Crush at which a pane or lamp cracks, and at which it falls out. Windscreens are laminated and stay in. */
+/** Shift of the metal around a pane or lamp at which it cracks, and at which it falls out. Windscreens are laminated and stay in. */
 const BRITTLE: Partial<Record<ZoneId, [number, number]>> = {
-  windshield: [0.1, 9], winL: [0.09, 0.1], winR: [0.09, 0.1], sideL: [0.09, 0.1], sideR: [0.09, 0.1], rear: [0.12, 0.13],
-  headL: [0.05, 9], headR: [0.05, 9], tailL: [0.05, 9], tailR: [0.05, 9],
+  windshield: [0.07, 9], winL: [0.08, 0.1], winR: [0.08, 0.1], sideL: [0.08, 0.1], sideR: [0.08, 0.1], rear: [0.08, 0.1],
+  headL: [0.05, 0.2], headR: [0.05, 0.2], tailL: [0.05, 0.2], tailR: [0.05, 0.2],
 };
 
-export type DamageEvent = { type: 'panel'; id: PartId } | { type: 'glass'; id: ZoneId; at: THREE.Vector3 } | { type: 'wheel'; index: number };
+export type Fault = 'radiator' | 'overheating' | 'engine' | 'suspension' | 'tyre' | 'wheel' | 'steering' | 'gearbox' | 'battery';
+export type DamageEvent =
+  | { type: 'panel'; id: PartId }
+  | { type: 'glass'; id: ZoneId; at: THREE.Vector3; out: boolean }
+  | { type: 'wheel'; index: number }
+  | { type: 'fault'; what: Fault };
 
-/** What a run has done to a car: dents, broken panes, loose and lost panels, bent wheels. */
+export interface WheelState {
+  /** How far the hub has been pushed out of place, in metres. */
+  hurt: number;
+  camber: number;
+  /** Radians the wheel points away from straight ahead, positive to the right. */
+  toe: number;
+  flat: boolean;
+  /** The suspension has collapsed: the wheel folds under the arch and drags. */
+  broken: boolean;
+  gone: boolean;
+  body: RigidBody | null;
+}
+const whole = (): WheelState => ({ hurt: 0, camber: 0, toe: 0, flat: false, broken: false, gone: false, body: null });
+
+const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+
+/** What a run has done to a car: folded metal, broken panes, loose and lost panels, and what fails underneath. */
 export class CarDamage {
+  readonly crumple: Crumple;
   readonly panels: Panel[];
   /** 0 whole, 1 cracked or dead, 2 gone. */
   readonly zones = new Float32Array(ZONES.length);
   readonly cracks = ZONES.map(() => new THREE.Vector3());
-  /** Camber of each bent wheel in radians, and whether it is still there. */
-  readonly wheels = [0, 1, 2, 3].map(() => ({ hurt: 0, camber: 0, gone: false }));
-  /** Dents not yet pressed into the mesh. */
-  readonly dents: Dent[] = [];
+  readonly wheels: WheelState[] = [0, 1, 2, 3].map(whole);
   readonly events: DamageEvent[] = [];
-  /** Total crush at the front, which is where the engine's cooling is. */
-  front = 0;
-  /** Bumped by a repair, so that views know to start again from the clean mesh. */
+  /** Health of what sits in the engine bay, 1 to 0. */
+  engine = 1;
+  radiator = 1;
+  gearbox = 1;
+  battery = 1;
+  /** Share of the coolant that is left, and its temperature in °C. */
+  coolant = 1;
+  heat = 88;
+  /** Bumped by a repair, so that views know to start again from the clean car. */
   version = 0;
-  private rest = 0;
-  private lastStrength = 0;
+  private rack = 0;
+  private known = new Set<Fault>();
+  private luck: number[];
+  private zoneLuck: number[];
+  private near: THREE.Vector3[];
 
   constructor(readonly model: CarModel, readonly hl: number, readonly hw: number, private rng: () => number = Math.random) {
+    this.crumple = new Crumple(model, hl, hw);
+    // No two welds are the same.
+    this.luck = PARTS.map(() => 0.8 + rng() * 0.5);
+    this.zoneLuck = ZONES.map(() => 0.8 + rng() * 0.6);
+    const clouds = this.clouds();
     this.panels = PARTS.map((id, i): Panel => {
       const { center: c, half: h } = model.parts[i];
       const [loosen, tear, hinge, max] = RULES[id];
       const left = c.x >= 0 ? 1 : -1;
-      // Bonnets are hinged at the windscreen, boots at the rear window, doors at their front edge.
+      // Bonnets are hinged at the windscreen, boots at the rear window, doors and wings at their front or rear edge.
       const pivot = hinge === 'up' ? new THREE.Vector3(0, c.y + h.y, id === 'hood' ? c.z - h.z : c.z + h.z)
         : hinge === 'door' ? new THREE.Vector3(c.x + left * h.x, c.y, c.z + h.z)
-          : new THREE.Vector3(c.x - h.x * 0.9, c.y + h.y * 0.5, c.z);
-      const axis = hinge === 'up' ? new THREE.Vector3(id === 'hood' ? -1 : 1, 0, 0) : hinge === 'door' ? new THREE.Vector3(0, left, 0) : new THREE.Vector3(0, 0, -1);
-      return { id, state: 'fixed', hurt: 0, loosen, tear, hinge, pivot, axis, angle: 0, spin: 0, max, body: null };
+          : hinge === 'hang' ? new THREE.Vector3(c.x, c.y + h.y * 0.6, c.z - h.z)
+            : new THREE.Vector3(c.x - h.x * 0.9, c.y + h.y * 0.5, c.z);
+      const axis = hinge === 'up' ? new THREE.Vector3(id === 'hood' ? -1 : 1, 0, 0) : hinge === 'door' ? new THREE.Vector3(0, left, 0)
+        : hinge === 'hang' ? new THREE.Vector3(0.6, left, 0).normalize() : new THREE.Vector3(0, 0, -1);
+      return { id, state: 'fixed', hurt: 0, loosen, tear, hinge, pivot, axis, angle: 0, spin: 0, max, body: null, cloud: clouds[i] };
     });
+    this.near = ZONES.map((_, i) => model.zones[i].center.clone());
   }
 
-  /** Nothing has happened yet. */
-  get clean() {
-    return this.version === 0 && this.front === 0 && this.lastStrength === 0;
+  /** Up to 90 vertices of every panel. */
+  private clouds() {
+    const pos = this.model.body.getAttribute('position'), info = this.model.body.getAttribute('aInfo');
+    const count = PARTS.map(() => 0);
+    for (let i = 0; i < pos.count; i++) count[info.getX(i)]++;
+    const step = count.map((n) => Math.max(1, Math.floor(n / 90)));
+    const out: number[][] = PARTS.map(() => []);
+    const seen = PARTS.map(() => 0);
+    for (let i = 0; i < pos.count; i++) {
+      const p = info.getX(i);
+      if (seen[p]++ % step[p] === 0) out[p].push(pos.getX(i), pos.getY(i), pos.getZ(i));
+    }
+    return out.map((o) => new Float32Array(o));
+  }
+
+  /** Shape of a panel as it is now: middle, half size and points around the middle. */
+  shape(i: number) {
+    const { cloud } = this.panels[i];
+    const pts = new Float32Array(cloud.length);
+    const lo = new THREE.Vector3(1e9, 1e9, 1e9), hi = new THREE.Vector3(-1e9, -1e9, -1e9);
+    for (let k = 0; k < cloud.length; k += 3) {
+      this.crumple.moved(a.set(cloud[k], cloud[k + 1], cloud[k + 2]), v);
+      pts.set([v.x, v.y, v.z], k);
+      lo.min(v);
+      hi.max(v);
+    }
+    const center = lo.clone().add(hi).multiplyScalar(0.5);
+    for (let k = 0; k < pts.length; k += 3) {
+      pts[k] -= center.x;
+      pts[k + 1] -= center.y;
+      pts[k + 2] -= center.z;
+    }
+    return { center, half: hi.sub(lo).multiplyScalar(0.5), points: pts };
   }
 
   /**
-   * Take a blow. `x`, `z` is the contact and `nx`, `nz` the push on the car, both in the car's own space;
-   * `speed` is the closing speed in m/s.
+   * Work out what fails once the bodywork has moved. `jerk` is the speed the car lost in this step in m/s,
+   * `strength` the closing speed at the contact.
    */
-  hit(x: number, z: number, nx: number, nz: number, speed: number, kind: HitKind) {
-    if (speed < 2.4) return;
-    // One crash touches for many steps; only the first contact, or a harder one, counts.
-    if (this.rest > 0 && speed < this.lastStrength * 1.15) return;
-    this.rest = 0.16;
-    this.lastStrength = speed;
-    const { hl, hw } = this;
-    // Slide the contact back out to the car's outline.
-    x = clamp(x, -hw, hw);
-    z = clamp(z, -hl, hl);
-    const tx = Math.abs(nx) > 1e-4 ? (nx > 0 ? x + hw : x - hw) / nx : Infinity;
-    const tz = Math.abs(nz) > 1e-4 ? (nz > 0 ? z + hl : z - hl) / nz : Infinity;
-    const t = Math.max(0, Math.min(tx, tz));
-    const square = Math.max(Math.abs(nx), Math.abs(nz));
-    const depth = clamp((speed - 2) * (kind === 'post' ? 0.034 : kind === 'wall' ? 0.026 : 0.021), 0.012, 0.46);
-    const dent: Dent = {
-      p: new THREE.Vector3(x - nx * t, 0.52, z - nz * t), n: new THREE.Vector3(nx, 0, nz), depth,
-      radius: kind === 'post' ? 0.24 + depth * 0.25 : kind === 'wall' ? 0.55 + 0.75 * smoothstep(0.85, 1, square) : 0.62, seed: this.rng() * 50,
-    };
-    this.dents.push(dent);
-    if (nz < -0.5) this.front += depth;
-
-    for (const p of this.panels) {
-      if (p.state === 'gone') continue;
-      const i = PARTS.indexOf(p.id);
-      const near = reach(dent, this.model.parts[i].center, this.model.parts[i].half);
-      if (near < 0.03) continue;
-      p.hurt += depth * near;
-      if (p.hurt > p.tear) this.tear(p);
-      else if (p.hurt > p.loosen && p.state === 'fixed') {
-        p.state = 'loose';
-        p.spin = p.hinge === 'up' ? 1.5 + speed * 0.12 : 1.2;
+  assess(strength: number, jerk: number) {
+    this.shake += jerk;
+    if (!this.crumple.touched) return;
+    const { crumple, model } = this;
+    this.panels.forEach((p, i) => {
+      if (p.state === 'gone' || !model.parts[i].half.x) return;
+      const { center: c, half: h } = model.parts[i];
+      let most = 0;
+      for (let k = 0; k < 8; k++) {
+        crumple.sample(c.x + (k > 5 ? 0 : h.x * (k % 2 ? 0.7 : -0.7)), c.y + (k === 4 || k === 5 ? h.y * 0.6 : 0), c.z + h.z * (k > 5 ? 0.8 - (k - 6) * 1.6 : k % 4 < 2 ? 0.8 : -0.8), v);
+        most = Math.max(most, v.length());
       }
-    }
-    for (const [i, id] of ZONES.entries()) {
+      p.hurt = Math.max(p.hurt, most);
+      if (p.hurt > p.tear * this.luck[i]) this.tear(p);
+      else if (p.hurt > p.loosen * this.luck[i] && p.state === 'fixed') {
+        p.state = 'loose';
+        p.spin = p.hinge === 'up' ? 1.2 + strength * 0.14 : p.hinge === 'door' ? 1 + strength * 0.06 : 0.8;
+      }
+    });
+    ZONES.forEach((id, i) => {
       const rule = BRITTLE[id];
-      const b = this.model.zones[i];
-      if (!rule || this.zones[i] > 1 || !b.half.x) continue;
-      // The whole shell rings, so glass breaks further from the blow than metal does.
-      const near = Math.max(reach(dent, b.center, b.half), id.startsWith('w') || id.startsWith('s') || id === 'rear' ? 0.32 : 0) * depth;
+      const z = model.zones[i];
+      if (!rule || this.zones[i] > 1 || !z.half.x) return;
+      crumple.sample(this.near[i].x, this.near[i].y, this.near[i].z, v);
+      const lamp = id.startsWith('head') || id.startsWith('tail');
+      // The whole shell rings, so glass breaks further from the blow than metal bends.
+      const most = v.length() + (lamp ? 0 : Math.max(0, this.shake - 6) * 0.0075);
       const was = this.zones[i];
-      this.zones[i] = Math.max(was, near > rule[1] ? 2 : near > rule[0] ? 1 : 0);
-      if (this.zones[i] === was) continue;
-      if (was === 0) this.cracks[i].set(clamp(dent.p.x, b.center.x - b.half.x * 0.7, b.center.x + b.half.x * 0.7), b.center.y - b.half.y * 0.3 * this.rng(), b.center.z);
-      this.events.push({ type: 'glass', id, at: b.center.clone() });
-    }
+      const k = this.zoneLuck[i];
+      this.zones[i] = Math.max(was, most > rule[1] * k ? 2 : most > rule[0] * k ? 1 : 0);
+      if (this.zones[i] === was) return;
+      if (was === 0) this.cracks[i].set(z.center.x + z.half.x * (this.rng() - 0.5), z.center.y - z.half.y * 0.3 * this.rng(), z.center.z);
+      this.events.push({ type: 'glass', id, at: z.center.clone(), out: this.zones[i] > 1 });
+    });
+    this.running();
+    this.engineBay();
+  }
+  /** Speed lost in the current crash. */
+  private shake = 0;
+
+  /** Hubs move with the metal they are bolted to. */
+  private running() {
     this.model.hubs.forEach((h, i) => {
       const w = this.wheels[i];
       if (w.gone) return;
-      const d = Math.hypot(h.x - dent.p.x, h.z - dent.p.z);
-      if (d > 0.85) return;
-      w.hurt += depth * (1 - d / 1.1);
-      w.camber = clamp((w.hurt - 0.08) * 0.8, 0, 0.3) * (h.x > 0 ? 1 : -1);
-      // At most one wheel comes off, so the car can always limp on.
-      if (w.hurt > 0.46 && !this.wheels.some((o) => o.gone)) {
-        w.gone = true;
-        this.events.push({ type: 'wheel', index: i });
+      const side = h.x > 0 ? 1 : -1, front = i < 2;
+      this.crumple.sample(h.x, h.y, h.z, v);
+      this.crumple.sample(h.x + side * 0.12, h.y, h.z + 0.3, a);
+      this.crumple.sample(h.x + side * 0.12, h.y, h.z - 0.3, b);
+      const hurt = Math.max(v.length(), (a.length() + b.length()) * 0.42);
+      if (hurt <= w.hurt + 0.004) return;
+      w.hurt = hurt;
+      // Pushed in at the front edge the wheel toes in; pushed in at the rear edge it splays.
+      w.toe = clamp((a.x - b.x) * -1.6 + (w.toe || (this.rng() - 0.5) * hurt * 0.5), -0.6, 0.6);
+      w.camber = clamp((hurt - 0.05) * 1.1, 0, 0.32) * side;
+      if (hurt > 0.1 && !w.flat) {
+        w.flat = true;
+        this.fail('tyre');
+      }
+      if (hurt > 0.17 && !w.broken) {
+        w.broken = true;
+        w.camber = side * (0.4 + this.rng() * 0.25);
+        w.toe += (this.rng() - 0.5) * 0.8;
+        if (front) this.rack += (this.rng() - 0.5) * 0.3;
+        this.fail('suspension');
+      }
+      if (hurt > 0.3 * this.luck[i]) this.lose(i);
+      if (front && hurt > 0.05) {
+        this.rack = clamp(this.rack + (v.x * 0.5 + (this.rng() - 0.5) * hurt * 0.3), -0.35, 0.35);
+        if (hurt > 0.12) this.fail('steering');
       }
     });
+  }
+
+  lose(i: number) {
+    const w = this.wheels[i];
+    if (w.gone) return;
+    w.gone = w.flat = w.broken = true;
+    this.events.push({ type: 'wheel', index: i });
+    this.fail('wheel');
+  }
+
+  /** Radiator, battery, engine and gearbox, from front to back. */
+  private engineBay() {
+    const { hl, crumple } = this;
+    let push = 0;
+    for (const x of [-0.45, 0, 0.45]) {
+      crumple.sample(x, 0.5, hl - 0.35, v);
+      push = Math.max(push, -v.z);
+    }
+    if (push > 0.13) {
+      const left = clamp(1 - (push - 0.13) / 0.16, 0, 1);
+      if (left < this.radiator) {
+        this.radiator = left;
+        this.fail('radiator');
+      }
+    }
+    crumple.sample(0.45, 0.7, hl - 0.55, a);
+    if (a.length() > 0.38) {
+      this.battery = 0;
+      this.fail('battery');
+    }
+    crumple.sample(0, 0.5, hl - 0.7, b);
+    const deep = -b.z;
+    // A blow that stops the car dead from town speed trips the fuel cut-off or tears the mounts.
+    if (deep > 0.1) this.engine = Math.min(this.engine, clamp(1 - (deep - 0.1) / 0.24, 0, 1));
+    if (this.shake > 19.5) this.engine = 0;
+    if (deep > 0.26) {
+      this.gearbox = Math.min(this.gearbox, 0.4);
+      this.fail('gearbox');
+    }
+    if (this.engine < 0.12) this.stall();
+  }
+
+  /** Something scraped along the underside. */
+  scrape(speed: number, mass: number) {
+    if (speed * mass < 260 || this.radiator < 0.2) return;
+    this.radiator = Math.min(this.radiator, 0.75);
+    this.fail('radiator');
+  }
+
+  private stall() {
+    this.engine = 0;
+    this.fail('engine');
+  }
+  private fail(what: Fault) {
+    if (this.known.has(what)) return;
+    this.known.add(what);
+    this.events.push({ type: 'fault', what });
   }
 
   private tear(p: Panel) {
     p.state = 'gone';
+    this.crumple.freeze(PARTS.indexOf(p.id));
     this.events.push({ type: 'panel', id: p.id });
     // Whatever hangs on the panel goes with it.
     if (p.id === 'doorL' || p.id === 'doorR') {
@@ -265,23 +293,66 @@ export class CarDamage {
     }
   }
 
+  /** Heat, leaks and wear. `load` is how hard the engine works, 0..1. Returns true when something changed for the driver. */
+  run(dt: number, load: number, speed: number): boolean {
+    this.shake *= Math.exp(-dt * 4);
+    let changed = false;
+    if (this.engine > 0) {
+      if (this.radiator < 1) this.coolant = Math.max(0, this.coolant - (dt * (1.05 - this.radiator)) / 22);
+      const cooling = this.coolant * this.radiator * (0.4 + Math.min(1, speed / 20) * 0.6);
+      const want = 88 + Math.max(0, 0.55 - cooling) * (70 + load * 90);
+      this.heat += clamp(want - this.heat, -3 * dt, (1.2 + load * 3.2) * dt);
+      if (this.heat > 118) this.fail('overheating');
+      if (this.heat > 128) {
+        const before = this.engine;
+        this.engine -= dt * 0.03 * (0.4 + load);
+        if (Math.floor(before * 20) !== Math.floor(this.engine * 20)) changed = true;
+        if (this.engine < 0.12) {
+          this.stall();
+          changed = true;
+        }
+      }
+    }
+    // A wheel that hangs by a thread comes off after a while at speed.
+    this.wheels.forEach((w, i) => {
+      if (w.broken && !w.gone && speed > 9) {
+        w.hurt += dt * speed * 0.0012;
+        if (w.hurt > 0.42) {
+          this.lose(i);
+          changed = true;
+        }
+      }
+    });
+    return changed;
+  }
+
   /** Swing loose panels. `along` and `across` are the car's accelerations in m/s², across positive to its left. */
   update(dt: number, speed: number, along: number, across: number) {
-    this.rest = Math.max(0, this.rest - dt);
     for (const p of this.panels) {
-      if (p.state !== 'loose' || p.hinge === 'none') continue;
+      if (p.state !== 'loose' || !p.max) continue;
       let push: number;
       if (p.hinge === 'up') {
         // Wind lifts a bonnet from its front edge and presses a boot lid shut.
         const wind = p.id === 'hood' ? speed * speed * 0.012 : speed * speed * -0.004;
         push = wind + Math.sin(p.angle * 40 + speed) * Math.min(3, speed * 0.1) - 7 * Math.cos(p.angle) - along * 0.4;
-        if (p.id === 'hood' && speed > 38 && p.angle > 0.8) this.tear(p);
+        if (p.id === 'hood' && speed > 34 && p.angle > 0.8) this.tear(p);
       } else if (p.hinge === 'door') push = -across * (p.id === 'doorL' ? 1 : -1) * 0.9 + along * 0.8 - speed * 0.35 * p.angle;
-      else push = (p.max - p.angle) * 60 + Math.sin(speed * 3 + p.angle * 90) * Math.min(6, speed * 0.3);
+      else {
+        push = (p.max * 0.8 - p.angle) * 60 + Math.sin(speed * 3 + p.angle * 90) * Math.min(6, speed * 0.3);
+        // A bumper that drags on the road is worn off its last clips.
+        if (p.hinge === 'sag') {
+          p.hurt += dt * speed * 0.0006;
+          if (p.hurt > p.tear * this.luck[PARTS.indexOf(p.id)]) {
+            this.tear(p);
+            continue;
+          }
+        }
+      }
       p.spin += push * dt;
       p.spin *= 1 - Math.min(0.5, 1.6 * dt);
       p.angle += p.spin * dt;
-      const lo = p.hinge === 'up' ? 0.05 : p.hinge === 'door' ? 0.03 : 0;
+      // A bent panel no longer shuts.
+      const lo = p.hinge === 'up' ? 0.05 + p.hurt * 0.4 : p.hinge === 'door' ? 0.03 + p.hurt * 0.3 : 0;
       if (p.angle < lo || p.angle > p.max) {
         p.angle = clamp(p.angle, lo, p.max);
         p.spin *= -0.25;
@@ -289,107 +360,40 @@ export class CarDamage {
     }
   }
 
-  /** How the damage drives: a pull to one side (-1..1 of steering) and a share of the power. */
-  handling() {
-    let pull = 0;
-    let drag = 0;
+  handling(): Handicap {
+    let pull = this.rack, drag = 0, grip = 1, lock = 1, driven = 1;
     this.wheels.forEach((w, i) => {
-      const front = i < 2 ? 1 : 0.4;
-      const bent = w.gone ? 0.2 : Math.abs(w.camber) * 0.35;
-      pull += (i % 2 ? 1 : -1) * bent * front;
-      drag += w.gone ? 0.22 : Math.abs(w.camber) * 0.25;
+      const side = i % 2 ? 1 : -1;
+      const d = w.gone ? 1.9 : w.broken ? 1.5 : w.flat ? 0.45 : Math.abs(w.toe) * 1.5;
+      drag += d;
+      // A corner that drags turns the car towards itself.
+      pull += side * d * 0.09 + (i < 2 && !w.gone ? w.toe * 0.45 : 0);
+      grip -= w.gone ? 0.17 : w.broken ? 0.14 : w.flat ? 0.08 : 0;
+      if (i < 2) lock -= w.gone || w.broken ? 0.32 : w.flat ? 0.1 : 0;
+      // An open differential spins the wheel that carries nothing.
+      if (i > 1 && (w.gone || w.broken)) driven *= 0.45;
     });
-    return { pull: clamp(pull, -0.25, 0.25), power: clamp(1 - drag - Math.max(0, this.front - 0.5) * 0.2, 0.6, 1) };
+    const fade = this.heat > 118 ? 0.65 : 1;
+    const engine = this.engine <= 0 ? 0 : 0.25 + 0.75 * this.engine;
+    return { pull: clamp(pull, -0.6, 0.6), power: engine * fade * driven * (0.5 + 0.5 * this.gearbox), drag, grip, lock, dead: this.engine <= 0 };
+  }
+
+  /** How far each corner of the car has sunk, in metres. */
+  sunk(i: number) {
+    const w = this.wheels[i];
+    return w.gone ? 0.13 : w.broken ? 0.09 : w.flat ? 0.04 : 0;
   }
 
   repair() {
     this.version++;
-    this.front = 0;
-    this.dents.length = 0;
+    this.crumple.repair();
     this.events.length = 0;
+    this.known.clear();
     this.zones.fill(0);
-    for (const w of this.wheels) Object.assign(w, { hurt: 0, camber: 0, gone: false });
+    this.engine = this.radiator = this.gearbox = this.battery = this.coolant = 1;
+    this.heat = 88;
+    this.rack = this.shake = 0;
+    for (const w of this.wheels) Object.assign(w, whole());
     for (const p of this.panels) Object.assign(p, { state: 'fixed', hurt: 0, angle: 0, spin: 0, body: null });
   }
-}
-
-const q = new THREE.Vector3();
-/** 0..1, how much of a dent lands on a box. */
-function reach(d: Dent, c: THREE.Vector3, h: THREE.Vector3) {
-  q.copy(d.p).sub(c);
-  q.set(q.x - clamp(q.x, -h.x, h.x), (q.y - clamp(q.y, -h.y, h.y)) * 0.6, q.z - clamp(q.z, -h.z, h.z));
-  const s = Math.max(0, -q.dot(d.n));
-  const lat = Math.sqrt(Math.max(0, q.lengthSq() - s * s));
-  return Math.exp(-s / (0.18 + d.depth * 1.1)) * Math.exp(-((lat / (d.radius + 0.1)) ** 2));
-}
-
-// ---- pressing dents into a mesh -------------------------------------------------------------------
-
-/** Cheap smooth noise in -1..1, good enough for creases. */
-const crease = (x: number, y: number, z: number, s: number) =>
-  Math.sin(x * 9.1 + s + 1.7 * Math.sin(z * 6.3 + s * 1.3)) * 0.5 + Math.sin(y * 13.7 - z * 8.9 + s * 2.1 + 1.3 * Math.sin(x * 11.3)) * 0.35 + Math.sin((x + y - z) * 23.1 + s * 3.3) * 0.15;
-
-/** How far a dent moves a point along its push (`out[0]`) and up (`out[1]`). */
-function press(d: Dent, x: number, y: number, z: number, out: Float64Array) {
-  const dx = x - d.p.x, dy = y - d.p.y, dz = z - d.p.z;
-  const s = dx * d.n.x + dz * d.n.z;
-  const lx = dx * -d.n.z + dz * d.n.x;
-  const lat = (lx * lx) / (d.radius * d.radius) + (dy * dy) / 0.55;
-  if (lat > 5 || s > 1.9) {
-    out[0] = out[1] = 0;
-    return;
-  }
-  const w = Math.exp(-lat) * d.depth;
-  // The outside moves the full depth; behind it the structure folds up less and less.
-  const deep = Math.exp(-Math.max(0, s) / (0.16 + d.depth * 1.5));
-  const c = crease(x, y, z, d.seed);
-  const fold = w * deep;
-  out[0] = fold * (0.92 + 0.3 * c);
-  // Folding metal has to go somewhere: it buckles up and down behind the front edge.
-  out[1] = w * 0.3 * crease(z * 1.3, x * 0.8, y, d.seed + 9) * Math.exp(-(((s - 0.35) / 0.4) ** 2));
-}
-
-const a = new Float64Array(2), bx = new Float64Array(2), by = new Float64Array(2), bz = new Float64Array(2);
-const EPS = 0.012;
-export const MAX_CRUSH = 0.55;
-
-/**
- * Apply a dent to vertices `from`..`to`. `wear` (0..255) records where paint has cracked off.
- * Normals follow the surface through the gradient of the displacement. Returns true if anything moved.
- */
-export function pressDent(d: Dent, pos: Float32Array, nor: Float32Array, rest: Float32Array, info: Uint8Array, wear: Uint8Array, from: number, to: number): boolean {
-  let moved = false;
-  for (let i = from; i < to; i++) {
-    const k = i * 3;
-    const x = pos[k], y = pos[k + 1], z = pos[k + 2];
-    press(d, x, y, z, a);
-    if (Math.abs(a[0]) < 0.0008 && Math.abs(a[1]) < 0.0008) continue;
-    // The cabin is a rigid cell: seats and pillars give far less than the panels around them.
-    const surf = info[i * 4 + 1];
-    const stiff = surf === 13 || surf === 14 ? 0.2 : info[i * 4] === 0 && y > 0.75 ? 0.45 : 1;
-    const nx = pos[k] + d.n.x * a[0] * stiff, ny = Math.max(0.05, y + a[1] * stiff), nz = z + d.n.z * a[0] * stiff;
-    const ox = nx - rest[k], oy = ny - rest[k + 1], oz = nz - rest[k + 2];
-    const far = Math.hypot(ox, oy, oz);
-    const cut = far > MAX_CRUSH ? MAX_CRUSH / far : 1;
-    pos[k] = rest[k] + ox * cut;
-    pos[k + 1] = rest[k + 1] + oy * cut;
-    pos[k + 2] = rest[k + 2] + oz * cut;
-    press(d, x + EPS, y, z, bx);
-    press(d, x, y + EPS, z, by);
-    press(d, x, y, z + EPS, bz);
-    // n' = n - (grad f)^T n, the first-order inverse transpose, limited so creases stay believable.
-    const g = (stiff * cut) / EPS;
-    const u = nor[k] * d.n.x + nor[k + 2] * d.n.z, v = nor[k + 1];
-    const lim = (t: number) => clamp(t, -1.1, 1.1);
-    const mx = nor[k] - lim(((bx[0] - a[0]) * u + (bx[1] - a[1]) * v) * g);
-    const my = nor[k + 1] - lim(((by[0] - a[0]) * u + (by[1] - a[1]) * v) * g);
-    const mz = nor[k + 2] - lim(((bz[0] - a[0]) * u + (bz[1] - a[1]) * v) * g);
-    const l = Math.hypot(mx, my, mz) || 1;
-    nor[k] = mx / l;
-    nor[k + 1] = my / l;
-    nor[k + 2] = mz / l;
-    wear[i] = Math.min(255, wear[i] + Math.max(0, Math.abs(a[0]) - 0.015) * stiff * 620);
-    moved = true;
-  }
-  return moved;
 }

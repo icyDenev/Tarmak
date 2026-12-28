@@ -192,11 +192,11 @@ export class GameAudio {
       const gains = layerGains(e.layers.map((l) => l.rpm), v.rpm);
       e.layers.forEach((l, i) => {
         set(l.gain.gain, gains[i], 0.03);
-        set(l.src.playbackRate, v.rpm / l.rpm, 0.02);
+        set(l.src.playbackRate, Math.max(0.05, v.rpm / l.rpm), 0.02);
       });
       set(e.filter.frequency, 900 + e.sound.open * 1800 + rev * 2500 + load * (2500 + e.sound.open * 5000), 0.05);
       set(e.drive.gain, 0.8 + load * 1.4, 0.05);
-      set(e.gain.gain, e.sound.level * (0.3 + rev * 0.28 + load * 0.2), 0.05);
+      set(e.gain.gain, e.sound.level * (0.3 + rev * 0.28 + load * 0.2) * clamp(v.rpm / 600, 0, 1), 0.05);
     }
     const speed = v.speed;
     if (this.skid) {

@@ -1,25 +1,17 @@
 import * as THREE from 'three';
 import type { InstanceField, Placement } from '../engine/instancing';
-import { RigidPanel } from '../vehicles/damage';
-import type { BrokenPost, CollisionWorld, PostKind } from './collision';
+import type { BrokenPost, CollisionWorld, PostKind, PostRule } from './collision';
+import { type LooseThings, RigidBody } from './loose';
+import { BrokenTrees, SNAP_AT } from './timber';
 
-export interface Rule {
-  /** Speed in m/s that breaks it, for a 1500 kg car. */
-  hold: number;
-  /** Speed the car loses when it does. */
-  cost: number;
-  /** The most crush it can do to a car, as a speed. Thin things give way before the bodywork does. */
-  bite: number;
-  radius: number;
-}
-export const POST_RULES: Record<PostKind, Rule> = {
-  lamp: { hold: 6.5, cost: 2.2, bite: 11, radius: 0.13 },
-  signal: { hold: 7, cost: 2.6, bite: 12, radius: 0.16 },
-  tree: { hold: 13, cost: 7.5, bite: 30, radius: 0.2 },
-  bollard: { hold: 4.5, cost: 0.9, bite: 6, radius: 0.09 },
-  hydrant: { hold: 3.5, cost: 1, bite: 6, radius: 0.16 },
-  bin: { hold: 0.6, cost: 0.25, bite: 3, radius: 0.27 },
-  bench: { hold: 1.2, cost: 0.6, bite: 4, radius: 0.35 },
+/** Strength in newtons, mass in kilograms, radius in metres. Trees are worked out one by one, from their trunks. */
+export const POST_RULES: Record<Exclude<PostKind, 'tree'>, PostRule> = {
+  lamp: { strength: 145e3, mass: 110, radius: 0.13 },
+  signal: { strength: 175e3, mass: 150, radius: 0.16 },
+  bollard: { strength: 105e3, mass: 22, radius: 0.09 },
+  hydrant: { strength: 80e3, mass: 70, radius: 0.16 },
+  bin: { strength: 3e3, mass: 24, radius: 0.27 },
+  bench: { strength: 11e3, mass: 48, radius: 0.35 },
 };
 
 /** Half extents of the box that stands in for each prop once it is loose. */
@@ -28,16 +20,25 @@ const SHAPE = (american: boolean): Record<Exclude<PostKind, 'tree'>, [number, nu
   hydrant: [0.16, 0.38, 0.16], bin: [0.29, 0.5, 0.29], bench: [0.85, 0.44, 0.26],
 });
 
-interface Loose {
+interface Moving {
+  body: RigidBody;
+  /** Middle of the body in the model's own units. */
+  middle: THREE.Vector3;
+  scale: THREE.Vector3;
+  show(pose: THREE.Matrix4): void;
+  pose: THREE.Matrix4;
+  resting: boolean;
+}
+/** Something still standing that was hit and swings. */
+interface Swaying {
   field: InstanceField;
   index: number;
-  item: Placement;
-  body?: RigidPanel;
-  /** Middle of the body in the prop's own units. */
-  middle: THREE.Vector3;
-  /** Trees hinge at the root instead of flying. */
-  fall?: { axis: THREE.Vector3; angle: number; rate: number; height: number };
-  scale: THREE.Vector3;
+  kind: PostKind;
+  axis: THREE.Vector3;
+  /** Angle now, its rate, and the angle it will stay at. */
+  angle: number;
+  rate: number;
+  bent: number;
 }
 export interface Snapped {
   kind: PostKind;
@@ -46,18 +47,28 @@ export interface Snapped {
   z: number;
   vx: number;
   vz: number;
+  /** False when it was only shaken. */
+  broken: boolean;
+  /** Middle height and radius of a tree's crown, in metres. */
+  crown?: { y: number; r: number };
 }
 
-/** Street furniture that has been knocked over, and everything still moving because of it. */
+const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** Street furniture and trees that have been hit, and everything still moving because of it. */
 export class Breakables {
+  readonly group = new THREE.Group();
   private owner = new Map<number, { field: InstanceField; index: number; kind: PostKind }>();
-  private active: Loose[] = [];
+  private moving: Moving[] = [];
+  private swaying: Swaying[] = [];
+  private timber = new Map<InstanceField, BrokenTrees>();
   private shape: ReturnType<typeof SHAPE>;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
   private p = new THREE.Vector3();
 
-  constructor(private world: CollisionWorld, american: boolean) {
+  constructor(private world: CollisionWorld, private loose: LooseThings, american: boolean) {
     this.shape = SHAPE(american);
   }
 
@@ -68,34 +79,102 @@ export class Breakables {
     });
   }
 
-  /** Start the fall of everything that was hit since the last call. */
+  /** Start the fall of everything that was broken since the last call. */
   collect(): Snapped[] {
     const out: Snapped[] = [];
     for (const hit of this.world.broken) {
       const o = this.owner.get(hit.id);
       if (!o) continue;
       const item = o.field.items[o.index];
-      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz });
-      this.active.push(this.topple(o.field, o.index, item, o.kind, hit));
+      item.down = true;
+      this.swaying = this.swaying.filter((s) => s.field !== o.field || s.index !== o.index);
+      const crown = o.kind === 'tree' ? this.fell(o.field, o.index, item, hit) : this.topple(o.field, o.index, item, o.kind, hit);
+      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz, broken: true, crown });
     }
     this.world.broken.length = 0;
     return out;
   }
 
-  private topple(field: InstanceField, index: number, item: Placement, kind: PostKind, hit: BrokenPost): Loose {
-    const scale = new THREE.Vector3(item.sx, item.sy, item.sx);
+  /** A post was hit and held. `nx`, `nz` is the way it was pushed. */
+  shake(id: number, nx: number, nz: number, speed: number): Snapped | null {
+    const o = this.owner.get(id);
+    if (!o || o.field.items[o.index].down) return null;
+    const item = o.field.items[o.index];
+    const { rule } = this.world.post(id);
+    // Thin things whip, thick trunks barely move. Metal stays bent.
+    const soft = Math.min(1, 1.6e5 / Math.max(3e4, rule?.strength === Infinity ? 1.2e6 : (rule?.strength ?? 1e6)));
+    const old = this.swaying.find((s) => s.field === o.field && s.index === o.index);
+    const s: Swaying = old ?? { field: o.field, index: o.index, kind: o.kind, axis: new THREE.Vector3(nz, 0, -nx), angle: 0, rate: 0, bent: item.lean ?? 0 };
+    s.rate += speed * 0.035 * soft;
+    if (rule && rule.strength !== Infinity) s.bent = Math.min(0.3, s.bent + speed * 0.006 * soft);
+    item.lean = s.bent;
+    if (!old) this.swaying.push(s);
+    return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, broken: false, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
+  }
+
+  private trees(field: InstanceField) {
+    let t = this.timber.get(field);
+    if (!t) {
+      t = new BrokenTrees(field.mesh.geometry, field.mesh.material as THREE.Material);
+      this.timber.set(field, t);
+      this.group.add(t.group);
+    }
+    return t;
+  }
+  private crownOf(field: InstanceField, item: Placement) {
+    const c = this.trees(field).crown;
+    return { y: c.y * item.sy, r: c.r * item.sx };
+  }
+
+  /** Snap a tree: the stump stays, the rest falls with the weight of its crown. */
+  private fell(field: InstanceField, index: number, item: Placement, hit: BrokenPost) {
+    const t = this.trees(field);
+    const slot = t.add(item);
+    item.pose = HIDDEN;
+    field.refresh(index);
+    const { sx, sy } = item;
+    const { crown } = t;
+    const r = Math.max(0.05, 0.17 * sx * (item.state ?? 1));
+    const foot = SNAP_AT * sy, tip = (crown.y + crown.h) * sy, cy = crown.y * sy;
+    // The heavy trunk pulls the middle below the crown.
+    const mid = foot + (cy - foot) * 0.72;
+    const pts: number[] = [];
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      pts.push(x * r, foot - mid, z * r);
+      // Outer twigs fold away; the boughs inside them carry the weight.
+      for (const [y, k] of [[-0.5, 0.42], [0.1, 0.55], [0.65, 0.36]]) pts.push((x * 0.92 + z * 0.38) * crown.r * sx * k, cy - mid + y * crown.h * sy, (z * 0.92 - x * 0.38) * crown.r * sx * k);
+    }
+    pts.push(0, tip - mid, 0);
+    const mass = this.world.post(item.post!).rule?.mass ?? 150;
+    const body = new RigidBody(new THREE.Vector3(item.x, item.y + mid, item.z), new THREE.Vector3(r, mid - foot, r), new THREE.Vector3(), mass, new Float32Array(pts), 0.035, 0.75, 0.04);
+    body.q.setFromAxisAngle(UP, item.yaw);
+    // The foot is knocked away from under the crown.
+    const speed = Math.hypot(hit.vx, hit.vz);
+    body.strike(new THREE.Vector3(0, foot - mid, 0), new THREE.Vector3(hit.vx * 0.75, 0.4 + speed * 0.03, hit.vz * 0.75));
+    body.leafy = true;
+    this.loose.add(body);
+    this.moving.push({ body, middle: new THREE.Vector3(0, mid / sy, 0), scale: new THREE.Vector3(sx, sy, sx), show: (m) => t.move(slot, m), pose: new THREE.Matrix4(), resting: false });
+    return { y: cy, r: crown.r * sx };
+  }
+
+  private topple(field: InstanceField, index: number, item: Placement, kind: Exclude<PostKind, 'tree'>, hit: BrokenPost) {
     const speed = Math.hypot(hit.vx, hit.vz) || 1;
-    const dx = hit.vx / speed, dz = hit.vz / speed;
-    item.pose = new THREE.Matrix4();
-    if (kind === 'tree') return { field, index, item, scale, middle: new THREE.Vector3(), fall: { axis: new THREE.Vector3(dz, 0, -dx), angle: 0.02, rate: 0.25 + speed * 0.025, height: 5.5 * item.sy } };
     const [hx, hy, hz] = this.shape[kind];
     const half = new THREE.Vector3(hx * item.sx, hy * item.sy, hz * item.sx);
-    const body = new RigidPanel(new THREE.Vector3(item.x, item.y + half.y + 0.03, item.z), half, new THREE.Vector3());
+    const rule = POST_RULES[kind];
+    const body = new RigidBody(new THREE.Vector3(item.x, item.y + half.y + 0.03, item.z), half, new THREE.Vector3(), rule.mass, undefined, 0.01, 0.5, kind === 'bin' ? 0.35 : 0.2);
     body.q.setFromAxisAngle(UP, item.yaw);
     // Struck at bumper height: tall poles are swept off their feet, low things fly ahead of the car.
-    const share = kind === 'lamp' || kind === 'signal' ? 0.3 : 0.95;
-    body.strike(new THREE.Vector3(0, 0.45 - half.y, 0), new THREE.Vector3(hit.vx * share, 0.5 + speed * (half.y < 1 ? 0.16 : 0.02), hit.vz * share));
-    return { field, index, item, scale, body, middle: new THREE.Vector3(0, half.y / item.sy, 0) };
+    const share = kind === 'lamp' || kind === 'signal' ? 0.9 : 0.95;
+    body.strike(new THREE.Vector3(0, 0.45 - half.y, 0), new THREE.Vector3(hit.vx * share, 0.5 + speed * (half.y < 1 ? 0.12 : 0.02), hit.vz * share));
+    this.follow(field, index, item, body, new THREE.Vector3(0, half.y / item.sy, 0));
+    return undefined;
+  }
+
+  private follow(field: InstanceField, index: number, item: Placement, body: RigidBody, middle: THREE.Vector3) {
+    item.pose = new THREE.Matrix4();
+    this.loose.add(body);
+    this.moving.push({ body, middle, scale: new THREE.Vector3(item.sx, item.sy, item.sx), show: () => field.refresh(index), pose: item.pose, resting: false });
   }
 
   /** Let something that hangs on a wall fall off it. */
@@ -103,45 +182,41 @@ export class Breakables {
     const item = field.items[index];
     const scale = new THREE.Vector3(item.sx, item.sy, item.sx);
     const q = new THREE.Quaternion().setFromAxisAngle(UP, item.yaw);
-    const body = new RigidPanel(middle.clone().multiply(scale).applyQuaternion(q).add(this.p.set(item.x, item.y, item.z)), half, new THREE.Vector3());
+    const body = new RigidBody(middle.clone().multiply(scale).applyQuaternion(q).add(this.p.set(item.x, item.y, item.z)), half, new THREE.Vector3(), 35 * half.x);
     body.q.copy(q);
     // One bracket lets go before the other.
     body.strike(new THREE.Vector3(half.x * 0.5, half.y, 0), velocity);
-    item.pose = new THREE.Matrix4();
-    this.active.push({ field, index, item, scale, body, middle });
+    this.follow(field, index, item, body, middle);
   }
 
   update(dt: number) {
-    if (!this.active.length || dt <= 0) return;
-    const n = Math.max(1, Math.ceil(dt * 90));
-    this.active = this.active.filter((o) => {
-      const pose = o.item.pose!;
-      let done: boolean;
-      if (o.fall) {
-        const f = o.fall;
-        // A falling rod, slowed as the crown pushes through the air, that settles on its branches.
-        f.rate += ((1.5 * 9.81) / f.height) * Math.sin(f.angle) * dt;
-        f.rate *= 1 - 0.35 * dt;
-        f.angle += f.rate * dt;
-        done = false;
-        if (f.angle > REST) {
-          f.angle = REST;
-          f.rate *= -0.22;
-          done = Math.abs(f.rate) < 0.08;
-        }
-        this.q.setFromAxisAngle(f.axis, f.angle).multiply(this.q2.setFromAxisAngle(UP, o.item.yaw));
-        pose.compose(this.p.set(o.item.x, o.item.y, o.item.z), this.q, o.scale);
-      } else {
-        const b = o.body!;
-        for (let i = 0; i < n && !b.asleep; i++) b.step(dt / n, this.world);
-        done = b.asleep;
-        pose.compose(b.pos, b.q, o.scale).multiply(this.m.makeTranslation(-o.middle.x, -o.middle.y, -o.middle.z));
+    for (const o of this.moving) {
+      // Whatever lies still can be hit again, and then it moves again.
+      if (o.body.asleep && o.resting) continue;
+      o.resting = o.body.asleep;
+      o.pose.compose(o.body.pos, o.body.q, o.scale).multiply(this.m.makeTranslation(-o.middle.x, -o.middle.y, -o.middle.z));
+      o.show(o.pose);
+    }
+    if (dt <= 0 || !this.swaying.length) return;
+    this.swaying = this.swaying.filter((s) => {
+      const item = s.field.items[s.index];
+      const stiff = s.kind === 'tree' ? 60 : 160;
+      const n = Math.max(1, Math.ceil(dt * 120));
+      for (let i = 0; i < n; i++) {
+        s.rate += (-(s.angle - s.bent) * stiff - s.rate * 2.6) * (dt / n);
+        s.angle += s.rate * (dt / n);
       }
-      o.field.refresh(o.index);
-      return !done;
+      item.pose ??= new THREE.Matrix4();
+      this.q.setFromAxisAngle(s.axis, s.angle).multiply(this.q2.setFromAxisAngle(UP, item.yaw));
+      item.pose.compose(this.p.set(item.x, item.y, item.z), this.q, new THREE.Vector3(item.sx, item.sy, item.sx));
+      s.field.refresh(s.index);
+      return Math.abs(s.rate) + Math.abs(s.angle - s.bent) > 0.002;
     });
   }
-  private q2 = new THREE.Quaternion();
+
+  dispose() {
+    for (const t of this.timber.values()) t.dispose();
+    this.group.removeFromParent();
+  }
 }
-const REST = 1.38;
 const UP = new THREE.Vector3(0, 1, 0);

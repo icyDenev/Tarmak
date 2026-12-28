@@ -4,7 +4,10 @@ import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type Q
 import { CameraRig } from './engine/cameraRig';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
 import { makeRain, Particles, TyreMarks } from './engine/effects';
+import { Breaches } from './engine/breach';
 import { WallScars } from './engine/scars';
+import { Scrap, type ScrapKind } from './engine/scrap';
+import { Smoke } from './engine/smoke';
 import { Spray, WaterSheets } from './engine/spray';
 import { Ripples, TraceField, TraceLog, traceUniforms } from './engine/traces';
 import { makeSnowfall, overcastGrade, withWeather } from './engine/weather';
@@ -20,11 +23,14 @@ import { Fleet, randomModel } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
 import { Weathering } from './vehicles/weathering';
+import type { Snapped } from './world/breakables';
 import { WheelWork } from './vehicles/wheelwork';
 import { City } from './world/city';
+import type { Hole } from './world/collision';
 import { SurfaceMap } from './world/surfaces';
 import { floorAt } from './world/floor';
 import { groundAt, groundNormal } from './world/terrain';
+import { Leaves } from './world/timber';
 import type { CityMap } from './world/osmLoader';
 import { makePropMaterial, part } from './world/propModels';
 
@@ -54,6 +60,10 @@ export class Game {
   private rotor: THREE.Mesh;
   private heliMat = makePropMaterial();
   private scars = new WallScars();
+  private breaches = new Breaches();
+  private scrap!: Scrap;
+  private smoke = new Smoke();
+  private leaves = new Leaves(floorAt);
   private spray!: Spray;
   private sheets = new WaterSheets();
   private traces: TraceField[] = [];
@@ -104,7 +114,10 @@ export class Game {
     g.marks = new TyreMarks();
     g.particles = new Particles();
     g.shards = new Shards();
-    g.scene.add(g.shards.mesh, g.scars.mesh, g.fleet.group, g.playerCar.root, g.marks.mesh, g.particles.points);
+    g.scrap = new Scrap(g.city.loose);
+    g.smoke.points.layers.set(NO_REFLECT);
+    for (const o of [g.scrap.group, g.leaves.mesh, g.breaches.mesh]) o.traverse((c) => c.layers.set(NO_REFLECT));
+    g.scene.add(g.scrap.group, g.smoke.points, g.leaves.mesh, g.breaches.mesh, g.shards.mesh, g.scars.mesh, g.fleet.group, g.playerCar.root, g.marks.mesh, g.particles.points);
     if (WEATHER[weather].rain) {
       g.rain = makeRain(q.rain);
       g.rain.layers.set(NO_REFLECT);
@@ -189,6 +202,13 @@ export class Game {
       if (e.type === 'impact') {
         this.rig.bump(e.strength);
         if (e.strength > 4 && !e.wall) this.particles.sparks(e.x, e.z, e.strength);
+        if (e.kind === 'post' && e.post >= 0) this.rustle(city.breakables.shake(e.post, -e.nx, -e.nz, e.strength), e.strength);
+        if (e.strength > 9) {
+          // Clips, brackets and bits of grille come off whatever was hit.
+          const y = 0.55 + floorAt(e.x, e.z), n = Math.min(7, e.strength * 0.35);
+          this.scrap.spray('trim', n, e.x, y, e.z, v.before[0] * 0.5 + e.nx * 2, v.before[1] * 0.5 + e.nz * 2, 6, 3, 0.35, 1);
+          this.scrap.spray('metal', n * 0.4, e.x, y, e.z, v.before[0] * 0.5, v.before[1] * 0.5, 5, 2.5, 0.5, 1);
+        }
         if (e.kind === 'car' && e.strength > 5) {
           this.shards.burst(e.x, 0.6 + floorAt(e.x, e.z), e.z, v.vx * 0.6, v.vz * 0.6, Math.min(16, e.strength), 'plastic');
           if (e.strength > 9) this.shards.burst(e.x, 0.8 + floorAt(e.x, e.z), e.z, v.vx * 0.6, v.vz * 0.6, 12, 'glass');
@@ -200,13 +220,15 @@ export class Game {
           city.dropSigns(e.x, e.z, nx, nz, e.strength);
           this.particles.dust(e.x, e.z, e.strength);
         }
-      }
+      } else if (e.type === 'breach') this.crumbleWall(e.hole, e.speed);
 
     this.scatter();
     this.dropStreetFurniture(dt);
-    this.playerCar.update(v, dt, night, session.damage, city.world);
+    this.playerCar.update(v, dt, night, session.damage, city.loose);
     this.weatherCar(dt);
     this.shards.update(dt);
+    this.breaches.update(city.world.holes);
+    this.failures(dt);
     this.rig.update(dt, real, v, car.body, city.world, session.busted.busted);
     const inside = this.rig.mode !== 0 && !session.busted.busted;
     this.playerCar.root.visible = !inside;
@@ -289,13 +311,26 @@ export class Game {
   private dropStreetFurniture(dt: number) {
     const { city, shards } = this;
     for (const s of city.breakThings(dt)) {
-      if (s.kind === 'tree') shards.burst(s.x, s.item.y + 3.6, s.z, s.vx * 0.2, s.vz * 0.2, 45, 'leaf');
+      if (s.kind === 'tree') {
+        this.rustle(s, Math.hypot(s.vx, s.vz) * 1.4);
+        const y = s.item.y + 0.5;
+        this.scrap.spray('splinter', 9, s.x, y, s.z, s.vx * 0.35, s.vz * 0.35, 4, 3.5, 0.5, 1.3);
+      }
       else if (s.kind === 'hydrant') this.work.burst(s.x, s.z);
       else if (s.kind === 'lamp' || s.kind === 'signal') {
         this.particles.sparks(s.x, s.z, 10);
         shards.burst(s.x, s.item.y + 0.6, s.z, s.vx * 0.5, s.vz * 0.5, 8, 'plastic');
       }
     }
+    // Crowns shed leaves when they land or are driven through.
+    for (const r of city.loose.rustled) {
+      const { pos, half, v } = r.body;
+      this.d.set(0, half.y * 0.45, 0).applyQuaternion(r.body.q).add(pos);
+      this.leaves.burst(this.d.x, this.d.y, this.d.z, 1.6, Math.min(34, r.speed * 4), v.x * 0.4, v.z * 0.4);
+    }
+    city.loose.rustled.length = 0;
+    this.scrap.update();
+    this.leaves.update(dt, this.session.player);
     for (const p of city.lightPatches) {
       const t = new THREE.CanvasTexture(p.canvas);
       t.flipY = false;
@@ -311,16 +346,89 @@ export class Game {
     const { damage, player: v } = this.session;
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
     for (const e of damage.events) {
+      if (e.type === 'fault') {
+        this.session.events.push(e);
+        continue;
+      }
       if (e.type === 'wheel') continue;
       const at = e.type === 'glass' ? e.at : damage.model.parts[PARTS.indexOf(e.id)].center;
       const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
       const y = groundAt(x, z) + at.y;
       if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
-      else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
-      else this.shards.burst(x, y, z, v.vx, v.vz, e.id.startsWith('tail') ? 10 : e.id.startsWith('head') ? 12 : 34, e.id.startsWith('tail') ? 'red' : 'glass');
+      else if (e.id.startsWith('head') || e.id.startsWith('tail')) {
+        const tail = e.id.startsWith('tail');
+        this.shards.burst(x, y, z, v.vx, v.vz, tail ? 10 : 12, tail ? 'red' : 'glass');
+        // The whole unit is knocked out of its mounts and bounces away.
+        if (e.out) this.scrap.add(tail ? 'taillamp' : 'lamp', x, y + 0.1, z, v.before[0] * 0.6 + (Math.random() - 0.5) * 4, 1.5 + Math.random() * 2, v.before[1] * 0.6 + (Math.random() - 0.5) * 4);
+      } else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
+      else this.shards.burst(x, y, z, v.vx, v.vz, 34, 'glass');
     }
     damage.events.length = 0;
   }
+
+  /** Leaves and twigs from a tree that was hit. */
+  private rustle(s: Snapped | null, strength: number) {
+    if (!s?.crown || strength < 3) return;
+    const { x, z, item, crown } = s;
+    const palm = this.cityConfig.tree === 'palm';
+    const y = item.y + crown.y;
+    this.leaves.burst(x, y, z, crown.r * 0.75, Math.min(palm ? 12 : 110, strength * 5), s.vx * 0.08, s.vz * 0.08, item.color);
+    for (let n = Math.min(5, Math.floor(strength / 4)); n > 0; n--) {
+      const a = Math.random() * 6.283, r = crown.r * (0.3 + Math.random() * 0.5);
+      this.scrap.add('branch', x + Math.cos(a) * r, y - crown.r * 0.3 * Math.random(), z + Math.sin(a) * r, Math.cos(a) * 1.2, 0, Math.sin(a) * 1.2, 0.7 + Math.random() * 0.8);
+    }
+  }
+
+  /** Bricks and plaster, or a shop window, come down around the hole. */
+  private crumbleWall(h: Hole, speed: number) {
+    const y = floorAt(h.x, h.z);
+    const { scrap } = this;
+    const along = () => (Math.random() - 0.5) * 2 * h.half;
+    const at = (o: number, lift: number, kind: ScrapKind, size: number, out: number) => scrap.add(kind, h.x + h.nz * o + h.nx * 0.25, y + lift, h.z - h.nx * o + h.nz * 0.25, h.nx * out + (Math.random() - 0.5) * 2, Math.random() * 1.2, h.nz * out + (Math.random() - 0.5) * 2, size);
+    if (h.shop) {
+      for (let n = 0; n < 20; n++) at(along(), 0.5 + Math.random() * h.height, 'pane', 0.3 + Math.random() * 0.55, 1 + Math.random() * 2.5);
+      for (let n = 0; n < 3; n++) this.shards.burst(h.x + h.nz * along(), y + 0.6 + n * 0.6, h.z - h.nx * along(), h.nx * 2, h.nz * 2, 40, 'glass');
+    } else {
+      for (let n = 0; n < Math.min(32, 12 + speed); n++) at(along(), 0.3 + Math.random() * h.height, 'brick', 0.8 + Math.random() * 0.5, 0.6 + Math.random() * 3);
+      for (let n = 0; n < 7; n++) at(along() * 0.8, h.height * (0.5 + Math.random() * 0.5), 'masonry', 0.6 + Math.random() * 0.6, 0.6 + Math.random() * 1.4);
+      this.shards.burst(h.x, y + 0.8, h.z, h.nx * 3, h.nz * 3, 50, 'rubble');
+    }
+    for (let n = 0; n < (h.shop ? 6 : 20); n++) this.smoke.puff(h.x + h.nz * along(), y + Math.random() * h.height, h.z - h.nx * along(), h.nx * (1 + Math.random() * 3), 0.6 + Math.random(), h.nz * (1 + Math.random() * 3), 2 + Math.random() * 2.5, 3.2, 0.42, 0.62);
+  }
+
+  /** Steam, smoke and sparks from what has failed on the player's car, and from wrecks. */
+  private failures(dt: number) {
+    const { player: v, damage: d, traffic, police } = this.session;
+    const { smoke } = this;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
+    const owe = (k: number, rate: number) => {
+      this.puffs[k] = Math.min(3, this.puffs[k] + rate * dt);
+      if (this.puffs[k] < 1) return false;
+      this.puffs[k]--;
+      return true;
+    };
+    const nose = v.hl - 0.55;
+    const leak = d.radiator < 1 && d.coolant > 0 ? 3 + (1 - d.radiator) * 9 : 0;
+    const boil = d.heat > 112 && d.engine > 0 ? 7 : 0;
+    const x = v.x + s * nose, z = v.z + c * nose, y = groundAt(x, z) + v.bonnet;
+    const r = () => Math.random() - 0.5;
+    if (owe(0, leak + boil)) smoke.puff(x + r(), y - 0.05, z + r(), v.vx * 0.75 + r(), 1.3 + Math.random(), v.vz * 0.75 + r(), 1.4 + Math.random() * 1.2, 1.9, 0.34, 0.9);
+    if (owe(1, d.engine < 0.45 ? (d.engine <= 0 ? 3.5 : 6) : 0)) smoke.puff(x + r() * 0.6, y - 0.05, z + r() * 0.6, v.vx * 0.75, 1 + Math.random(), v.vz * 0.75, 2 + Math.random() * 1.5, 2.2, 0.3, 0.13);
+    // Bare metal on the road.
+    if (v.speed > 3) d.wheels.forEach((w, i) => {
+      if (!w.broken || Math.random() > dt * 14) return;
+      const h = d.model.hubs[i];
+      this.particles.sparks(v.x + h.x * c + h.z * s, v.z - h.x * s + h.z * c, 1.5);
+    });
+    // Other cars with a crushed nose steam for a while as well.
+    for (const o of [...traffic.cars, ...police.units.map((u) => u.car)]) {
+      if (o.bruises[0] < 0.55 || Math.abs(o.x - v.x) + Math.abs(o.z - v.z) > 60 || Math.random() > dt * 4) continue;
+      const f = o.hl - 0.6, ox = o.x + Math.sin(o.yaw) * f, oz = o.z + Math.cos(o.yaw) * f;
+      smoke.puff(ox + r(), groundAt(ox, oz) + 0.9, oz + r(), o.vx * 0.7, 1.2, o.vz * 0.7, 2, 1.8, 0.28, 0.85);
+    }
+    smoke.update(dt, this.pipeline.renderer.domElement.height / (2 * Math.tan((this.pipeline.camera.fov * Math.PI) / 360)));
+  }
+  private puffs = [0, 0];
 
   private updatePoliceLights(time: number) {
     const { x, z } = this.session.player;
@@ -401,6 +509,10 @@ export class Game {
     this.particles.dispose();
     this.shards.dispose();
     this.scars.dispose();
+    this.breaches.dispose();
+    this.scrap.dispose();
+    this.smoke.dispose();
+    this.leaves.dispose();
     this.spray.dispose();
     this.sheets.dispose();
     for (const t of this.traces) t.dispose();

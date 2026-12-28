@@ -3,17 +3,23 @@ import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
 import { clamp } from '../util';
 import { Police } from '../vehicles/police';
 import type { CarModel } from '../vehicles/carFormat';
-import { CarDamage, type HitKind } from '../vehicles/damage';
+import { CrashSolver, type HitKind, type Impact } from '../vehicles/crash';
+import { CarDamage, type Fault } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
 import { bruise, type Bruises } from '../vehicles/bruises';
 import { Traffic, type TrafficCar } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { type Body, collideBodies, contact, obbDistance, type WallHit } from '../world/collision';
+import { type Body, collideBodies, contact, CRUSH_A, CRUSH_B, type Hole, NARROW, obbDistance, type WallHit } from '../world/collision';
+import type { Mover, Struck } from '../world/loose';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
 export type GameEvent =
-  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind; wall?: WallHit }
+  | { type: 'impact'; strength: number; x: number; z: number; kind: HitKind; nx: number; nz: number; post: number; wall?: WallHit }
+  /** A wall gave way. */
+  | { type: 'breach'; hole: Hole; speed: number }
+  /** Something under the bonnet or on the axles has failed. */
+  | { type: 'fault'; what: Fault }
   | { type: 'honk'; car: TrafficCar; long: boolean }
   | { type: 'heat'; level: HeatLevel }
   | { type: 'busted' };
@@ -31,6 +37,7 @@ const GREY = new Color('#8a9097');
 export class Session {
   readonly player: Vehicle;
   readonly damage: CarDamage;
+  private readonly crash: CrashSolver;
   readonly traffic: Traffic;
   readonly police: Police;
   readonly heat = new HeatMeter();
@@ -45,6 +52,9 @@ export class Session {
   constructor(readonly city: City, cfg: CityConfig, readonly car: CarConfig, model: CarModel, readonly mode: ModeId, q: QualityConfig) {
     this.player = new Vehicle({ ...car, wheelbase: car.body.wheelbase, length: car.body.length, width: car.body.width });
     this.damage = new CarDamage(model, car.body.length / 2, car.body.width / 2);
+    this.player.top = car.body.height;
+    this.player.bonnet = car.body.cowl.y;
+    this.crash = new CrashSolver(this.player, this.damage.crumple, city.world);
     this.traffic = new Traffic(city, cfg, q.traffic);
     this.police = new Police(city);
     this.placePlayer();
@@ -114,7 +124,8 @@ export class Session {
     traffic.update(dt, this.time, player, cops, wanted ? cops : []);
     for (const h of traffic.honks) this.events.push({ type: 'honk', ...h });
     traffic.honks.length = 0;
-    this.collide(cops);
+    this.collide(dt, cops);
+    this.meetLoose(dt, cops);
 
     if (wanted) {
       let near = Infinity;
@@ -132,13 +143,19 @@ export class Session {
     }
   }
 
-  private collide(cops: Vehicle[]) {
+  private collide(dt: number, cops: Vehicle[]) {
     const { player, city } = this;
-    const hit = city.world.resolve(player);
-    if (hit > 1.2) {
-      const l = city.world.last;
-      this.impact(hit, l.x, l.z, l.nx, l.nz, l.post ? 'post' : 'wall', l.wall);
+    const cars = this.traffic.cars;
+    this.crash.step(dt, [...cops, ...cars]);
+    const { impact, jerk, breaches, struck } = this.crash;
+    if (impact.strength > 1.2) {
+      this.report(impact);
+      this.damage.assess(impact.strength, jerk);
+      player.handicap = this.damage.handling();
     }
+    this.quiet = Math.max(0, this.quiet - dt);
+    for (const hole of breaches) this.events.push({ type: 'breach', hole, speed: Math.hypot(...player.before) });
+    if (this.damage.run(dt, player.throttle, player.speed)) player.handicap = this.damage.handling();
     for (const c of cops) {
       const v = city.world.resolve(c);
       if (v > 2) bruise(this.bruisesOf(c), c, city.world.last.x, city.world.last.z, v);
@@ -151,22 +168,12 @@ export class Session {
       this.traffic.adopt(p.model ?? 'hatch', p.color ?? GREY, p.x, p.z, p.yaw);
     }
     city.world.woken.length = 0;
-    const cars = this.traffic.cars;
-    for (const c of cops) {
-      const v = collideBodies(player, c);
-      if (v > 1) this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
-      bruise(this.bruisesOf(c), c, contact.x, contact.z, v);
-    }
     for (let i = 0; i < cops.length; i++) for (let j = i + 1; j < cops.length; j++) this.bump(cops[i], cops[j]);
     for (const t of cars) {
-      const v = collideBodies(player, t);
+      const v = struck.get(t) ?? 0;
       if (v > 0.4) {
         t.crashed = Math.max(0, t.crashed);
-        bruise(t.bruises, t, contact.x, contact.z, v);
-        if (v > 1) {
-          this.impact(v, contact.x, contact.z, -contact.nx, -contact.nz, 'car');
-          t.horn.crash(0.25 + t.phase * 0.5);
-        }
+        if (v > 1) t.horn.crash(0.25 + t.phase * 0.5);
         if (this.mode === 'wanted' && v > 5) this.heat.add(2);
       }
       for (const c of cops) if (this.bump(c, t) > 0.4) t.crashed = Math.max(0, t.crashed);
@@ -184,15 +191,50 @@ export class Session {
     return c instanceof Vehicle ? c.bruises : (c as TrafficCar).bruises;
   }
 
-  /** `nx`, `nz` is the direction the player was pushed. */
-  private impact(strength: number, x: number, z: number, nx: number, nz: number, kind: HitKind, wall: WallHit | null = null) {
-    const { player } = this;
-    player.jolt(clamp(strength, 0, 14));
-    this.events.push({ type: 'impact', strength, x, z, kind, wall: wall ?? undefined });
-    const s = Math.sin(player.yaw), c = Math.cos(player.yaw);
-    const dx = x - player.x, dz = z - player.z;
-    this.damage.hit(dx * c - dz * s, dx * s + dz * c, nx * c - nz * s, nx * s + nz * c, strength, kind);
-    player.handicap = this.damage.handling();
+  private quiet = 0;
+  private lastHit = 0;
+  /** Tell the rest of the game about a hit. One crash lasts for several steps but is reported once. */
+  private report(i: Impact) {
+    if (this.quiet > 0 && i.strength < this.lastHit * 1.25) return;
+    this.quiet = 0.2;
+    this.lastHit = i.strength;
+    this.player.jolt(clamp(i.strength, 0, 14));
+    this.events.push({ type: 'impact', strength: i.strength, x: i.x, z: i.z, nx: i.nx, nz: i.nz, kind: i.kind, post: i.post, wall: i.wall ?? undefined });
   }
 
+  /** Loose things meet the cars around the player, and hurt them in proportion to their weight. */
+  private meetLoose(dt: number, cops: Vehicle[]) {
+    const { player } = this;
+    const near: Mover[] = [player];
+    for (const c of [...cops, ...this.traffic.cars]) if (Math.abs(c.x - player.x) + Math.abs(c.z - player.z) < 70) near.push(c);
+    this.city.loose.step(dt, near, (c) => (c === player ? this.hurtPlayer : undefined));
+  }
+  private readonly hurtPlayer: Struck = (x, _y, z, nx, ny, nz, speed, mass) => {
+    const { player, damage } = this;
+    if (ny > 0.5) {
+      // Driven over: a jolt, and perhaps a torn sump.
+      player.jolt(Math.min(4, speed * Math.min(1, mass / 25) * 0.35));
+      damage.scrape(speed, mass);
+      player.handicap = damage.handling();
+      return;
+    }
+    const m = (mass * player.mass) / (mass + player.mass);
+    const energy = 0.5 * m * speed * speed;
+    if (energy < 900) return;
+    // How deep that much energy folds a narrow strip of the car.
+    const soft = ny < -0.5 ? 0.45 : 1;
+    const e = energy / (NARROW * soft);
+    const depth = Math.min(0.4, (Math.sqrt(CRUSH_A * CRUSH_A + 2 * CRUSH_B * e) - CRUSH_A) / CRUSH_B);
+    if (depth < 0.012) return;
+    const s = Math.sin(player.yaw), c = Math.cos(player.yaw);
+    const dx = x - player.x, dz = z - player.z;
+    const lx = clamp(dx * c - dz * s, -player.hw, player.hw), lz = clamp(dx * s + dz * c, -player.hl, player.hl);
+    const px = nx * c - nz * s, pz = nx * s + nz * c;
+    damage.crumple.press(lx, ny < -0.5 ? player.top : 0.6, lz, px, ny, pz, depth, 0.28);
+    damage.crumple.settle(px, ny, pz);
+    const strength = speed * Math.min(1, Math.sqrt(m / 400));
+    damage.assess(strength, 0);
+    player.handicap = damage.handling();
+    if (strength > 1.5) this.report({ strength, x, z, nx, nz, kind: 'post', wall: null, post: -1 });
+  };
 }

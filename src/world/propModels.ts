@@ -122,11 +122,13 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
     key: 'leaf',
     vertexMain: /* glsl */ `
       #ifdef USE_INSTANCING
+        // Trunk thickness of this one tree; higher up it blends into the branches.
+        if (length(position.xz) < 0.45) transformed.xz *= mix(iState, 1.0, smoothstep(1.8, 4.5, position.y));
         float sway = sin(uTimeV * 1.3 + instanceMatrix[3].x * 0.7 + position.y) * 0.012 * max(position.y - 2.0, 0.0);
         transformed.xz += sway;
         transformed *= reachFade();
       #endif`,
-    vertexPars: `uniform float uTimeV; attribute float iReach; ${REACH_GLSL}`,
+    vertexPars: `uniform float uTimeV; attribute float iReach, iState; ${REACH_GLSL}`,
     uniforms: leafTime,
     // Leaves scatter light: soften the terminator by pulling the normal upwards.
     normal: 'normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0) + (viewMatrix * vec4(0.0, 0.5, 0.0, 0.0)).xyz);',
