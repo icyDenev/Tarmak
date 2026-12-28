@@ -63,7 +63,7 @@ export class GarageUI {
         ' · ',
         h('a', { href: 'https://doi.org/10.5281/zenodo.18887460', target: '_blank', rel: 'noopener' }, 'Terrain: GEDTM30 © OpenGeoHub, CC BY 4.0'),
         ', USGS 3DEP · ',
-        h('a', { href: 'https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept', target: '_blank', rel: 'noopener' }, 'Vento: Car Concept © Darmstadt Graphics Group, CC BY 4.0, modified'),
+        'Cars based on models by Darmstadt Graphics Group, Martin Trafas, Karol Miklas and ItsDiyor, modified (credits in Settings)',
       ),
     );
     this.show('car');
