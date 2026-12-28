@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarBody } from '../config';
 import { clamp, lerp, smoothstep } from '../util';
 
@@ -324,8 +324,8 @@ export function buildCar(b: CarBody, detail: 0 | 1): CarParts {
   };
 }
 
-/** Body shapes for traffic, parked and police cars. */
-export const TRAFFIC_BODIES: Record<'sedan' | 'suv' | 'van' | 'interceptor', CarBody> = {
+/** Generated body shapes for traffic, parked and police cars. */
+export const TRAFFIC_BODIES: Record<'sedan' | 'suv' | 'van', CarBody> = {
   sedan: {
     length: 4.6, width: 1.84, height: 1.45, wheelbase: 2.75, wheelRadius: 0.33, ground: 0.2, spoiler: 'none', spokes: 5,
     profile: [[-1, 0.8, 0.86, 0.84], [-0.94, 0.92, 0.99, 0.94], [-0.6, 0.94, 1.02, 1], [0, 0.92, 0.98, 0.99], [0.45, 0.88, 0.98, 0.99], [0.85, 0.76, 0.86, 0.94], [1, 0.6, 0.66, 0.8]],
@@ -341,11 +341,6 @@ export const TRAFFIC_BODIES: Record<'sedan' | 'suv' | 'van' | 'interceptor', Car
     profile: [[-1, 1.25, 1.3, 0.95], [-0.97, 1.32, 1.36, 0.99], [-0.4, 1.32, 1.36, 1], [0.3, 1.28, 1.34, 1], [0.62, 1.18, 1.26, 0.99], [0.9, 0.98, 1.06, 0.93], [1, 0.76, 0.82, 0.84]],
     belt: { z0: -2.46, z1: 1.65, w: 0.93, y: 1.3 }, roof: { z0: -2.4, z1: 0.75, w: 0.84 },
   },
-  interceptor: {
-    length: 4.8, width: 1.93, height: 1.42, wheelbase: 2.9, wheelRadius: 0.36, ground: 0.19, spoiler: 'lip', spokes: 5,
-    profile: [[-1, 0.8, 0.86, 0.86], [-0.94, 0.93, 0.99, 0.95], [-0.6, 0.95, 1.02, 1], [0, 0.9, 0.97, 0.985], [0.45, 0.88, 0.98, 0.99], [0.85, 0.76, 0.84, 0.95], [1, 0.58, 0.64, 0.82]],
-    belt: { z0: -1.75, z1: 0.92, w: 0.8, y: 0.94 }, roof: { z0: -0.98, z1: 0.14, w: 0.6 },
-  },
 };
 
 const FLEET_COLORS: Record<Surf, string> = {
@@ -357,9 +352,9 @@ const FLEET_COLORS: Record<Surf, string> = {
  * One merged geometry for an instanced car. `aSurf` holds the surface code, and for wheels the
  * position of the axle so the shader can spin them.
  */
-export function fleetGeometry(body: CarBody, police: boolean, taxi: boolean): THREE.BufferGeometry {
-  const parts = buildCar(body, 0);
-  const s = parts.soup;
+export function fleetGeometry(body: CarBody, police: boolean, taxi: boolean, model?: { body: THREE.BufferGeometry; wheel: THREE.BufferGeometry; hubs: THREE.Vector3[] }): THREE.BufferGeometry {
+  const parts = model ? null : buildCar(body, 0);
+  const s = parts?.soup ?? new Soup();
   if (police) {
     const y = body.height + 0.02;
     const z = (body.roof.z0 + body.roof.z1) / 2 + 0.05;
@@ -386,12 +381,38 @@ export function fleetGeometry(body: CarBody, police: boolean, taxi: boolean): TH
     out.push(g);
   };
   for (const k of Object.keys(s.parts) as Surf[]) tag(s.merged(k)!, k);
-  parts.hubs.forEach((h, i) => {
-    for (const [g, surf] of [[parts.wheel.tyre, 'tyre'], [parts.wheel.rim, 'metal']] as const) {
+  const wheel: [THREE.BufferGeometry, Surf][] = model ? bySurface(model.wheel) : [[parts!.wheel.tyre, 'tyre'], [parts!.wheel.rim, 'metal']];
+  if (model) for (const [g, surf] of bySurface(model.body)) tag(g, surf);
+  (model ?? parts!).hubs.forEach((h, i) => {
+    for (const [g, surf] of wheel) {
       const c = g.clone();
       if (i % 2) c.rotateY(Math.PI);
       tag(c.translate(h.x, h.y, h.z), surf, h);
     }
   });
-  return mergeGeometries(out);
+  // Shared corners are worth finding: the modelled cars have ten times the triangles of the generated ones.
+  return mergeVertices(mergeGeometries(out), 1e-4);
+}
+
+/** Split a modelled car into one plain triangle soup per surface. */
+function bySurface(src: THREE.BufferGeometry): [THREE.BufferGeometry, Surf][] {
+  const flat = src.toNonIndexed();
+  const pos = flat.getAttribute('position').array, nor = flat.getAttribute('normal').array, info = flat.getAttribute('aInfo').array;
+  const names = Object.keys(SURF) as Surf[];
+  const at = new Map<number, { p: number[]; n: number[] }>();
+  for (let t = 0; t < pos.length / 9; t++) {
+    const code = info[t * 12];
+    let g = at.get(code);
+    if (!g) at.set(code, (g = { p: [], n: [] }));
+    for (let k = 0; k < 9; k++) {
+      g.p.push(pos[t * 9 + k]);
+      g.n.push(nor[t * 9 + k]);
+    }
+  }
+  return [...at].map(([code, { p, n }]) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+    return [g, names.find((k) => SURF[k] === code)!];
+  });
 }

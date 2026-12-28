@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import type { CarBody, CarConfig } from '../config';
 import { buildCar, SURF } from './carBuilder';
+import bulwarkUrl from './models/bulwark.glb?url';
+import nordaUrl from './models/norda.glb?url';
+import trafficUrl from './models/traffic.glb?url';
 import ventoUrl from './models/vento.glb?url';
 
-/** Panels that can come off. Keep these lists in step with scripts/cars/convert_concept.py. */
+/** Panels that can come off. Keep these lists in step with scripts/cars/carlib.py. */
 export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof'] as const;
 export type PartId = (typeof PARTS)[number];
 /** Panes and lamps that can break. */
@@ -62,17 +65,17 @@ function finish(m: Omit<CarModel, 'parts' | 'zones' | 'headlights'>): CarModel {
 
 // ---- modelled cars ------------------------------------------------------------------------------
 
-async function loadModel(url: string): Promise<CarModel> {
+async function openGlb(url: string) {
   const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import('three/examples/jsm/loaders/GLTFLoader.js'), import('three/examples/jsm/libs/meshopt_decoder.module.js')]);
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.loadAsync(url);
+  /** A mesh of the file as plain floats, because dents move the vertices later. */
   const geo = (name: string) => {
     const mesh = gltf.scene.getObjectByName(name) as THREE.Mesh;
     mesh.updateMatrixWorld();
     const src = mesh.geometry;
     const g = new THREE.BufferGeometry();
-    // Back to plain floats: dents move the vertices later.
     for (const k of ['position', 'normal']) {
       const a = src.getAttribute(k);
       const f = new Float32Array(a.count * 3);
@@ -87,7 +90,12 @@ async function loadModel(url: string): Promise<CarModel> {
     g.applyMatrix4(mesh.matrixWorld);
     return g;
   };
-  const hubs = (gltf.scene.userData.hubs as number[][]).map((h) => new THREE.Vector3(...h));
+  return { geo, hubs: gltf.scene.userData.hubs };
+}
+
+async function loadModel(url: string): Promise<CarModel> {
+  const { geo, hubs: at } = await openGlb(url);
+  const hubs = (at as number[][]).map((h) => new THREE.Vector3(...h));
   return finish({ body: geo('car'), glass: geo('glass'), wheel: geo('wheel'), caliper: geo('caliper'), hubs, interior: true });
 }
 
@@ -167,7 +175,7 @@ export function modelFromBody(b: CarBody): CarModel {
   });
 }
 
-const FILES: Record<string, string> = { vento: ventoUrl };
+const FILES: Record<string, string> = { norda: nordaUrl, bulwark: bulwarkUrl, vento: ventoUrl };
 const cache = new Map<string, Promise<CarModel>>();
 
 /** Models are kept for the whole visit; players and the garage copy what they change. */
@@ -179,4 +187,22 @@ export function getCarModel(cfg: CarConfig): Promise<CarModel> {
     cache.set(cfg.id, m);
   }
   return m;
+}
+
+/** Light versions of the modelled cars, for other drivers and the police: solid body with glass, and one wheel. */
+export interface StreetModel {
+  body: THREE.BufferGeometry;
+  wheel: THREE.BufferGeometry;
+  hubs: THREE.Vector3[];
+}
+export type StreetModels = Record<'norda' | 'bulwark', StreetModel>;
+let street: Promise<StreetModels> | null = null;
+
+export function getStreetModels(): Promise<StreetModels> {
+  street ??= openGlb(trafficUrl).then(({ geo, hubs }) => {
+    const one = (id: keyof StreetModels): StreetModel => ({ body: geo(id), wheel: geo(`${id}-wheel`), hubs: (hubs[id] as number[][]).map((h) => new THREE.Vector3(...h)) });
+    return { norda: one('norda'), bulwark: one('bulwark') };
+  });
+  street.catch(() => (street = null));
+  return street;
 }

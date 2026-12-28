@@ -89,7 +89,7 @@ export class Traffic {
     if (this.cars.some((c) => Math.hypot(c.x - this.at.x, c.z - this.at.z) < 14)) return;
     const taxi = this.rng() < this.config.taxiShare;
     const r = this.rng();
-    const model: ModelId = taxi ? 'taxi' : r < 0.52 ? 'sedan' : r < 0.86 ? 'suv' : 'van';
+    const model: ModelId = taxi ? 'taxi' : r < 0.16 ? 'sedan' : r < 0.35 ? 'coupe' : r < 0.52 ? 'muscle' : r < 0.86 ? 'suv' : 'van';
     const car = new TrafficCar(model, taxi ? new THREE.Color(this.config.taxi) : pick(this.rng, COLORS), this.rng());
     car.edge = e;
     car.dir = e.road.oneway || this.rng() < 0.5 ? 1 : -1;

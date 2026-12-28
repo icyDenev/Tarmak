@@ -2,16 +2,21 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import { groundPose } from '../world/terrain';
 import { GROUND_LIFT } from '../world/ground';
+import { carById } from '../config';
+import type { StreetModels } from './carFormat';
 import { fleetGeometry, SURF, TRAFFIC_BODIES } from './carBuilder';
 import { type Bruises, unhurt } from './bruises';
 
 const NONE = unhurt();
-export type ModelId = 'sedan' | 'suv' | 'van' | 'taxi' | 'police' | 'policeSuv';
+export type ModelId = 'sedan' | 'coupe' | 'muscle' | 'suv' | 'van' | 'taxi' | 'police' | 'policeSuv';
 export const MODEL_BODY = {
-  sedan: TRAFFIC_BODIES.sedan, suv: TRAFFIC_BODIES.suv, van: TRAFFIC_BODIES.van, taxi: TRAFFIC_BODIES.sedan,
-  police: TRAFFIC_BODIES.interceptor, policeSuv: TRAFFIC_BODIES.suv,
+  sedan: TRAFFIC_BODIES.sedan, coupe: carById('norda').body, muscle: carById('bulwark').body, suv: TRAFFIC_BODIES.suv, van: TRAFFIC_BODIES.van, taxi: TRAFFIC_BODIES.sedan,
+  police: carById('bulwark').body, policeSuv: TRAFFIC_BODIES.suv,
 };
-const CAPACITY: Record<ModelId, number> = { sedan: 90, suv: 60, van: 24, taxi: 30, police: 14, policeSuv: 8 };
+const CAPACITY: Record<ModelId, number> = { sedan: 45, coupe: 50, muscle: 45, suv: 60, van: 24, taxi: 30, police: 14, policeSuv: 8 };
+
+/** Shapes that come from a modelled car; the rest are generated. */
+const MODELLED: Partial<Record<ModelId, keyof StreetModels>> = { coupe: 'norda', muscle: 'bulwark', police: 'bulwark' };
 
 /** Draws every car that is not the player's: one InstancedMesh per body shape. */
 export class Fleet {
@@ -28,7 +33,7 @@ export class Fleet {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
 
-  constructor() {
+  constructor(models: StreetModels) {
     this.material = cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1 }), {
       key: 'fleet',
       vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; varying float vDent; flat varying vec2 vLampOut; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
@@ -94,7 +99,7 @@ export class Fleet {
         }`,
     });
     for (const id of Object.keys(CAPACITY) as ModelId[]) {
-      const geo = fleetGeometry(MODEL_BODY[id], id === 'police' || id === 'policeSuv', id === 'taxi');
+      const geo = fleetGeometry(MODEL_BODY[id], id === 'police' || id === 'policeSuv', id === 'taxi', MODELLED[id] && models[MODELLED[id]]);
       const n = CAPACITY[id];
       const mesh = new THREE.InstancedMesh(geo, this.material, n);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
