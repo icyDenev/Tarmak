@@ -2,16 +2,16 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarBody } from '../config';
 import type { StreetModel } from './carFormat';
+import { SURF } from './surfaces';
 
-/** Surfaces a car is made of. The numbers are stored per vertex for traffic cars. */
-export const SURF = { paint: 0, trim: 1, glass: 2, head: 3, tail: 4, red: 5, blue: 6, metal: 7, tyre: 8, signal: 9, white: 10, paint2: 11, dark: 12, cabin: 13, accent: 14, mirror: 15, rim: 16, disc: 17, caliper: 18, carbon: 19 } as const;
+export { SURF };
 type Surf = keyof typeof SURF;
 
 const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 const FLEET_COLORS: Record<Surf, string> = {
   paint: '#ffffff', trim: '#0d0e10', glass: '#07090c', head: '#e9edf2', tail: '#5a0709', red: '#c01010', blue: '#1030c0', metal: '#6f7478', tyre: '#101011', signal: '#a55a10', white: '#e8e8e6',
-  paint2: '#2a2c2f', dark: '#08090a', cabin: '#141517', accent: '#501010', mirror: '#c8ccd0', rim: '#6f7478', disc: '#77797b', caliper: '#a01016', carbon: '#141518',
+  paint2: '#2a2c2f', dark: '#08090a', cabin: '#141517', accent: '#501010', mirror: '#c8ccd0', rim: '#6f7478', disc: '#77797b', caliper: '#a01016', carbon: '#141518', own: '#808080',
 };
 
 /**

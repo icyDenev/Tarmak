@@ -148,7 +148,7 @@ export class GameAudio {
     this.car = car;
     const ctx = this.ctx;
     if (!ctx) return;
-    const sound = ENGINE_SOUNDS[car.id] ?? ENGINE_SOUNDS.norda;
+    const sound = ENGINE_SOUNDS[car.sound ?? car.id] ?? ENGINE_SOUNDS.norda;
     const mix = ctx.createGain();
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';

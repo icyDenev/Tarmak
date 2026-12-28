@@ -17,12 +17,16 @@ import { GarageScene } from './ui/garage3d';
 import { Hud } from './ui/hud';
 import { settingsPanel } from './ui/settingsPanel';
 import type { Fault } from './vehicles/damage';
+import { loadOwnCars } from './own/ownCars';
 import { hasCity, loadCity } from './world/osmLoader';
 import * as THREE from 'three';
 
 type State = 'garage' | 'loading' | 'driving' | 'paused' | 'busted';
 
 const settings = loadSettings();
+// Cars the player added. A browser that keeps nothing, as in private windows, must not hold up the game.
+await Promise.race([loadOwnCars().catch((err) => console.warn('No cars of your own', err)), new Promise((r) => setTimeout(r, 1500))]);
+settings.car = carById(settings.car).id;
 if (!hasCity(settings.city)) settings.city = CITIES.find((c) => hasCity(c.id))?.id ?? settings.city;
 const ui = document.getElementById('ui')!;
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -97,11 +101,16 @@ const garageUI = new GarageUI({
     saveSettings(settings);
   },
   onDrive: () => void drive(),
+  onPreview: (cfg) => studio.setCar(cfg, cfg.colors[0] ?? '#ffffff'),
+});
+for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, (e) => {
+  e.preventDefault();
+  if (type === 'drop' && state === 'garage' && e.dataTransfer?.files.length) garageUI.drop([...e.dataTransfer.files]);
 });
 
 function showCar() {
   const c = carById(settings.car);
-  studio.setCar(c, settings.colors[c.id] ?? c.colors[0]).catch(() => toast('That car did not load. Check the connection and try again.'));
+  studio.setCar(c, settings.colors[c.id] ?? c.colors[0] ?? '#ffffff').catch(() => toast('That car did not load. Check the connection and try again.'));
 }
 async function showCity() {
   const id = settings.city;
@@ -184,7 +193,7 @@ async function drive() {
     const map = await loadCity(settings.city);
     bar.style.transform = 'scaleX(0.2)';
     const car = carById(settings.car);
-    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0], settings.mode, settings.time, settings.weather, settings.quality, (f, text) => {
+    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0] ?? '#ffffff', settings.mode, settings.time, settings.weather, settings.quality, (f, text) => {
       bar.style.transform = `scaleX(${f})`;
       label.textContent = text;
     });

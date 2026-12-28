@@ -39,8 +39,8 @@ export class PlayerCar {
     const u = this.uniforms;
     u.uToWorld.value = this.body.matrixWorld;
     u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
-    this.paint = makeCarMaterial(u);
-    const glass = makeGlassMaterial(u);
+    this.paint = makeCarMaterial(u, model.skin);
+    const glass = makeGlassMaterial(u, !!model.skin);
     const depth = makeCarDepth(u);
     this.setColor(color);
     [model.body, model.glass].forEach((geo, i) => {
@@ -94,7 +94,7 @@ export class PlayerCar {
       const lock = damage && i < 2 && damage.wheels[i].broken ? 0.3 : 1;
       // Lean and steer, then flip the right-hand wheels so the rim faces out, then spin about the axle.
       this.q.setFromEuler(this.e.set(0, (i < 2 ? -steer * lock : 0) - (hurt?.toe ?? 0), hurt?.camber ?? 0, 'YZX'));
-      this.m.compose(this.v, this.q, hurt?.gone ? ZERO : ONE);
+      this.m.compose(this.v, this.q, hurt?.gone ? ZERO : this.model.wheelScale?.[i] ?? ONE);
       this.m.multiply(this.m2.makeRotationY(side));
       this.calipers.setMatrixAt(i, this.m);
       this.wheels.setMatrixAt(i, this.m.multiply(this.m2.makeRotationX((side ? -spin : spin) * (hurt?.broken ? 0 : 1))));
@@ -217,7 +217,7 @@ export class PlayerCar {
         this.lost.push(w.body);
       }
       if (!w.body) return;
-      this.m.compose(w.body.pos, w.body.q, ONE).premultiply(this.m2.copy(this.root.matrixWorld).invert());
+      this.m.compose(w.body.pos, w.body.q, model.wheelScale?.[i] ?? ONE).premultiply(this.m2.copy(this.root.matrixWorld).invert());
       if (i % 2) this.m.multiply(this.m2.makeRotationY(Math.PI));
       this.wheels.setMatrixAt(i, this.m);
     });
