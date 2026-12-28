@@ -11,7 +11,9 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 // Codes from SURF in carlib.py. Nobody looks into a passing car, so its cabin and mechanics go.
 const SKIP = new Set([12, 13, 14, 17, 18]);
-const DARK = 12;
+const DARK = 12, GLASS = 2;
+/** Codes from ZONES for the headlamps. Their clear covers go, because glass is opaque here and would hide the lamps. */
+const LAMP = new Set([7, 8]);
 /** Finishes that look alike from across the street: mirror and rim as metal, carbon and dark paint as trim. */
 const AS = { 15: 7, 16: 7, 19: 1, 11: 1 };
 const METAL = 7, TRIM = 1, PAINT = 0;
@@ -125,6 +127,9 @@ function simplify(prims, target, ends = 0) {
       let s = AS[I[i * 4 + 1]] ?? I[i * 4 + 1];
       // Dark parts on the flanks are door pillars and arch linings: without them you would see through the car.
       if (s === DARK && Math.abs(P[i * 3]) > 0.55 && Math.abs(N[i * 3]) > 0.4) s = TRIM;
+      const lamp = LAMP.has(I[i * 4 + 2]);
+      if (lamp && s === DARK) s = TRIM;
+      if (lamp && s === GLASS) s = DARK;
       surf.push(s === METAL && Math.abs(P[i * 3 + 2]) < ends ? TRIM : s);
     }
     for (const v of P) pos.push(v);
