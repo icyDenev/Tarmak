@@ -254,7 +254,7 @@ class Shop:
             self.wall(region, depth, depth + skirt, surf, out=-1)
         for f in features:
             shape = f.shape.intersection(region)
-            self.wall(shape, depth, f.depth, f.wall, lip=min(0.009, f.depth * 0.6), lip_surf=surf)
+            self.wall(shape, depth, f.depth, f.wall, f.zone if f.zone in ('head', 'tail') else 'none', lip=min(0.009, f.depth * 0.6), lip_surf=surf)
             if f.floor:
                 self.sheet(shape, f.depth, f.floor, f.zone, 'glass' if f.floor == 'glass' else 'car', 0.06)
             for g, d, s, *z in f.inside:
