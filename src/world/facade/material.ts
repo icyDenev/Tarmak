@@ -40,7 +40,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         vec3 lim = vec3(((rd.x > 0.0 ? width : 0.0) - p.x) / rd.x, ((rd.y > 0.0 ? 3.1 : 0.04) - p.y) / rd.y, 3.0 / rd.z);
         float t = max(min(lim.x, min(lim.y, lim.z)), 0.0);
         vec3 hit = vec3(p, 0.0) + rd * t;
-        float slide = floor(seed * 7.0) * ${(GOODS_W / 2).toFixed(1)};
+        float slide = floor(seed * 7.0) * ${(GOODS_W / 2).toFixed(1)}; // Same as shopSlide().
         vec3 c;
         if (t == lim.z) c = textureGrad(uGoods, vec3((hit.xy + vec2(slide, 0.0)) / size, trade * 2.0), gx * 1.3, gy * 1.3).rgb;
         else if (t == lim.y) {
@@ -115,7 +115,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
           float r = h12(id), r2 = h12(id + 17.3), r3 = h12(home + 31.0);
           if (shop) {
             vec3 c = shopRoom(vec2(vFUv.x * ${BAY}, st.y * ${SHOP_FLOOR}), rd, vFac.z * ${BAY}, vFac.w - 1.0, fract(vFac.y * 0.137), gx, gy);
-            float open = step(0.22, h12(vec2(vFac.y, 5.0)));
+            float open = step(0.22, h12(vec2(vFac.y, 5.0))); // Same as shopOpen().
             fGlow = c * mix(0.30, 0.05 + 0.42 * open, uNight) * fMask;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), fMask);
           } else {
