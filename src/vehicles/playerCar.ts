@@ -105,7 +105,7 @@ export class PlayerCar {
   /** Follow the physics body and drive the lights. */
   update(v: Vehicle, dt: number, night: number, damage: CarDamage, loose?: LooseThings) {
     const { wheelbase, width } = this.config.body;
-    this.root.position.set(v.x, groundPose(v.x, v.z, v.yaw, wheelbase / 2, width / 2, this.root.quaternion), v.z);
+    this.root.position.set(v.x, groundPose(v.x, v.z, v.yaw, wheelbase / 2, width / 2, this.root.quaternion) - v.ground.sink, v.z);
     this.spin += (v.forwardSpeed / this.config.body.wheelRadius) * dt * (v.handbrake ? 0.15 : 1);
     this.steer += (v.steerAngle - this.steer) * Math.min(1, dt * 18);
     // Every corner stands as high as what is left under it.

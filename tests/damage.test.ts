@@ -179,3 +179,30 @@ describe('walls and trees', () => {
     expect(crash(60 / 3.6, window, { seconds: 3 }).v.z).toBeLessThan(9.5);
   });
 });
+
+describe('damage on soft or slippery ground', () => {
+  /** Speed after pulling away and how far the car turns, on `ground` with or without damage. */
+  const run = (ground: { grip: number; drag: number }, hurt: boolean) => {
+    const make = () => {
+      const v = new Vehicle({ ...cfg, wheelbase: cfg.body.wheelbase, length: cfg.body.length, width: cfg.body.width });
+      Object.assign(v.ground, ground);
+      if (hurt) v.handicap = { ...HEALTHY, grip: 0.7, power: 0.6, drag: 1.5, lock: 0.6 };
+      return v;
+    };
+    const go = make(), turn = make();
+    turn.vz = 20;
+    for (let i = 0; i < 180; i++) {
+      go.step({ ...idle, throttle: 1 }, STEP);
+      turn.step({ ...idle, throttle: 0.3, steer: 0.7 }, STEP);
+    }
+    return { fast: go.speed, turned: Math.abs(turn.yaw) };
+  };
+  it('adds up, and still leaves a car that can move', () => {
+    const road = { grip: 1, drag: 0 }, sand = { grip: 0.6, drag: 2 };
+    const [fine, hurt, soft, both] = [run(road, false), run(road, true), run(sand, false), run(sand, true)];
+    expect(both.fast).toBeLessThan(Math.min(hurt.fast, soft.fast));
+    expect(both.turned).toBeLessThan(Math.min(hurt.turned, soft.turned) + 0.01);
+    expect(Math.max(hurt.fast, soft.fast)).toBeLessThan(fine.fast);
+    expect(both.fast).toBeGreaterThan(0.5);
+  });
+});

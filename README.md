@@ -28,6 +28,12 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
 
+### Water, snow and sand
+
+- `src/engine/airborne.ts`: gravity, air drag and a car's wake. `src/vehicles/footing.ts`: how far tyres sink, what that costs, and when they float on water. Both use SI units and are tested against measured values.
+- `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
+- `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
+
 ## Put it online
 
 **Vercel:** [import the repository](https://vercel.com/new/clone?repository-url=https://github.com/icyDenev/Tarmak) and press Deploy. The settings are in `vercel.json`.
