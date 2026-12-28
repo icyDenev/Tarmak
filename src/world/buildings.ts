@@ -291,7 +291,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       const s = free[0];
       const k = s.bays < 3 ? 0 : Math.min(s.bays - 1, Math.floor((s.bays * (d + 0.5)) / doors));
       if (s.bays === 1 && lots.length && s.kind === 'street') break;
-      s.ground[k].name = style.entry;
+      s.ground[k].name = city.american && style.entry === 'entryAlu' ? 'entryNew' : style.entry;
       if (near && id !== 'old' && id !== 'stone') {
         const [x, z] = point(s, k + 0.5);
         fixtures.canopy.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: s.len / s.bays / BAY, sy: 1, sz: 1 });
