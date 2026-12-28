@@ -14,6 +14,7 @@ export interface HudHooks {
   onCamera: () => void;
   onTime: () => void;
   onUnits: () => void;
+  onTow: () => void;
 }
 const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', night: 'Night, wet roads' };
 
@@ -31,6 +32,7 @@ export class Hud {
   private clock = h('span.clock', {}, '0:00');
   private busted: HTMLElement;
   private bustedFill = h('i');
+  private tow: HTMLElement;
   private pads: HTMLElement;
   private left: HTMLElement;
   private wheel: HTMLElement;
@@ -68,11 +70,12 @@ export class Hud {
     this.pads = h('div.touch', { hidden: !isTouch() }, this.left, this.wheel,
       h('div.pedals', {}, hold('hand', 'Handbrake', 'handbrake', 'Drift'), hold('brake', 'Brake and reverse', 'brake', 'Brake'), hold('gas', 'Throttle', 'throttle', 'Gas')));
     const btn = (label: string, i: Parameters<typeof icon>[0], fn: () => void) => h('button.round', { type: 'button', ariaLabel: label, title: label, onclick: fn }, icon(i));
+    this.tow = h('button.tow', { type: 'button', hidden: true, onclick: o.onTow }, 'Repair and continue');
     this.el = h('div.hud', {},
       h('div.corner', {}, this.map, this.street),
       this.heat,
       h('div.tools', {}, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
-      this.note,
+      this.note, this.tow,
       h('button.speed', { type: 'button', ariaLabel: 'Switch speed units', onclick: o.onUnits }, this.speed, h('div', {}, this.unit, this.gear)),
       this.pads, this.busted);
   }
@@ -124,6 +127,11 @@ export class Hud {
     this.note.textContent = text;
     this.note.className = `note on${alert ? ' alert' : ''}`;
     this.noteTimer = seconds;
+  }
+
+  /** Shown once the car can no longer drive. */
+  offerTow(on: boolean) {
+    this.tow.hidden = !on;
   }
 
   update(dt: number, s: Session, units: 'kmh' | 'mph') {

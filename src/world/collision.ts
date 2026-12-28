@@ -156,19 +156,63 @@ export function collideBodies(a: Body, b: Body, restitution = 0.18): number {
 
 export type PostKind = 'lamp' | 'signal' | 'tree' | 'bollard' | 'hydrant' | 'bin' | 'bench';
 export interface PostRule {
-  hold: number;
-  cost: number;
-  bite: number;
+  /** Force in newtons that snaps it, struck at bumper height. */
+  strength: number;
+  /** Kilograms that have to be set moving when it does. */
+  mass: number;
   radius: number;
 }
 export interface BrokenPost {
   id: number;
+  /** The car already lost the speed that this cost, so the loose piece need not take it again. */
+  paid: boolean;
   /** Velocity of the car at the contact. */
   vx: number;
   vz: number;
 }
 
 const CELL = 24;
+
+/**
+ * How a car's structure resists, per metre of width: a force to start folding it, and more the deeper it
+ * is folded. These are the terms of the crash-reconstruction formula F = A + B * C, for an ordinary car.
+ */
+export const CRUSH_A = 58e3;
+export const CRUSH_B = 640e3;
+/** Width of structure that a pole engages, in metres. */
+export const NARROW = 0.55;
+/** Crush at which the engine block meets the firewall, and at which nothing more folds. */
+export const ENGINE_AT = 0.62;
+export const CRUSH_MAX = 1.05;
+/** Force in newtons per metre of width at a depth of crush. */
+export const crushForce = (c: number) => CRUSH_A + CRUSH_B * c + Math.max(0, c - ENGINE_AT) * CRUSH_B * 2.2;
+/** Energy in joules per metre of width that folding the car that far takes. */
+export const crushEnergy = (c: number) => CRUSH_A * c + CRUSH_B * c * c * 0.5 + Math.max(0, c - ENGINE_AT) ** 2 * CRUSH_B * 1.1;
+/** Speed at which a car of this mass can push a post hard enough to snap it. */
+export function speedToSnap(strength: number, mass: number) {
+  let c = 0;
+  while (c < CRUSH_MAX && crushForce(c) * NARROW < strength) c += 0.01;
+  return c >= CRUSH_MAX ? Infinity : Math.sqrt((2 * crushEnergy(c) * NARROW) / mass) + Math.min(1, strength / 9e4) * 0.8;
+}
+
+/** A hole that a car has punched into a wall. */
+export interface Hole {
+  x: number;
+  z: number;
+  /** Outward normal of the wall. */
+  nx: number;
+  nz: number;
+  half: number;
+  height: number;
+  /** How far in a car can get. */
+  depth: number;
+  limit: number;
+  shop: boolean;
+  seed: number;
+  /** Set until the drawing has caught up with a change. */
+  fresh: boolean;
+}
+export const MAX_HOLES = 8;
 
 /** The building wall behind a contact. */
 export interface WallHit {
@@ -197,6 +241,9 @@ export class CollisionWorld {
   private postGrid = new Map<number, number[]>();
   private stamp = new Map<number, number>();
   private tick = 0;
+  /** Holes in walls, oldest replaced first. */
+  readonly holes: Hole[] = [];
+  private nextHole = 0;
   /** Where and how `resolve` last found its strongest contact. The normal points at the body. */
   readonly last = { x: 0, z: 0, nx: 0, nz: 0, post: false, wall: null as WallHit | null };
 
@@ -332,19 +379,19 @@ export class CollisionWorld {
         if (d >= rr || d <= 1e-6) return;
         const rule = this.rules[i / 3];
         const speed = closing(ox, oz, nx / d, nz / d);
-        const heavy = b.mass / 1500;
-        if (!rule || speed * Math.sqrt(heavy) < rule.hold) {
+        if (!rule || speed < speedToSnap(rule.strength, b.mass)) {
           // Low things that are only nudged do not stop a car.
           if (!rule || speed > 0.05) hit(ox, oz, nx / d, nz / d, rr - d, 0.05, true);
           return;
         }
-        this.broken.push({ id: i / 3, vx: b.vx, vz: b.vz });
-        this.posts[i + 2] = -1e3;
-        const loss = Math.min(speed, rule.cost / heavy);
+        const snap = speedToSnap(rule.strength, b.mass);
+        this.snap(i / 3, b.vx, b.vz, true);
+        // Energy to fold the car and break the post, then its mass to carry along.
+        const loss = speed - Math.sqrt(Math.max(0, speed * speed - snap * snap)) * (b.mass / (b.mass + rule.mass * 0.35));
         b.vx += (nx / d) * loss;
         b.vz += (nz / d) * loss;
         b.yawRate = clamp(b.yawRate + (loss * (oz * nx - ox * nz)) / d / ((b.hl * b.hl + b.hw * b.hw) / 3), -4, 4);
-        const bite = Math.min(speed, rule.bite);
+        const bite = Math.min(speed, snap);
         if (bite > impact) {
           impact = bite;
           Object.assign(this.last, { x: this.posts[i], z: this.posts[i + 1], nx: nx / d, nz: nz / d, post: true, wall: null });
@@ -358,7 +405,84 @@ export class CollisionWorld {
     return impact;
   }
 
-  private wallAt(i: number, x: number, z: number, hx: number, hz: number): WallHit {
+  // ---- for the crash solver ----------------------------------------------------------------------
+
+  /** Walls (as offsets into `segment`) and posts (as ids) that could touch something within `r`. */
+  near(x: number, z: number, r: number, walls: number[], posts: number[]) {
+    walls.length = posts.length = 0;
+    this.each(x, z, r, (i) => {
+      const S = this.segs;
+      if (pointSeg(x, z, S[i], S[i + 1], S[i + 2], S[i + 3]) < r) walls.push(i);
+    }, (i) => {
+      if (Math.hypot(this.posts[i] - x, this.posts[i + 1] - z) < r + this.posts[i + 2]) posts.push(i / 3);
+    });
+  }
+  segment(i: number, out: number[]) {
+    for (let k = 0; k < 4; k++) out[k] = this.segs[i + k];
+    return this.tags[i / 4];
+  }
+  post(id: number) {
+    return { x: this.posts[id * 3], z: this.posts[id * 3 + 1], r: this.posts[id * 3 + 2], rule: this.rules[id] };
+  }
+  /** Take a post out of the way and report it broken. */
+  snap(id: number, vx: number, vz: number, paid: boolean) {
+    this.broken.push({ id, vx, vz, paid });
+    this.posts[id * 3 + 2] = -1e3;
+  }
+  wake(car: number) {
+    if (!this.woken.includes(car)) this.woken.push(car);
+  }
+
+  /** The hole at a point of a wall, if there is one. */
+  holeAt(x: number, z: number, nx: number, nz: number): Hole | null {
+    for (const h of this.holes) {
+      const dx = x - h.x, dz = z - h.z;
+      if (h.nx * nx + h.nz * nz > 0.9 && Math.abs(dx * h.nx + dz * h.nz) < 0.3 && Math.abs(dx * h.nz - dz * h.nx) < h.half) return h;
+    }
+    return null;
+  }
+
+  /** Break through wall `i` around a point. Returns null where the wall is too short to hold a hole. */
+  breach(i: number, x: number, z: number, nx: number, nz: number, half: number): Hole | null {
+    const w = this.wallAt(i, x, z, nx, nz);
+    half = Math.min(half, (w.left + w.right) / 2 - 0.25);
+    if (half < 0.7) return null;
+    const S = this.segs;
+    // Onto the wall, and far enough from its ends.
+    const off = (x - S[i]) * w.nx + (z - S[i + 1]) * w.nz;
+    const slide = Math.max(0, half + 0.2 - w.left) - Math.max(0, half + 0.2 - w.right);
+    x += -w.nx * off + w.nz * slide;
+    z += -w.nz * off - w.nx * slide;
+    const shop = w.shop;
+    const h: Hole = { x, z, nx: w.nx, nz: w.nz, half, height: shop ? 2.5 : 1.75, depth: 0.05, limit: shop ? 1.7 : 0.95, shop, seed: Math.random(), fresh: true };
+    this.holes[this.nextHole] = h;
+    this.nextHole = (this.nextHole + 1) % MAX_HOLES;
+    return h;
+  }
+
+  private readonly wallHit = { nx: 0, nz: 0, depth: 0 };
+  /** The wall or post that a disc overlaps most, for loose things. */
+  nearestWall(x: number, z: number, r: number) {
+    let best = 0;
+    const out = this.wallHit;
+    const test = (px: number, pz: number, room: number) => {
+      const dx = x - px, dz = z - pz;
+      const d = Math.hypot(dx, dz);
+      if (room - d <= best || d < 1e-4) return;
+      best = out.depth = room - d;
+      out.nx = dx / d;
+      out.nz = dz / d;
+    };
+    this.each(x, z, r, (i) => {
+      const S = this.segs;
+      const dx = S[i + 2] - S[i], dz = S[i + 3] - S[i + 1];
+      const t = clamp(((x - S[i]) * dx + (z - S[i + 1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      test(S[i] + dx * t, S[i + 1] + dz * t, r);
+    }, (i) => test(this.posts[i], this.posts[i + 1], r + this.posts[i + 2]));
+    return best > 0 ? out : null;
+  }
+
+  wallAt(i: number, x: number, z: number, hx: number, hz: number): WallHit {
     const S = this.segs;
     const len = Math.hypot(S[i + 2] - S[i], S[i + 3] - S[i + 1]) || 1;
     let nx = -(S[i + 3] - S[i + 1]) / len, nz = (S[i + 2] - S[i]) / len;

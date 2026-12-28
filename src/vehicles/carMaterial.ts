@@ -3,6 +3,7 @@ import { cityMaterial } from '../engine/cityMaterial';
 import { makeFlakeNormal } from '../world/textures';
 import { SURF } from './carBuilder';
 import { PARTS, ZONES } from './carFormat';
+import { CRUMPLE_GLSL } from './crumple';
 
 let flakes: THREE.Texture | null = null;
 
@@ -22,8 +23,25 @@ export interface CarUniforms {
   uGrime: { value: THREE.Vector4 };
   /** Car space to world space, for bumps that are worked out on the car. */
   uToWorld: { value: THREE.Matrix4 };
+  /** Deformation grid, the box it spans, which copy of it each panel follows, and 1 once anything is bent. */
+  uCrumple: { value: THREE.Data3DTexture };
+  uCrumpleLo: { value: THREE.Vector3 };
+  uCrumpleSpan: { value: THREE.Vector3 };
+  uSlot: { value: Float32Array };
+  uHurt: { value: number };
   /** Wheel centres: height, front, rear, and tyre radius. */
   uHubs: { value: THREE.Vector4 };
+}
+
+/** Stands in for the deformation grid of a car that cannot be damaged. */
+let none: THREE.Data3DTexture | null = null;
+function straight() {
+  if (!none) {
+    none = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
+    none.type = THREE.HalfFloatType;
+    none.needsUpdate = true;
+  }
+  return none;
 }
 
 export function carUniforms(): CarUniforms {
@@ -37,6 +55,11 @@ export function carUniforms(): CarUniforms {
     uOpen: { value: 0 },
     uGrime: { value: new THREE.Vector4() },
     uToWorld: { value: new THREE.Matrix4() },
+    uCrumple: { value: straight() },
+    uCrumpleLo: { value: new THREE.Vector3() },
+    uCrumpleSpan: { value: new THREE.Vector3(1, 1, 1) },
+    uSlot: { value: new Float32Array(PARTS.length) },
+    uHurt: { value: 0 },
     uHubs: { value: new THREE.Vector4(0.36, 1.4, -1.4, 0.36) },
   };
 }
@@ -44,8 +67,33 @@ export function carUniforms(): CarUniforms {
 const VERT_PARS = /* glsl */ `
   attribute vec4 aInfo;
   uniform mat4 uPart[${PARTS.length}];
+  ${CRUMPLE_GLSL}
 `;
-const MOVE = /* glsl */ `mat4 panel = uPart[int(aInfo.x + 0.5)];`;
+/** Bend the metal, then swing the panel. Wheels are instanced and keep their shape. */
+const BEND = /* glsl */ `
+  int part = int(aInfo.x + 0.5);
+  mat4 panel = uPart[part];
+  vec4 bent = vec4(0.0);
+  #ifndef USE_INSTANCING
+    if (uHurt > 0.5) bent = crumple(position, uSlot[part]);
+  #endif`;
+const BEND_NORMAL = /* glsl */ `
+  #include <beginnormal_vertex>
+  ${BEND}
+  #ifndef USE_INSTANCING
+    if (dot(bent, bent) > 1e-6) {
+      // Two short steps along the surface show how it has turned.
+      vec3 t1 = normalize(abs(normal.y) < 0.9 ? cross(normal, vec3(0.0, 1.0, 0.0)) : cross(normal, vec3(1.0, 0.0, 0.0)));
+      vec3 t2 = cross(normal, t1);
+      vec3 b1 = t1 * 0.02 + crumple(position + t1 * 0.02, uSlot[part]).xyz - bent.xyz;
+      vec3 b2 = t2 * 0.02 + crumple(position + t2 * 0.02, uSlot[part]).xyz - bent.xyz;
+      vec3 turned = cross(b1, b2);
+      objectNormal = dot(turned, turned) > 1e-12 ? normalize(turned) : normal;
+      if (dot(objectNormal, normal) < -0.2) objectNormal = -objectNormal;
+    }
+  #endif
+  objectNormal = mat3(panel) * objectNormal;`;
+const MOVED = 'transformed = (panel * vec4(transformed + bent.xyz, 1.0)).xyz;';
 const FRAG_PARS = /* glsl */ `
   varying vec3 vObj;
   varying float vAo;
@@ -111,9 +159,9 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 }), {
     key: 'car-solid',
     uniforms: { ...u, uFlakes: { value: flakes } },
-    vertexPars: `${VERT_PARS} attribute float aWear; varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
-    beginNormal: `#include <beginnormal_vertex>\n${MOVE}\nobjectNormal = mat3(panel) * objectNormal;`,
-    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = aWear / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
+    vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
+    beginNormal: BEND_NORMAL,
+    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = bent.w; vSurf = ivec2(aInfo.yz + 0.5); ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
       varying float vWear;
@@ -122,6 +170,7 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       uniform vec2 uLamps;
       uniform float uOpen;
       float cRough, cMetal, cCoat, cAo, cFlake;
+      bool skin;
       bool is(int k) { return vSurf.x == k; }
       // Light guides behind the red lenses, blurred out with distance.
       float ribs(float y) { return mix(1.0, 0.25 + 1.5 * smoothstep(0.25, 0.4, abs(fract(y * 42.0) - 0.5)), clamp(1.4 - fwidth(y) * 90.0, 0.0, 1.0)); }`,
@@ -178,7 +227,7 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
         cCoat *= 1.0 - max(primer, scratch * 0.7);
         cFlake *= 1.0 - primer;
       }
-      bool skin = painted || is(${SURF.carbon});
+      skin = painted || is(${SURF.carbon});
       gMud = 0.0; gCrust = 0.0;
       if (uGrime.y > 0.01 && !is(${SURF.cabin}) && !is(${SURF.accent}) && !is(${SURF.disc})) {
         vec3 at = is(${SURF.tyre}) || is(${SURF.rim}) || is(${SURF.caliper}) ? vec3(0.8, 0.1 + 0.25 * hash1(float(vSurf.x)), uHubs.y) : vObj;
@@ -194,7 +243,8 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
     roughness: 'roughnessFactor = cRough;',
     metalness: 'metalnessFactor = cMetal;',
     // Flakes tilt only the base coat; the clearcoat above stays mirror-smooth.
-    normal: 'if (cFlake > 0.0) normal = normalize(normal + (texture2D(uFlakes, vObj.xz * 9.0 + vObj.y * 7.0).xyz * 2.0 - 1.0) * vec3(0.10, 0.10, 0.0) * cFlake * clamp(6.0 / length(vViewPosition), 0.0, 1.0));',
+    // Folds too fine for the mesh.
+    normal: 'if (vWear > 0.04 && skin) normal = normalize(normal + (texture2D(uNoise, vObj.zy * 0.62 + vObj.x * 0.7).agb - 0.5) * min(vWear, 0.6) * 1.5 + (texture2D(uNoise, vObj.xz * 2.3 + vObj.y).agb - 0.5) * min(vWear, 0.6) * 0.5);\nif (cFlake > 0.0) normal = normalize(normal + (texture2D(uFlakes, vObj.xz * 9.0 + vObj.y * 7.0).xyz * 2.0 - 1.0) * vec3(0.10, 0.10, 0.0) * cFlake * clamp(6.0 / length(vViewPosition), 0.0, 1.0));',
     snow: '0.0',
     physical: 'material.clearcoat *= cCoat * (1.0 - gCrust);',
     occlusion: 'cAo',
@@ -226,8 +276,8 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
     key: 'car-glass',
     uniforms: u,
     vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; flat varying ivec2 vSurf;`,
-    beginNormal: `#include <beginnormal_vertex>\n${MOVE}\nobjectNormal = mat3(panel) * objectNormal;`,
-    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
+    beginNormal: BEND_NORMAL,
+    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
       float gWeb, gWet;
@@ -279,9 +329,9 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
 export function makeCarDepth(u: CarUniforms): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uPart = u.uPart;
+    for (const k of ['uPart', 'uCrumple', 'uCrumpleLo', 'uCrumpleSpan', 'uSlot', 'uHurt']) s.uniforms[k] = u[k];
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${MOVE}\ntransformed = (panel * vec4(transformed, 1.0)).xyz;`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${BEND}\n${MOVED}`);
   };
   m.customProgramCacheKey = () => 'car-depth';
   return m;

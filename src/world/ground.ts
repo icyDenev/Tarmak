@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
+import { traceUniforms } from '../engine/traces';
 import { groundAt, groundSlope, type HeightGrid } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { PUDDLE } from './puddles';
@@ -385,7 +386,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   const surface = (rank: number) => cityMaterial(new THREE.MeshStandardMaterial({ polygonOffset: rank > 0, polygonOffsetFactor: -PIXEL_LIFT * rank }), {
     key: `ground-${american}`,
     uniforms: {
-      ...reflection.uniforms,
+      ...reflection.uniforms, ...traceUniforms,
       uGA: { value: tex.albedo }, uGD: { value: tex.detail },
       uCenterLine: { value: new THREE.Color(american ? '#e8a800' : '#e9e9e4') },
       uSkyRef: { value: new THREE.Color() },
@@ -407,6 +408,52 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uniform vec3 uCenterLine;
       vec4 gDetail;
       float gPuddle, gPaint, gDamp, gSnow;
+      uniform sampler2D uTrace, uTraceFar, uWave;
+      uniform vec4 uTraceAt, uTraceFarAt, uWaveAt;
+      uniform vec2 uTraceFine;
+      vec3 gTilt; // slope of ruts and heaps, on top of the surface's own bumps
+      // Ruts, heaps, squeezed film and wet prints around the car. The far map takes over where the near one ends.
+      vec4 traces(vec2 p) {
+        vec2 d = abs(p - uTraceAt.xy) / uTraceAt.z;
+        float near = smoothstep(0.495, 0.44, max(d.x, d.y)) * uTraceAt.w;
+        vec4 t = near > 0.0 ? max(textureLod(uTrace, p / uTraceAt.z, 0.0), 0.0) * near : vec4(0.0);
+        d = abs(p - uTraceFarAt.xy) / uTraceFarAt.z;
+        if (near < 1.0 && uTraceFarAt.w > 0.0 && max(d.x, d.y) < 0.495) t += max(textureLod(uTraceFar, p / uTraceFarAt.z, 0.0), 0.0) * (1.0 - near);
+        return min(t, 1.0);
+      }
+      // Height of loose ground above its undisturbed level, as a share of the depth of a rut.
+      float relief(vec4 t) { return t.g * 0.42 * (1.0 - t.r) - t.r; }
+      float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      // Rings from raindrops: in every cell one drop lands, spreads and dies away, again and again.
+      vec2 rainRings(vec2 p) {
+        vec2 sum = vec2(0.0);
+        for (int l = 0; l < 2; l++) {
+          vec2 q = p * (l == 0 ? 3.1 : 4.7) + float(l) * 17.3;
+          vec2 c = floor(q);
+          float h = hash21(c), t = uTime * (1.1 + 0.5 * h) + h * 9.0, n = floor(t);
+          t -= n;
+          vec2 f = fract(q) - 0.5 - (vec2(hash21(c + n * 3.7), hash21(c - n * 5.1)) - 0.5) * 0.5;
+          float r = length(f), front = t * 0.42;
+          sum += f / max(r, 0.01) * sin((r - front) * 75.0) * smoothstep(0.075, 0.0, abs(r - front)) * (1.0 - t) * (1.0 - t);
+        }
+        return sum;
+      }
+      // How much of the snow is left in the lanes, where traffic has packed, thrown and melted it.
+      float laneSnow(float across, float along, float edge, vec2 w) {
+        float wander = texture2D(uNoise, vec2(along / 90.0, across * 0.01)).r - 0.5;
+        vec4 n = texture2D(uNoise, w / 6.1), m = texture2D(uNoise, w / 1.3);
+        // Smears run along the road, the way the wheels do.
+        float smear = texture2D(uNoise, vec2(across * 0.9, along / 9.0)).a - 0.5;
+        float lane = abs(mod(abs(across + wander * 1.1), 3.3) - 1.65);
+        float ragged = (n.g - 0.5) * 0.16 + smear * 0.3;
+        float off = abs(lane - 0.76) + ragged;
+        // Most cars keep to the same two lines, a few do not.
+        float worn = smoothstep(0.62, 0.02, off) + 0.45 * smoothstep(0.4, 0.0, abs(lane - 0.45 - (n.b - 0.5) * 1.8) + ragged);
+        float churned = 0.3 + 0.2 * n.a;
+        float left = 1.0 - clamp(max(worn * (0.8 + 0.25 * m.g), churned), 0.0, 1.0);
+        // The kerb side keeps it, thrown there and shovelled up.
+        return mix(left, 1.12 + 0.2 * (m.g - 0.5), smoothstep(1.5, 0.35, edge + ragged * 1.6));
+      }
       bool gWater;
       float stripe(float x, float w) {
         float f = fwidth(x);
@@ -455,6 +502,39 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       vec3 up = normalize(vUp);
       // Walls are textured from the side.
       vec2 w2 = up.y < 0.4 ? vec2(vCityPos.x + vCityPos.z, vCityPos.y) : vCityPos.xz;
+      gTilt = vec3(0.0);
+      vec4 mark = vec4(0.0);
+      float give = 0.0; // how deep a tyre presses in here, metres
+      if (!gWater && up.y > 0.6 && uTraceAt.w > 0.0) {
+        vec3 toEye = cameraPosition - vCityPos;
+        float dist = length(toEye);
+        give = uSnow > 0.5 ? 0.07 : layer > 3.5 && layer < 4.5 ? 0.085 : layer > 2.5 && layer < 3.5 ? 0.03 : 0.0;
+        if (give > 0.0 && uTraceFine.y > 0.5 && dist < 16.0) {
+          // Follow the view ray down into the rut until it meets the ground.
+          vec3 eye = toEye / dist;
+          vec2 slide = -(eye.xz - up.xz * dot(eye, up)) / max(dot(eye, up), 0.14);
+          float from = -0.3 * give, gap = 1.3 * give / uTraceFine.y, was = from, over = 0.0, wasOver = 0.0;
+          float deep = from;
+          for (int i = 0; i < 8; i++) {
+            if (float(i) > uTraceFine.y) break;
+            deep = from + gap * float(i);
+            over = -deep - relief(traces(vCityPos.xz + slide * deep)) * give;
+            if (over <= 0.0) break;
+            was = deep; wasOver = over;
+          }
+          deep = over <= 0.0 && wasOver > 0.0 ? mix(was, deep, wasOver / (wasOver - over)) : over <= 0.0 ? 0.0 : deep;
+          w2 += slide * deep * smoothstep(16.0, 11.0, dist);
+        }
+        vec2 crumble = (texture2D(uNoise, w2 * 1.9).ga - 0.5) * (give > 0.0 ? 0.05 : 0.02);
+        vec2 at = w2 + crumble;
+        mark = traces(at);
+        if (give > 0.0 && dist < 60.0) {
+          float e = max(uTraceFine.x, dist * 0.0022), h = relief(mark);
+          vec2 g = vec2(relief(traces(at + vec2(e, 0.0))), relief(traces(at + vec2(0.0, e)))) - h;
+          g = clamp(g * give / e, -1.6, 1.6) * smoothstep(60.0, 25.0, dist);
+          gTilt = vec3(-g.x, 0.0, -g.y);
+        }
+      }
       float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : 9.0;
       vec4 lowN = texture2D(uNoise, w2 / ${PUDDLE.broad}.0);
       vec4 g0 = vec4(0.0);
@@ -497,34 +577,91 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         float gutter = asphalt ? smoothstep(${PUDDLE.kerbWidth.toFixed(1)}, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * ${PUDDLE.kerb} : 0.0;
         float take = asphalt ? 1.0 : layer < 2.5 ? 0.75 : layer > 4.5 ? 0.6 : 0.0;
         gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * uWet * take * smoothstep(${PUDDLE.steep}, ${PUDDLE.flat}, up.y);
-        gDamp = uWet * (layer > 2.5 && layer < 4.5 ? 0.5 : 1.0);
-        if (uSnow > 0.0) {
-          // Traffic packs the snow into slush along the wheel tracks; the kerbs keep it.
-          float n = texture2D(uNoise, w2 / 3.7).g, driven = 0.0;
-          if (asphalt || (layer > 2.5 && layer < 3.5 && vG.y > 0.0)) {
-            float across = abs(vR.x), lane = abs(mod(across, 3.2) - 1.6);
-            float track = smoothstep(0.52, 0.18, abs(lane - 0.78) + (n - 0.5) * 0.17);
-            driven = vG.y > 0.0 ? max(track, 0.42) * smoothstep(0.3, 1.3, vG.y - across) : 0.6;
-          } else if (layer < 2.5) driven = 0.22 + 0.25 * smoothstep(0.5, 0.7, lowN.b);
-          gSnow = uSnow * (1.0 - smoothstep(0.25, 0.95, driven * (0.75 + n * 0.6)) * 0.92) * smoothstep(0.35, 0.7, up.y);
-          gDamp = max(gDamp, uSnow * driven);
+        bool loose = layer > 2.5 && layer < 4.5;
+        gDamp = uWet * (loose ? 0.5 : 1.0);
+        if (!loose && uSnow < 0.5) {
+          // A tyre squeezes the film off the road, which stays duller until the water closes again.
+          float squeezed = mark.b * (0.75 + 0.5 * g0.a);
+          gDamp *= 1.0 - 0.62 * min(squeezed, 1.0);
+          gPuddle *= 1.0 - 0.7 * mark.b;
+          // On a dry road it leaves water behind instead, first in the pores between the stones.
+          gDamp = max(gDamp, smoothstep(0.0, 0.5, mark.a * 1.35 - (1.0 - g0.a) * 0.45));
+          if (uWet < 0.5) gPuddle = max(gPuddle, smoothstep(0.5, 0.9, mark.a + (lowN.g - 0.5) * 0.5) * smoothstep(0.98, 0.999, up.y) * 0.85);
         }
-        col *= mix(1.0, 0.55, gDamp);
-        col = mix(col, vec3(0.70, 0.75, 0.82) * (0.86 + 0.2 * lowN.g) * (1.0 - 0.3 * baked.g), gSnow);
-        gDamp *= 1.0 - gSnow; gPuddle *= 1.0 - gSnow; gPaint *= 1.0 - gSnow;
-        gDetail.b = mix(gDetail.b, 0.9, gSnow);
+        // Dirt that fell off the tread.
+        float dirt = loose || uSnow > 0.5 ? 0.0 : smoothstep(0.1, 0.75, mark.g * 1.3 - g0.a * 0.45);
+        col = mix(col, vec3(0.30, 0.235, 0.16) * (0.8 + 0.4 * g0.a), dirt * 0.85);
+        gPaint *= 1.0 - dirt;
+        if (uSnow > 0.5) {
+          float left = 1.0, slush = 0.0;
+          vec4 n = texture2D(uNoise, w2 / 2.3), f = texture2D(uNoise, w2 * 1.7);
+          bool lanes = (asphalt || (layer > 1.5 && layer < 2.5)) && vG.y > 0.0;
+          if (lanes) left = laneSnow(vR.x, vR.y, vG.y - abs(vR.x), w2);
+          else if (asphalt) left = 0.32 + 0.5 * n.g;
+          else if (layer < 1.5) left = 1.0 - 0.45 * smoothstep(0.52, 0.72, lowN.b + (n.g - 0.5) * 0.3);
+          float untouched = left;
+          // A fresh rut packs what is there; what it pushed aside lies on top.
+          left = left * (1.0 - 0.72 * mark.r) + mark.g * 0.35 * (1.0 - mark.r);
+          float cover = smoothstep(0.02, 0.36, left + (f.a - 0.5) * 0.2) * smoothstep(0.35, 0.7, up.y);
+          float packed = max(mark.r, smoothstep(0.95, 0.35, untouched));
+          slush = lanes || asphalt ? smoothstep(0.62, 0.15, left) : 0.0;
+          // Fresh snow is nearly white; packed it turns grey and dense; slush is soaked with road water.
+          vec3 snow = vec3(0.80, 0.84, 0.90) * (0.93 + 0.12 * lowN.g + 0.07 * (f.g - 0.5));
+          snow = mix(snow, vec3(0.60, 0.65, 0.72) * (0.85 + 0.3 * f.a), packed * 0.62);
+          snow = mix(snow, vec3(0.27, 0.265, 0.26) * (0.75 + 0.5 * f.a), slush * 0.8);
+          // Walls of a rut shade its floor, and light seeps through them bluish.
+          snow *= mix(vec3(1.0), vec3(0.62, 0.70, 0.82), mark.r * 0.5 * smoothstep(1.4, 0.3, length(gTilt)) * 0.5 + min(length(gTilt), 1.0) * 0.22);
+          gSnow = uSnow * cover;
+          gDamp = max(gDamp, lanes || asphalt ? 0.85 : 0.4);
+          gPuddle = max(gPuddle * 0.0, slush * (1.0 - cover) * smoothstep(0.55, 0.75, n.b) * 0.7);
+          col *= mix(1.0, 0.5, gDamp);
+          col = mix(col, snow * (1.0 - 0.3 * baked.g), gSnow);
+          gDamp = mix(gDamp, slush * 0.55, gSnow);
+          gPuddle *= 1.0 - gSnow; gPaint *= 1.0 - gSnow;
+          gDetail.rg = mix(gDetail.rg, vec2(0.5), gSnow * 0.93);
+          gDetail.b = mix(gDetail.b, mix(0.92, 0.6, max(packed * 0.6, slush)), gSnow);
+          // Its own unevenness, from drifts down to crumbs, and the step at the edge of what is left.
+          float lump = left * 0.055 + (n.g * 0.012 + f.a * 0.006 * (0.5 + packed)) * cover;
+          float far = clamp(length(vCityPos - cameraPosition) / 45.0, 0.0, 1.0);
+          vec3 sx = dFdx(vCityPos), sy = dFdy(vCityPos), r1 = cross(sy, up), r2 = cross(up, sx);
+          float det = dot(sx, r1);
+          gTilt -= clamp(sign(det) * (dFdx(lump) * r1 + dFdy(lump) * r2) / max(abs(det), 1e-7), -0.8, 0.8) * (1.0 - far) * gSnow;
+        } else {
+          if (give > 0.0) {
+            // Pressed sand shows its darker, moister inside; torn turf shows the soil.
+            bool sand = layer > 3.5;
+            float torn = sand ? mark.r : smoothstep(0.25, 0.75, mark.r * (0.7 + 0.7 * g0.a));
+            col = mix(col, sand ? col * vec3(0.70, 0.66, 0.60) : mix(vec3(0.17, 0.125, 0.08), vec3(0.09, 0.066, 0.044), uWet), torn * (sand ? 0.75 : 0.85));
+            col *= 1.0 + 0.16 * mark.g * (1.0 - mark.r);
+            // Ground hidden from most of the sky by the walls around it.
+            col *= 1.0 - 0.28 * mark.r;
+            gDetail.rg = mix(gDetail.rg, vec2(0.5), mark.r * 0.7);
+          }
+          col *= mix(1.0, 0.55, gDamp);
+        }
         diffuseColor.rgb = col;
       }`,
-    roughness: 'roughnessFactor = mix(gDetail.b, 0.34 + 0.18 * gDetail.b, gDamp); roughnessFactor = mix(roughnessFactor, 0.045, gPuddle); if (gWater) roughnessFactor = 0.12;',
+    roughness: 'roughnessFactor = mix(gDetail.b, vG.x > 2.5 && vG.x < 4.5 ? 0.7 : 0.34 + 0.18 * gDetail.b, gDamp); roughnessFactor = mix(roughnessFactor, 0.045, gPuddle); if (gWater) roughnessFactor = 0.12;',
     metalness: 'metalnessFactor = 0.0;',
     snow: '0.0', // laid in the colour step, where the lanes are known
     normal: /* glsl */ `
       vec2 bump = (gDetail.rg - 0.5) * 2.0;
       bump *= gWater ? 0.28 : mix(1.0, 0.04, gPuddle) * (1.0 - gPaint * 0.5);
-      // Ripples from drizzle.
-      if (uWet > 0.6 && !gWater) bump += (texture(uGD, vec3(w2 / 1.7 + uTime * vec2(0.21, -0.17), 6.0)).rg - 0.5) * 0.05 * gPuddle;
+      // Rings from the rain.
+      float range = length(vViewPosition);
+      if (uWet > 0.6 && gPuddle > 0.02 && range < 30.0) bump += rainRings(w2) * 0.075 * gPuddle * smoothstep(30.0, 12.0, range);
+      // Waves the wheels and falling water have made.
+      if (uWaveAt.w > 0.0 && !gWater) {
+        vec2 o = abs(vCityPos.xz - uWaveAt.xy) / uWaveAt.z;
+        float seen = smoothstep(0.49, 0.4, max(o.x, o.y));
+        if (seen > 0.0) {
+          vec2 q = vCityPos.xz / uWaveAt.z, e = vec2(1.0 / 256.0, 0.0);
+          vec2 g = vec2(textureLod(uWave, q + e.xy, 0.0).r - textureLod(uWave, q - e.xy, 0.0).r, textureLod(uWave, q + e.yx, 0.0).r - textureLod(uWave, q - e.yx, 0.0).r) / (2.0 * uWaveAt.z / 256.0);
+          bump -= clamp(g * 1.6, -0.45, 0.45) * seen * smoothstep(0.02, 0.4, gPuddle);
+        }
+      }
       float fadeN = clamp(60.0 / length(vViewPosition), 0.15, 1.0);
-      vec3 worldN = up.y < 0.4 ? up : normalize(up + vec3(bump.x * fadeN, 0.0, bump.y * fadeN));
+      vec3 worldN = up.y < 0.4 ? up : normalize(up + vec3(bump.x * fadeN, 0.0, bump.y * fadeN) + gTilt);
       normal = normalize((viewMatrix * vec4(worldN, 0.0)).xyz);`,
     output: /* glsl */ `
       if (uReflectOn > 0.5 && (gWater || gDamp > 0.05)) {
@@ -541,7 +678,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           refl += textureLod(uReflect, clamp(ruv + o, 0.002, 0.998), rough).rgb;
         }
         refl *= 0.25;
-        float k = gWater ? 0.12 + 0.88 * fres : gDamp * mix(0.10 + 0.42 * fres, 0.34 + 0.62 * fres, gPuddle) * (1.0 - gPaint * 0.35);
+        float k = gWater ? 0.12 + 0.88 * fres : gDamp * mix(0.10 + 0.42 * fres, 0.34 + 0.62 * fres, gPuddle) * (1.0 - gPaint * 0.35) * (vG.x > 2.5 && vG.x < 4.5 ? 0.2 : 1.0); // blades and grains break the mirror up
         // Only ground close to the mirror's own plane can use its image.
         k *= smoothstep(0.7, 0.15, abs(dot(vCityPos, uMirror.xyz) + uMirror.w));
         outgoingLight = outgoingLight * (1.0 - k * 0.75) + min(refl, vec3(12.0)) * k;

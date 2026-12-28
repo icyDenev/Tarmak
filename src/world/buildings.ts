@@ -378,11 +378,13 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
         if (storey - y > 0.01) strip(i, j, y, storey, 0.02, 0.02 + (storey - y) / FLOOR, blank);
         const low = Math.min(groundAt(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n), groundAt(ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n)) - b.y - 0.3;
         if (low < g.y - 0.01) strip(i, j, low, g.y, 0, (g.y - low) / FLOOR, plinth, GREY);
-        if (b.base < 3.5 && near) {
-          world.tag = shop ? -2 : -1;
-          world.addSegment(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n);
-        }
         i = j;
+      }
+      // Each shop front is one wall to crash into, and so is each stretch between shops.
+      for (let i = 0, j = 0; near && i < n; i = j) {
+        while (j < n && cells[j].shop === cells[i].shop) j++;
+        world.tag = cells[i].shop >= 0 ? -2 : -1;
+        world.addSegment(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n);
       }
     } else if (b.base < 3.5 && near) {
       world.tag = -1;

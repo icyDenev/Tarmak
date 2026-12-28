@@ -25,6 +25,23 @@ export interface VehicleSpec {
   width: number;
 }
 
+/** What damage does to the driving. */
+export interface Handicap {
+  /** Steady pull to one side, in steering, -1..1. */
+  pull: number;
+  /** Share of the engine's force that reaches the road. */
+  power: number;
+  /** Constant braking from things that drag, m/s². */
+  drag: number;
+  /** Share of the grip that is left. */
+  grip: number;
+  /** Share of the steering lock that is left. */
+  lock: number;
+  /** The engine is dead. */
+  dead: boolean;
+}
+export const HEALTHY: Readonly<Handicap> = { pull: 0, power: 1, drag: 0, grip: 1, lock: 1, dead: false };
+
 const G = 9.81;
 /** Physics always advances in steps of this size, whatever the frame rate. */
 export const STEP = 1 / 120;
@@ -61,10 +78,19 @@ export class Vehicle implements Body {
   pitch = 0;
   roll = 0;
   heave = 0;
-  /** What crash damage does to the driving: a steady pull (steering, -1..1) and a share of the power. */
-  handicap = { pull: 0, power: 1 };
-  /** Grip of the road compared with dry asphalt. */
+  /** What crash damage does to the driving. */
+  handicap: Handicap = { ...HEALTHY };
+  /** 0..1 just after a hard blow, while the tyres have lost their hold and the body rocks. */
+  shock = 0;
+  /** Velocity a moment ago, for things that tear off in a crash and keep going. */
+  readonly before: [number, number] = [0, 0];
+  /** Height of the roof and the bonnet, for things that land on them. */
+  top = 1.42;
+  bonnet = 0.95;
+  /** Grip of the road in this weather compared with dry asphalt. */
   road = 1;
+  /** What the wheels stand in: grip on top of `road`, extra deceleration (m/s2), turning pull from uneven drag (rad/s2), and how deep they have sunk (m). */
+  readonly ground = { grip: 1, drag: 0, tug: 0, sink: 0 };
   /** Dents of cars drawn by the fleet; the player's own damage is kept in detail elsewhere. */
   readonly bruises = unhurt();
   private pitchV = 0;
@@ -91,10 +117,16 @@ export class Vehicle implements Body {
     this.vx = this.vz = this.yawRate = this.forwardSpeed = this.slip = 0;
     this.pitch = this.roll = this.pitchV = this.rollV = this.lastForward = 0;
     this.gear = 1;
+    this.shock = this.before[0] = this.before[1] = 0;
   }
 
   step(input: DriveInput, dt: number) {
-    const { spec } = this;
+    const { spec, handicap, ground } = this;
+    const road = this.road * ground.grip;
+    this.shock = Math.max(0, this.shock - dt * 1.3);
+    const keep = Math.exp(-dt * 6);
+    this.before[0] = this.vx + (this.before[0] - this.vx) * keep;
+    this.before[1] = this.vz + (this.before[1] - this.vz) * keep;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     let vf = this.vx * sin + this.vz * cos;
@@ -108,20 +140,22 @@ export class Vehicle implements Body {
     this.reversing = brake > 0.05 && throttle < 0.05 && vf < 0.6;
     this.braking = (brake > 0.05 && !this.reversing) || (input.handbrake && abs > 1);
     this.handbrake = input.handbrake;
-    this.throttle = this.reversing ? brake * 0.6 : throttle;
+    this.throttle = handicap.dead ? 0 : this.reversing ? brake * 0.6 : throttle;
 
     this.shift = Math.max(0, this.shift - dt);
     let drive = 0;
-    if (this.reversing) drive = vf > -11 ? -spec.accel * 0.55 * brake : 0;
+    if (handicap.dead) drive = 0;
+    else if (this.reversing) drive = vf > -11 ? -spec.accel * 0.55 * brake * handicap.power : 0;
     else if (throttle > 0) {
       // Strong launch, then power falls away towards top speed.
       const k = clamp(vf / top, 0, 1);
       drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
       if (this.shift > 0) drive *= 0.25;
-      drive = Math.min(drive * throttle * this.handicap.power, spec.grip * this.road * G);
+      drive = Math.min(drive * throttle * handicap.power, spec.grip * road * handicap.grip * G);
     }
-    let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
-    if (this.braking) decel += spec.brake * this.road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    let decel = handicap.drag * Math.min(1, abs / 2) + 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
+    if (this.braking) decel += spec.brake * road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    decel += ground.drag;
     if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
     const hill = groundSlope(this.x, this.z);
     const pull = -G * (hill.x * sin + hill.z * cos);
@@ -130,22 +164,22 @@ export class Vehicle implements Body {
     vf = Math.abs(vf) <= stop && drive === 0 ? 0 : vf - Math.sign(vf) * Math.min(stop, Math.abs(vf));
 
     // Steering: less lock at speed, quick to respond.
-    const lock = lerp(0.62, 0.085, clamp(abs / 52, 0, 1) ** 0.62);
-    this.steerAngle = damp(this.steerAngle, clamp(input.steer + this.handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
+    const lock = lerp(0.62, 0.085, clamp(abs / 52, 0, 1) ** 0.62) * handicap.lock;
+    this.steerAngle = damp(this.steerAngle, clamp(input.steer + handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
     const slide = input.handbrake && abs > 4 ? 1 : 0;
     const power = clamp((throttle - 0.6) / 0.4, 0, 1) * spec.drift * clamp(Math.abs(input.steer) * 1.4 - 0.4, 0, 1) * clamp(abs / 12, 0, 1);
-    const grip = spec.grip * this.road * G;
+    const grip = spec.grip * road * handicap.grip * G;
 
     // Turning right lowers the yaw angle.
     let want = (-vf * Math.tan(this.steerAngle)) / spec.wheelbase;
     const limit = (grip * (1 + slide * (0.55 + spec.drift * 0.5) + power * 0.25)) / Math.max(abs, 3);
     const over = Math.max(0, Math.abs(want) - limit);
     want = clamp(want, -limit, limit);
-    this.yawRate = damp(this.yawRate, want, slide ? 4.2 : 8.5, dt);
+    this.yawRate = damp(this.yawRate, want, lerp(slide ? 4.2 : 8.5, 1.1, this.shock), dt) + ground.tug * dt;
 
     // Sideways grip pulls the slip back to zero, but only as hard as the tyres can.
     const rear = grip * (1 - slide * (0.58 + spec.drift * 0.18) - power * 0.38);
-    const hold = clamp(-vs * (slide ? 3 : 9), -rear, rear);
+    const hold = clamp(-vs * (slide ? 3 : 9), -rear, rear) * (1 - 0.35 * this.shock);
     vs += hold * dt;
     const sliding = Math.abs(vs);
     // Sideways slides scrub off speed.
@@ -187,24 +221,26 @@ export class Vehicle implements Body {
     const idle = 850;
     let rpm = idle + (spec.redline - idle) * clamp(abs / gearTop(this.gear), 0, 1.02);
     if (abs < 6) rpm = Math.max(rpm, idle + this.throttle * spec.redline * 0.32);
-    this.rpm = damp(this.rpm, rpm, this.shift > 0 ? 22 : 12, dt);
+    this.rpm = damp(this.rpm, this.handicap.dead ? 0 : rpm, this.handicap.dead ? 2.5 : this.shift > 0 ? 22 : 12, dt);
   }
 
   /** Spring-damper body motion from the accelerations the car feels. */
   private updateBody(vf: number, dt: number) {
-    const along = clamp((vf - this.lastForward) / dt, -16, 14);
+    const hard = 1 + this.shock * 4;
+    const along = clamp((vf - this.lastForward) / dt, -16 * hard, 14 * hard);
     this.lastForward = vf;
     const across = clamp(this.yawRate * vf, -16, 16);
     this.pitchV += (-along * 0.0032 - this.pitch) * 95 * dt - this.pitchV * 9 * dt;
     // Positive roll lifts the left side, so the body leans out of the turn.
     this.rollV += (across * 0.0048 - this.roll) * 85 * dt - this.rollV * 8 * dt;
-    this.pitch = clamp(this.pitch + this.pitchV * dt, -0.07, 0.07);
-    this.roll = clamp(this.roll + this.rollV * dt, -0.09, 0.09);
+    this.pitch = clamp(this.pitch + this.pitchV * dt, -0.07 * hard ** 0.6, 0.07 * hard ** 0.6);
+    this.roll = clamp(this.roll + this.rollV * dt, -0.09 * hard ** 0.6, 0.09 * hard ** 0.6);
     this.heave = -Math.abs(this.roll) * 0.25;
   }
 
   /** Short jolt after an impact. */
   jolt(strength: number) {
+    this.shock = Math.max(this.shock, clamp((strength - 1.5) / 9, 0, 1));
     this.pitchV += clamp(strength * 0.05, 0, 0.6);
     this.rollV += (Math.random() - 0.5) * clamp(strength * 0.1, 0, 1);
   }

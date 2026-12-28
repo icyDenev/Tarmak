@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityMaterial } from '../engine/cityMaterial';
+import { BREACH_GLSL, breachUniforms } from '../engine/breach';
 import { REACH_GLSL } from '../engine/instancing';
 import { makeRng } from '../util';
 
@@ -30,16 +31,19 @@ export const box = (w: number, h: number, d: number, x: number, y: number, z: nu
 /**
  * Shared prop material. `aGlow.x` selects lamps and signals, and the per-instance `iState` says which
  * signal lamp is lit (0 red, 1 amber, 2 green).
+ * `onWall` is for things fixed to a wall, which go when a car makes a hole there.
  */
-export function makePropMaterial(): THREE.MeshStandardMaterial {
+export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
   return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), {
-    key: 'prop',
+    key: `prop-${onWall}`,
+    uniforms: onWall ? breachUniforms : undefined,
     vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; varying vec3 vGlow; varying float vShine; ${REACH_GLSL}`,
     // Distant lamps and signals brighten where they stand; everything else grows out of the ground.
     vertexMain: 'vGlow = vec3(aGlow, iState); vShine = 1.0; if (iReach < 0.0) vShine = reachFade(); else transformed *= reachFade();',
-    fragmentPars: 'varying vec3 vGlow; varying float vShine; float pRust;',
+    fragmentPars: `varying vec3 vGlow; varying float vShine; float pRust; ${onWall ? BREACH_GLSL : ''}`,
     // Weathered paint: streaks and scuffs everywhere, rust on bare metal, splashed dirt near the ground.
     color: /* glsl */ `
+      ${onWall ? 'if (uHoles > 0 && breached(vCityPos)) discard;' : ''}
       pRust = 0.0;
       if (vGlow.x < 0.5 && vGlow.y < 1.5) {
         vec2 around = vec2(dot(vCityPos.xz, vec2(1.9, 1.3)), vCityPos.y);
@@ -211,11 +215,13 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
     key: 'leaf',
     vertexMain: /* glsl */ `
       #ifdef USE_INSTANCING
+        // Trunk thickness of this one tree; higher up it blends into the branches.
+        if (length(position.xz) < 0.45) transformed.xz *= mix(iState, 1.0, smoothstep(1.8, 4.5, position.y));
         float sway = sin(uTimeV * 1.3 + instanceMatrix[3].x * 0.7 + position.y) * 0.012 * max(position.y - 2.0, 0.0);
         transformed.xz += sway;
         transformed *= reachFade();
       #endif`,
-    vertexPars: `uniform float uTimeV; attribute float iReach; ${REACH_GLSL}`,
+    vertexPars: `uniform float uTimeV; attribute float iReach, iState; ${REACH_GLSL}`,
     uniforms: leafTime,
     // Leaves scatter light: soften the terminator by pulling the normal upwards.
     normal: 'normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0) + (viewMatrix * vec4(0.0, 0.5, 0.0, 0.0)).xyz);',
@@ -225,7 +231,7 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
 export const leafTime = { uTimeV: { value: 0 } };
 
 /** An opaque spot of the foliage texture, for parts that need no picture. */
-const PLAIN_UV = [0.6, 0.5];
+export const PLAIN_UV = [0.6, 0.5];
 /** Round timber with bark: radii at the foot and the top, length, and its place. */
 function timber(r0: number, r1: number, len: number, color: string, seg = 8, rows = 1) {
   const geo = new THREE.CylinderGeometry(r1, r0, len, seg, rows, true).translate(0, len / 2, 0).toNonIndexed();

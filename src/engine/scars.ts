@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WallHit } from '../world/collision';
+import { BREACH_GLSL, breachUniforms } from './breach';
 import { cityMaterial } from './cityMaterial';
 
 const COUNT = 60;
@@ -15,12 +16,14 @@ export class WallScars {
   constructor() {
     const mat = cityMaterial(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }), {
       key: 'scar',
+      uniforms: breachUniforms,
       snow: '0.0',
       vertexPars: 'varying vec4 vScar;',
       // The instance colour carries a seed and whether it is a shop window.
       vertexMain: 'vScar = vec4(uv * 2.0 - 1.0, instanceColor.rg); vColor.rgb = vec3(1.0);',
-      fragmentPars: 'varying vec4 vScar; float sDeep;',
+      fragmentPars: `varying vec4 vScar; float sDeep; ${BREACH_GLSL}`,
       color: /* glsl */ `
+        if (uHoles > 0 && breached(vCityPos)) discard;
         vec2 p = vScar.xy;
         float r = length(p), a = atan(p.y, p.x);
         vec4 n = texture2D(uNoise, p * 0.23 + vScar.z);

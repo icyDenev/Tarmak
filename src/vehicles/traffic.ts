@@ -26,6 +26,8 @@ export class TrafficCar implements Body {
   hl: number;
   hw: number;
   mass: number;
+  readonly top: number;
+  readonly bonnet: number;
   speed = 0;
   spin = 0;
   braking = 0;
@@ -49,6 +51,8 @@ export class TrafficCar implements Body {
     const b = MODEL_BODY[model];
     this.hl = b.length / 2;
     this.hw = b.width / 2;
+    this.top = b.height;
+    this.bonnet = b.cowl.y;
     this.mass = model === 'camper' ? 3200 : model === 'suv' || model === 'taxi' ? 1900 : model === 'hatch' ? 1100 : 1500;
   }
 }

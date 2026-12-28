@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BREACH_GLSL, breachUniforms } from '../../engine/breach';
 import { cityMaterial } from '../../engine/cityMaterial';
 import { GOODS_H, GOODS_W } from './goods';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR } from './modules';
@@ -17,11 +18,12 @@ export const ROOF_METAL = 102;
 export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.MeshStandardMaterial {
   return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true }), {
     key: `building-${interiors}`,
-    uniforms: { uFA: { value: tex.albedo }, uFD: { value: tex.detail }, uFM: { value: tex.meta }, uGoods: { value: tex.goods } },
+    uniforms: { uFA: { value: tex.albedo }, uFD: { value: tex.detail }, uFM: { value: tex.meta }, uGoods: { value: tex.goods }, ...breachUniforms },
     vertexPars: 'attribute vec2 aUv; attribute vec4 aFac; varying vec2 vFUv; flat varying vec4 vFac;',
     vertexMain: 'vFUv = aUv; vFac = aFac;',
     fragmentPars: /* glsl */ `
       precision highp sampler2DArray;
+      ${BREACH_GLSL}
       uniform sampler2DArray uFA, uFD, uGoods;
       uniform highp sampler2D uFM;
       varying vec2 vFUv;
@@ -54,6 +56,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         return c;
       }`,
     color: /* glsl */ `
+      if (uHoles > 0 && breached(vCityPos)) discard;
       fGlow = vec3(0.0); fMask = 0.0;
       if (vFac.x > 99.0) {
         vec3 rn = texture2D(uNoise, vCityPos.xz / 23.0).rgb;
