@@ -148,7 +148,7 @@ export class Session {
       if (p.gone) continue;
       p.gone = true;
       city.world.release(i);
-      this.traffic.adopt(p.model ?? 'sedan', p.color ?? GREY, p.x, p.z, p.yaw);
+      this.traffic.adopt(p.model ?? 'hatch', p.color ?? GREY, p.x, p.z, p.yaw);
     }
     city.world.woken.length = 0;
     const cars = this.traffic.cars;

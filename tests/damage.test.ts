@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CARS } from '../src/config';
-import { modelFromBody, PARTS, ZONES } from '../src/vehicles/carFormat';
+import { modelFromScene, PARTS, ZONES } from '../src/vehicles/carFormat';
 import { CarDamage, MAX_CRUSH, pressDent, RigidPanel } from '../src/vehicles/damage';
+import { parseModel } from './parseModel';
 
 const body = CARS[0].body;
-const model = modelFromBody(body);
+const model = modelFromScene((await parseModel(CARS[0].id)).scene);
 const make = () => new CarDamage(model, body.length / 2, body.width / 2, () => 0.5);
 const state = (d: CarDamage, id: (typeof PARTS)[number]) => d.panels[PARTS.indexOf(id)].state;
 const settle = (d: CarDamage) => d.update(1, 0, 0, 0);

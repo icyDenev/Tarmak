@@ -7,3 +7,4 @@ dev-dist
 .DS_Store
 .osm-cache
 sound-sources
+__pycache__
