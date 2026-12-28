@@ -121,6 +121,13 @@ describe('crushing', () => {
 });
 
 describe('what fails', () => {
+  it('gives a part that is only glass a shape to fall with', () => {
+    const body = model.body.clone(), info = body.getAttribute('aInfo'), hood = PARTS.indexOf('hood');
+    for (let i = 0; i < info.count; i++) if (info.getX(i) === hood) info.setX(i, 0);
+    const { half, points } = new CarDamage({ ...model, body }, cfg.body.length / 2, cfg.body.width / 2).shape(hood);
+    expect(points).toHaveLength(24);
+    expect(half.distanceTo(model.parts[hood].half)).toBeLessThan(0.01);
+  });
   it('loses the bumper and lamps before anything mechanical', () => {
     const r = crash(50 / 3.6, concrete);
     expect(state(r.d, 'bumperF')).not.toBe('fixed');

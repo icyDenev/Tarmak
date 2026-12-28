@@ -132,6 +132,11 @@ export class CarDamage {
       const p = info.getX(i);
       if (seen[p]++ % step[p] === 0) out[p].push(pos.getX(i), pos.getY(i), pos.getZ(i));
     }
+    // A part made of nothing but glass still needs a shape once it lies on the road.
+    out.forEach((o, p) => {
+      const { center: c, half: h } = this.model.parts[p];
+      if (!o.length && h.x) for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) o.push(c.x + h.x * x, c.y + h.y * y, c.z + h.z * z);
+    });
     return out.map((o) => new Float32Array(o));
   }
 
