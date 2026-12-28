@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
+import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
@@ -72,6 +73,8 @@ export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number
 export class City {
   readonly group = new THREE.Group();
   readonly world: CollisionWorld;
+  /** Pictures shared by the walls and by the rooms behind them. */
+  readonly facade: FacadeSet;
   readonly ground: THREE.Group;
   readonly parked: ParkedCar[] = [];
   readonly coneMesh: THREE.InstancedMesh;
@@ -102,6 +105,7 @@ export class City {
     this.group.add(this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
+    this.facade = tex.facade;
     useTerrain(map.terrain);
     completeMap(map);
     clearPlaces(map, config.id);
@@ -145,6 +149,8 @@ export class City {
     };
     this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true, 'lamp');
     this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true, 'signal');
+    this.lamps.onList = () => this.showStates();
+    this.signals.onList = () => this.showSignals(true);
     field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true, 'tree');
     if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false, 'tree');
     field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false, 'bollard');
@@ -429,6 +435,7 @@ export class City {
       return a;
     });
     this.signField = { f, attrs, looks };
+    f.onList = () => this.showLooks();
     this.group.add(f.mesh);
     this.disposables.push(atlas.texture, geo, mat, f.mesh);
   }
@@ -440,7 +447,8 @@ export class City {
     const k = n / (this.map.half * 2);
     const c = document.createElement('canvas');
     c.width = c.height = n;
-    const g = c.getContext('2d')!;
+    // Kept out of the graphics chip: fetching a patch back from there holds up the game when a lamp falls.
+    const g = c.getContext('2d', { willReadFrequently: true })!;
     const spot = document.createElement('canvas');
     spot.width = spot.height = 64;
     const sg = spot.getContext('2d')!;
@@ -531,7 +539,7 @@ export class City {
   dropSigns(x: number, z: number, nx: number, nz: number, strength: number) {
     const f = this.signField?.f;
     if (!f || strength < 8) return;
-    for (const i of f.live) {
+    for (const i of f.near) {
       const it = f.items[i];
       if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + 1.5) continue;
       this.breakables.drop(f, i, new THREE.Vector3(it.sx / 2, it.sy / 2, it.sx * 0.07), new THREE.Vector3(0, 0, 0.07), new THREE.Vector3(nx * 1.6, 0, nz * 1.6));
@@ -564,7 +572,7 @@ export class City {
     const px = Math.max(0, Math.min(n - size, Math.floor(x - R) - 1)), py = Math.max(0, Math.min(n - size, Math.floor(y - R) - 1));
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
-    canvas.getContext('2d')!.drawImage(this.lampCanvas, px, py, size, size, 0, 0, size, size);
+    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, px, py, size, size, 0, 0, size, size);
     this.lightPatches.push({ canvas, x: px, y: py });
     this.lastNight = -1;
   }
@@ -578,24 +586,34 @@ export class City {
 
   update(cam: THREE.Vector3, time: number) {
     leafTime.uTimeV.value = time;
-    for (const f of this.fields) if (f.update(cam.x, cam.z) && f === this.lamps) this.showStates();
-    const sf = this.signField;
-    if (sf?.f.update(cam.x, cam.z)) {
-      this.showLooks();
-    }
+    this.time = time;
+    for (const f of this.fields) f.update(cam.x, cam.z);
+    this.signField?.f.update(cam.x, cam.z);
+    this.showSignals();
+    const night = cityUniforms.uNight.value;
+    if (night !== this.lastNight || Math.hypot(cam.x - this.coneAt.x, cam.z - this.coneAt.y) > CONE_STEP) this.placeCones(cam, night);
+    this.dimCones(cam, night);
+  }
+
+  /** Draw only the props that can be seen. */
+  cull(view: View) {
+    for (const f of this.fields) f.cull(view);
+    this.signField?.f.cull(view);
+  }
+
+  private time = 0;
+  /** Turn the lights to where they are in their cycle; `all` when other signals have come into view. */
+  private showSignals(all = false) {
     const state = this.signals.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
-    let dirty = false;
+    let dirty = all;
     this.signals.live.forEach((i, k) => {
-      const v = this.signals.items[i].down ? 3 : signalState(this.signalInfo[i].node, this.signalInfo[i].group, time);
+      const v = this.signals.items[i].down ? 3 : signalState(this.signalInfo[i].node, this.signalInfo[i].group, this.time);
       if (state.getX(k) !== v) {
         state.setX(k, v);
         dirty = true;
       }
     });
     if (dirty) state.needsUpdate = true;
-    const night = cityUniforms.uNight.value;
-    if (night !== this.lastNight || Math.hypot(cam.x - this.coneAt.x, cam.z - this.coneAt.y) > CONE_STEP) this.placeCones(cam, night);
-    this.dimCones(cam, night);
   }
 
   /** Cones fade with distance on every frame, so none is seen to switch on or off. */
@@ -619,7 +637,7 @@ export class City {
     const max = mesh.instanceMatrix.count;
     const range = Math.min(190, this.lamps.reach);
     const near = night > 0.2
-      ? this.lamps.live
+      ? this.lamps.near
         .map((i) => this.lamps.items[i])
         .filter((l) => !l.down)
         .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)

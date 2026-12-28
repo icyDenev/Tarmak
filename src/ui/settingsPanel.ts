@@ -66,10 +66,14 @@ export function settingsPanel(o: SettingsHooks) {
   const el = h('div.settings', {},
     group('Steering', steering.el, tiltRow),
     group('Graphics', segmented('Graphics quality', [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] as const, s.quality, (v) => { s.quality = v; o.changed('quality'); }).el,
-      h('p.hint', {}, 'Resolution, reflections and light change at once. Street detail changes on the next drive.'), modelCredits()),
+      h('p.hint', {}, 'Resolution, reflections and light change at once. Street detail changes on the next drive.'),
+      h('label', {}, 'Speed readout'),
+      segmented('Speed readout', [['off', 'Off'], ['on', 'On']] as const, s.meter ? 'on' : 'off', (v) => { s.meter = v === 'on'; o.changed('meter'); }).el,
+      h('p.hint', {}, 'Shows how many pictures a second your phone draws while you drive, and what takes the time.'), modelCredits()),
     group('Speed units', segmented('Speed units', [['kmh', 'km/h'], ['mph', 'mph']] as const, s.units, (v) => { s.units = v; o.changed('units'); }).el),
     group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); }), soundCredits()),
-    group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['C', 'camera'], ['T', 'time of day'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
+    group('Looking around', h('p.hint', {}, 'Drag any free part of the screen to turn the view, all the way round and up or down. Pinch or scroll to move the camera closer or further. Tap twice to look ahead again. Once you drive, the view returns by itself.')),
+    group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['Q E', 'look around'], ['C', 'camera'], ['T', 'time of day'], ['V', 'car condition'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
   );
   refresh();
   /** Move the live tilt indicator. */

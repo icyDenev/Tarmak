@@ -1,3 +1,4 @@
+import type { CarModel } from './vehicles/carFormat';
 import type { StyleId } from './world/facade/plan';
 
 export type CityId = 'miami' | 'miami-beach' | 'nyc' | 'sofia' | 'varna';
@@ -148,6 +149,10 @@ export interface CarConfig {
   gears: number;
   colors: string[];
   body: CarBody;
+  /** For a player's own car: the built-in car it sounds like, where its model comes from, and whose work it is. */
+  sound?: string;
+  load?: () => Promise<CarModel>;
+  credit?: { title: string; author: string; licence: string; url: string } | null;
 }
 
 export const CARS: CarConfig[] = [
@@ -182,7 +187,9 @@ export const CARS: CarConfig[] = [
     body: { length: 4.86, width: 1.9, height: 1.71, wheelbase: 2.87, wheelRadius: 0.369, cowl: { z: 0.98, y: 1.12 }, roof: -0.35 },
   },
 ];
-export const carById = (id: string) => CARS.find((c) => c.id === id) ?? CARS[0];
+/** Cars the player brought along; see src/own. */
+export const OWN_CARS: CarConfig[] = [];
+export const carById = (id: string) => CARS.find((c) => c.id === id) ?? OWN_CARS.find((c) => c.id === id) ?? CARS[0];
 
 export interface QualityConfig {
   pixelRatio: number;

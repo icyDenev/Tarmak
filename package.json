@@ -9,6 +9,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "crash:build": "node scripts/crash/build.mjs",
     "maps:fetch": "node scripts/fetch-osm.mjs"
   },
   "dependencies": {

@@ -22,6 +22,7 @@ const PATHS = {
   left: 'M15.5 4 7 12l8.5 8 2-2.2L11.3 12l6.2-5.8z',
   right: 'M8.5 4 17 12l-8.5 8-2-2.2 6.2-5.8-6.2-5.8z',
   close: 'M5.6 4 12 10.4 18.4 4 20 5.6 13.6 12l6.4 6.4-1.6 1.6L12 13.6 5.6 20 4 18.4 10.4 12 4 5.6z',
+  plus: 'M10.7 4h2.6v6.7H20v2.6h-6.7V20h-2.6v-6.7H4v-2.6h6.7z',
   check: 'm9.4 18.4-6-6 2-2 4 4 9-9 2 2z',
 };
 export function icon(name: keyof typeof PATHS): SVGSVGElement {

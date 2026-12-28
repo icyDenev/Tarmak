@@ -3,7 +3,7 @@ import { cityMaterial } from '../engine/cityMaterial';
 import { makeFlakeNormal } from '../world/textures';
 import { SURF } from './carBuilder';
 import { PARTS, ZONES } from './carFormat';
-import { CRUMPLE_GLSL } from './crumple';
+import { CRUMPLE_GLSL, gridTexture } from './crumple';
 
 let flakes: THREE.Texture | null = null;
 
@@ -23,8 +23,9 @@ export interface CarUniforms {
   uGrime: { value: THREE.Vector4 };
   /** Car space to world space, for bumps that are worked out on the car. */
   uToWorld: { value: THREE.Matrix4 };
-  /** Deformation grid, the box it spans, which copy of it each panel follows, and 1 once anything is bent. */
+  /** Deformation grid, the copies of it that torn-off panels follow, the box it spans, which copy each panel follows, and 1 once anything is bent. */
   uCrumple: { value: THREE.Data3DTexture };
+  uTorn: { value: THREE.Data3DTexture };
   uCrumpleLo: { value: THREE.Vector3 };
   uCrumpleSpan: { value: THREE.Vector3 };
   uSlot: { value: Float32Array };
@@ -36,12 +37,7 @@ export interface CarUniforms {
 /** Stands in for the deformation grid of a car that cannot be damaged. */
 let none: THREE.Data3DTexture | null = null;
 function straight() {
-  if (!none) {
-    none = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
-    none.type = THREE.HalfFloatType;
-    none.needsUpdate = true;
-  }
-  return none;
+  return (none ??= gridTexture(1));
 }
 
 export function carUniforms(): CarUniforms {
@@ -56,6 +52,7 @@ export function carUniforms(): CarUniforms {
     uGrime: { value: new THREE.Vector4() },
     uToWorld: { value: new THREE.Matrix4() },
     uCrumple: { value: straight() },
+    uTorn: { value: straight() },
     uCrumpleLo: { value: new THREE.Vector3() },
     uCrumpleSpan: { value: new THREE.Vector3(1, 1, 1) },
     uSlot: { value: new Float32Array(PARTS.length) },
@@ -150,20 +147,41 @@ const FRAG_PARS = /* glsl */ `
   }
 `;
 
+const OWN_VERT = 'attribute vec4 aTint, aFinish; attribute vec2 aUv; varying vec2 vSkinUv; flat varying vec4 vTint, vFinish;';
+const OWN_FRAG = 'uniform highp sampler2DArray uSkin; varying vec2 vSkinUv; flat varying vec4 vTint, vFinish;';
+const OWN_COLOR = /* glsl */ `
+  if (is(${SURF.own})) {
+    cc = vTint.rgb * vTint.rgb;
+    float layer = floor(vTint.a * 255.0 + 0.5) - 1.0;
+    vec4 texel = texture(uSkin, vec3(vSkinUv, max(layer, 0.0)));
+    if (layer >= 0.0) {
+      if (vFinish.w > 0.5 && texel.a < 0.4) discard;
+      cc *= texel.rgb;
+    }
+    cRough = vFinish.x; cMetal = vFinish.y; cCoat = vFinish.z;
+  }`;
+/** Lamps glow in the colour of the lens. */
+const OWN_LIGHT = /* glsl */ `
+  else if (is(${SURF.own}) && vSurf.y >= ${ZONES.indexOf('headL')} && vSurf.y <= ${ZONES.indexOf('headR')}) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * (0.08 + 0.92 * dot(diffuseColor.rgb, vec3(0.333))) * uLamps.x * 0.4 * whole;
+  else if (is(${SURF.own}) && vSurf.y >= ${ZONES.indexOf('tailL')} && vSurf.y <= ${ZONES.indexOf('tailR')}) totalEmissiveRadiance += vec3(1.0, 0.02, 0.01) * (0.1 + 0.9 * max(diffuseColor.r - 0.3 * diffuseColor.g, 0.0)) * uLamps.y * whole;`;
+
 /**
  * One material for everything solid on a car. The surface code picks colour and finish, which keeps
  * the car to a single draw call however many panels are hanging off it.
  */
-export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
+export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): THREE.MeshPhysicalMaterial {
   flakes ??= makeFlakeNormal();
+  // A player's own car brings colours, finish and pictures along with its vertices.
+  const own = !!skin;
   return cityMaterial(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 }), {
-    key: 'car-solid',
-    uniforms: { ...u, uFlakes: { value: flakes } },
-    vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
+    key: own ? 'car-own' : 'car-solid',
+    uniforms: { ...u, uFlakes: { value: flakes }, ...(own && { uSkin: { value: skin } }) },
+    vertexPars: `${VERT_PARS} ${own ? OWN_VERT : ''} varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
-    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = bent.w; vSurf = ivec2(aInfo.yz + 0.5); ${MOVED}`,
+    vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = bent.w; vSurf = ivec2(aInfo.yz + 0.5); ${own ? 'vTint = aTint; vFinish = aFinish; vSkinUv = aUv;' : ''} ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
+      ${own ? OWN_FRAG : ''}
       varying float vWear;
       uniform sampler2D uFlakes;
       uniform vec3 uPaint, uAccent;
@@ -212,14 +230,16 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
         cc *= 1.0 - 0.75 * clamp(groove, 0.0, 1.0) * run;
         cc *= 1.0 + 0.5 * (1.0 - run) * step(0.8, fract(r * 70.0));
       }
-      if (!gl_FrontFacing && (painted || is(${SURF.carbon}))) { cc = uPaint * 0.12 + 0.035; cRough = 0.65; cMetal = 0.2; cCoat = 0.0; cFlake = 0.0; }
+      ${own ? OWN_COLOR : ''}
+      if (${own ? 'false' : '!gl_FrontFacing'} && (painted || is(${SURF.carbon}))) { cc = uPaint * 0.12 + 0.035; cRough = 0.65; cMetal = 0.2; cCoat = 0.0; cFlake = 0.0; }
       // Dead lamps show a dark, jagged hole.
-      if ((is(${SURF.head}) || is(${SURF.tail})) && uZone[vSurf.y] > 0.5) { cc *= 0.12 + 0.5 * step(0.62, hash2(floor(vObj.xy * 45.0))); cRough = 0.7; cCoat = 0.0; }
-      if ((painted || is(${SURF.carbon})) && vWear > 0.02) {
+      if ((is(${SURF.head}) || is(${SURF.tail})${own ? ` || (is(${SURF.own}) && vSurf.y > 0)` : ''}) && uZone[vSurf.y] > 0.5) { cc *= 0.12 + 0.5 * step(0.62, hash2(floor(vObj.xy * 45.0))); cRough = 0.7; cCoat = 0.0; }
+      skin = painted || is(${SURF.carbon})${own ? ' || (vFinish.z > 0.5 && is(' + SURF.own + '))' : ''};
+      if (skin && vWear > 0.02) {
         // Paint flakes off along the creases: primer first, then bare metal, with scratches around.
         float grain = texture2D(uNoise, vObj.zy * 7.7 + vObj.x * 3.1).g * 0.45 + texture2D(uNoise, vObj.xz * 21.0 + vObj.y * 15.0).g * 0.55;
         float lost = vWear * 0.6 + grain - 0.55;
-        float scratch = step(0.86, texture2D(uNoise, vec2(vObj.y * 7.0 + vObj.x * 0.4, vObj.z * 0.22)).b + vWear * 0.28);
+        float scratch = step(0.86, texture2D(uNoise, vec2(vObj.y * 7.0 + vObj.x * 0.4, vObj.z * 0.22)).b + vWear * 0.28) * smoothstep(0.12, 0.45, vWear);
         float primer = smoothstep(0.44, 0.47, lost), bare = smoothstep(0.62, 0.66, lost);
         cc = mix(cc, vec3(0.2, 0.19, 0.18), max(primer, scratch * 0.6));
         cc = mix(cc, vec3(0.42, 0.41, 0.4), bare);
@@ -227,7 +247,6 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
         cCoat *= 1.0 - max(primer, scratch * 0.7);
         cFlake *= 1.0 - primer;
       }
-      skin = painted || is(${SURF.carbon});
       gMud = 0.0; gCrust = 0.0;
       if (uGrime.y > 0.01 && !is(${SURF.cabin}) && !is(${SURF.accent}) && !is(${SURF.disc})) {
         vec3 at = is(${SURF.tyre}) || is(${SURF.rim}) || is(${SURF.caliper}) ? vec3(0.8, 0.1 + 0.25 * hash1(float(vSurf.x)), uHubs.y) : vObj;
@@ -266,20 +285,31 @@ export function makeCarMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       float whole = 1.0 - step(0.5, uZone[vSurf.y]);
       if (is(${SURF.head})) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * uLamps.x * whole;
       else if (is(${SURF.tail})) totalEmissiveRadiance += vec3(1.0, 0.012, 0.006) * uLamps.y * whole * ribs(vObj.y);
+      ${own ? OWN_LIGHT : ''}
       else if (vSurf.y == ${ZONES.indexOf('screen')} && uNight > 0.2) totalEmissiveRadiance += vec3(0.05, 0.16, 0.24) * step(0.55, hash2(floor(vObj.xy * vec2(60.0, 90.0))));`,
   });
 }
 
+/** On a player's car the lens itself lights up, because the bulb behind it may not have been found. */
+const LENS_LIGHT = /* glsl */ `
+  if (vSurf.y >= ${ZONES.indexOf('headL')} && uZone[vSurf.y] < 0.5) {
+    bool ahead = vSurf.y <= ${ZONES.indexOf('headR')};
+    float shine = ahead ? uLamps.x : uLamps.y;
+    totalEmissiveRadiance += (ahead ? vec3(1.0, 0.95, 0.86) : vec3(1.0, 0.02, 0.01)) * shine * 0.22;
+    diffuseColor.a = max(diffuseColor.a, 0.35 * smoothstep(0.3, 4.0, shine));
+  }`;
+
 /** Windows. Toughened side glass falls out in crumbs; the laminated windscreen turns into a white web. */
-export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
+export function makeGlassMaterial(u: CarUniforms, own = false): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ color: '#04070a', roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, envMapIntensity: 1.5 }), {
-    key: 'car-glass',
+    key: own ? 'car-own-glass' : 'car-glass',
     uniforms: u,
     vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
     vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
+      uniform vec2 uLamps;
       float gWeb, gWet;
       // Cracks run out from the blow and are joined by rings.
       float web(vec3 p, vec3 c) {
@@ -320,7 +350,8 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
         vec3 drops = wetness(vObj, normalize(vCarN)) * gWet;
         clearcoatNormal = normalize(clearcoatNormal + (viewMatrix * uToWorld * vec4(drops, 0.0)).xyz);
         diffuseColor.a = max(diffuseColor.a, min(1.0, length(drops)) * 0.75);
-      }`,
+      }
+      ${own ? LENS_LIGHT : ''}`,
     physical: 'material.clearcoat *= (1.0 - gWeb) * (1.0 - max(gMud, gCrust));',
   });
 }
@@ -329,7 +360,7 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
 export function makeCarDepth(u: CarUniforms): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
-    for (const k of ['uPart', 'uCrumple', 'uCrumpleLo', 'uCrumpleSpan', 'uSlot', 'uHurt']) s.uniforms[k] = u[k];
+    for (const k of ['uPart', 'uCrumple', 'uTorn', 'uCrumpleLo', 'uCrumpleSpan', 'uSlot', 'uHurt']) s.uniforms[k] = u[k];
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${BEND}\n${MOVED}`);
   };

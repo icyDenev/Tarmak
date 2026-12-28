@@ -6,7 +6,7 @@ import { groundPose } from '../world/terrain';
 import { hullPoints, type LooseThings, RigidBody } from '../world/loose';
 import { PARTS, ZONES, type CarModel } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
-import type { CarDamage } from './damage';
+import { type CarDamage, softness } from './damage';
 import type { Vehicle } from './physics';
 import type { Weathering } from './weathering';
 
@@ -39,8 +39,8 @@ export class PlayerCar {
     const u = this.uniforms;
     u.uToWorld.value = this.body.matrixWorld;
     u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
-    this.paint = makeCarMaterial(u);
-    const glass = makeGlassMaterial(u);
+    this.paint = makeCarMaterial(u, model.skin);
+    const glass = makeGlassMaterial(u, !!model.skin);
     const depth = makeCarDepth(u);
     this.setColor(color);
     [model.body, model.glass].forEach((geo, i) => {
@@ -88,13 +88,13 @@ export class PlayerCar {
       if (hurt && damage) {
         // The hub goes where the metal around it went, and the wheel folds under the arch when its arm breaks.
         damage.crumple.moved(h, this.v);
-        this.v.y = h.y - (hurt.flat ? 0.035 : 0);
+        this.v.y = h.y - softness(hurt) * 0.035 + this.travel[i];
         if (hurt.broken) this.v.x -= Math.sign(h.x) * 0.06;
       } else this.v.copy(h);
       const lock = damage && i < 2 && damage.wheels[i].broken ? 0.3 : 1;
       // Lean and steer, then flip the right-hand wheels so the rim faces out, then spin about the axle.
       this.q.setFromEuler(this.e.set(0, (i < 2 ? -steer * lock : 0) - (hurt?.toe ?? 0), hurt?.camber ?? 0, 'YZX'));
-      this.m.compose(this.v, this.q, hurt?.gone ? ZERO : ONE);
+      this.m.compose(this.v, this.q, hurt?.gone ? ZERO : this.model.wheelScale?.[i] ?? ONE);
       this.m.multiply(this.m2.makeRotationY(side));
       this.calipers.setMatrixAt(i, this.m);
       this.wheels.setMatrixAt(i, this.m.multiply(this.m2.makeRotationX((side ? -spin : spin) * (hurt?.broken ? 0 : 1))));
@@ -106,13 +106,15 @@ export class PlayerCar {
   update(v: Vehicle, dt: number, night: number, damage: CarDamage, loose?: LooseThings) {
     const { wheelbase, width } = this.config.body;
     this.root.position.set(v.x, groundPose(v.x, v.z, v.yaw, wheelbase / 2, width / 2, this.root.quaternion) - v.ground.sink, v.z);
+    this.settle(v, dt);
     this.spin += (v.forwardSpeed / this.config.body.wheelRadius) * dt * (v.handbrake ? 0.15 : 1);
     this.steer += (v.steerAngle - this.steer) * Math.min(1, dt * 18);
     // Every corner stands as high as what is left under it.
-    const [fl, fr, rl, rr] = [0, 1, 2, 3].map((i) => damage.sunk(i));
+    const [fl, fr, rl, rr] = [0, 1, 2, 3].map((i) => (v.free ? 0 : damage.sunk(i)));
     this.sag[0] += ((fl + fr - rl - rr) / 2 / wheelbase - this.sag[0]) * Math.min(1, dt * 14);
     this.sag[1] += ((fr + rr - fl - rl) / 2 / (width * 0.8) - this.sag[1]) * Math.min(1, dt * 14);
     this.sag[2] += ((fl + fr + rl + rr) / 4 - this.sag[2]) * Math.min(1, dt * 14);
+    [0, 1, 2, 3].forEach((i) => (this.travel[i] = v.free ? v.free.travel[i] + damage.sunk(i) : this.travel[i] * Math.exp(-dt * 14)));
     this.pose(this.spin, this.steer, v.pitch + this.sag[0], v.roll + this.sag[1], v.heave - this.sag[2], damage);
     this.root.updateMatrixWorld();
     this.applyDamage(v, dt, damage, loose);
@@ -137,6 +139,29 @@ export class PlayerCar {
   }
 
   private readonly sag = [0, 0, 0];
+  private readonly travel = [0, 0, 0, 0];
+  /** What is left of the pose of a crash after it is over: the car sinks back onto its wheels. */
+  private readonly rest = { on: false, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+
+  /** While a crash throws the car about, it is drawn where the crash has put it. */
+  private settle(v: Vehicle, dt: number) {
+    const { root, rest } = this;
+    if (v.free) {
+      rest.position.copy(v.free.position).sub(root.position);
+      rest.quaternion.copy(root.quaternion).invert().multiply(v.free.quaternion);
+      rest.on = true;
+    } else if (rest.on) {
+      const keep = Math.exp(-dt * 7);
+      // Put back on the road somewhere else, there is nothing to sink back from.
+      if (rest.position.lengthSq() > 1) rest.quaternion.identity();
+      rest.position.multiplyScalar(rest.position.lengthSq() > 1 ? 0 : keep);
+      rest.quaternion.slerp(UPRIGHT, 1 - keep);
+      rest.on = rest.position.lengthSq() > 1e-7 || Math.abs(rest.quaternion.w) < 0.999999;
+    } else return;
+    root.position.add(rest.position);
+    root.quaternion.multiply(rest.quaternion);
+  }
+
 
   private applyDamage(v: Vehicle, dt: number, damage: CarDamage, loose?: LooseThings) {
     const { uniforms: u, model } = this;
@@ -152,6 +177,7 @@ export class PlayerCar {
     const { crumple } = damage;
     crumple.upload();
     u.uCrumple.value = crumple.texture;
+    u.uTorn.value = crumple.torn;
     u.uCrumpleLo.value = crumple.lo;
     u.uCrumpleSpan.value = crumple.span;
     u.uSlot.value = crumple.slots;
@@ -192,7 +218,7 @@ export class PlayerCar {
         this.lost.push(w.body);
       }
       if (!w.body) return;
-      this.m.compose(w.body.pos, w.body.q, ONE).premultiply(this.m2.copy(this.root.matrixWorld).invert());
+      this.m.compose(w.body.pos, w.body.q, model.wheelScale?.[i] ?? ONE).premultiply(this.m2.copy(this.root.matrixWorld).invert());
       if (i % 2) this.m.multiply(this.m2.makeRotationY(Math.PI));
       this.wheels.setMatrixAt(i, this.m);
     });
@@ -235,6 +261,7 @@ export class PlayerCar {
   }
 }
 const clampAcc = (a: number) => Math.max(-14, Math.min(14, a));
+const UPRIGHT = new THREE.Quaternion();
 const ONE = new THREE.Vector3(1, 1, 1);
 const ZERO = new THREE.Vector3(1e-6, 1e-6, 1e-6);
 const WARM = new THREE.Color(1, 0.93, 0.8);

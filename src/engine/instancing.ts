@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { CASTS, limitCasters, sendFirst, type View } from './cull';
+import { NO_REFLECT } from './reflection';
 
 /** One placed copy of a prop. */
 export interface Placement {
@@ -48,13 +50,24 @@ float reachFade() {
 `;
 
 /**
- * A prop type drawn with one InstancedMesh. Only copies within `radius` of the camera are uploaded;
- * the list is refreshed when the camera has moved far enough to matter.
+ * A prop type drawn with one InstancedMesh. Copies within `radius` of the camera are kept at hand; the list
+ * is refreshed when the camera has moved far enough to matter. Of those, only the ones in view are drawn.
  */
 export class InstanceField {
   readonly mesh: THREE.InstancedMesh;
-  /** Placement index held by each live instance. */
+  /** Placement indices of the copies within reach. */
+  readonly near: number[] = [];
+  /** Placement index held by each instance that is drawn, those that throw a shadow into view first. */
   readonly live: number[] = [];
+  /** Called when `live` has changed, to bring attributes that this class does not know up to date. */
+  onList: (() => void) | null = null;
+  /** Where the copies of `near` stand. */
+  private placed: Float32Array;
+  private casters = 0;
+  /** The view that `live` was chosen for. */
+  private seen = -1;
+  /** Furthest that any vertex is from the origin of the prop. */
+  private readonly size: number;
   private lastX = Infinity;
   private lastZ = Infinity;
   /** Everything closer than this is certain to be in the list until the next refresh. */
@@ -67,9 +80,14 @@ export class InstanceField {
     this.mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, Math.min(capacity, items.length)));
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
+    limitCasters(this.mesh, () => this.casters);
+    this.placed = new Float32Array(this.capacity * 16);
+    geometry.computeBoundingSphere();
+    this.size = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius;
     this.shown = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1);
     geometry.setAttribute('iReach', this.shown);
     if (items.some((i) => i.color)) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3).fill(1), 3);
+    for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor]) a?.setUsage(THREE.DynamicDrawUsage);
     items.forEach((it, i) => {
       const k = this.key(it.x, it.z);
       const list = this.grid.get(k);
@@ -85,18 +103,19 @@ export class InstanceField {
     return Math.floor(x / this.cell) * 8192 + Math.floor(z / this.cell);
   }
 
-  /** Upload a copy again after its pose changed. */
+  /** Show a copy where it is now, after its pose changed. */
   refresh(index: number) {
-    const k = this.live.indexOf(index);
+    const k = this.near.indexOf(index);
     const pose = this.items[index].pose;
     if (k < 0 || !pose) return;
-    this.mesh.setMatrixAt(k, pose);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    pose.toArray(this.placed, k * 16);
+    // It may have come into view, or left it.
+    this.seen = -1;
   }
 
-  /** Returns true when the set of live instances changed. */
-  update(x: number, z: number, force = false): boolean {
-    if (!force && Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * STEP) return false;
+  /** Find the copies within reach of the camera. */
+  update(x: number, z: number) {
+    if (Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * STEP) return;
     this.lastX = x;
     this.lastZ = z;
     const found: [number, number][] = [];
@@ -110,23 +129,52 @@ export class InstanceField {
     const full = found.length > this.capacity;
     if (full) found.sort((a, b) => a[0] - b[0]);
     const n = Math.min(found.length, this.capacity);
-    const state = this.items[0]?.state === undefined ? null : (this.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute | undefined);
     this.reach = (full ? found[n - 1][0] : r) - r * STEP;
     this.shown.array.fill(this.lights ? -this.reach : this.reach);
     this.shown.needsUpdate = true;
-    this.live.length = n;
+    this.near.length = n;
     for (let k = 0; k < n; k++) {
-      const i = found[k][1];
+      const i = (this.near[k] = found[k][1]);
       const it = this.items[i];
-      this.live[k] = i;
-      this.mesh.setMatrixAt(k, it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sz ?? it.sx)));
-      if (it.color) this.mesh.setColorAt(k, it.color);
-      state?.setX(k, it.state ?? 1);
+      (it.pose ?? m.compose(p.set(it.x, it.y, it.z), q.setFromAxisAngle(UP, it.yaw), s.set(it.sx, it.sy, it.sz ?? it.sx))).toArray(this.placed, k * 16);
     }
-    if (state) state.needsUpdate = true;
-    this.mesh.count = n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    return true;
+    this.seen = -1;
+  }
+
+  /** Choose the copies to draw. Costs nothing while the view has hardly moved. */
+  cull(view: View) {
+    if (this.seen === view.version) return;
+    this.seen = view.version;
+    const { mesh, near, live, items, placed, size } = this;
+    const mirrored = !mesh.layers.isEnabled(NO_REFLECT);
+    const matrices = mesh.instanceMatrix.array as Float32Array;
+    const late: number[] = [];
+    let n = 0;
+    const show = (k: number) => {
+      const it = items[near[k]];
+      for (let e = 0; e < 16; e++) matrices[n * 16 + e] = placed[k * 16 + e];
+      if (it.color) mesh.setColorAt(n, it.color);
+      live[n++] = near[k];
+    };
+    live.length = near.length;
+    for (let k = 0; k < near.length; k++) {
+      const it = items[near[k]];
+      const sees = view.sees(placed[k * 16 + 12], placed[k * 16 + 13], placed[k * 16 + 14], size * Math.max(it.sx, it.sy, it.sz ?? 0), mirrored, mesh.castShadow);
+      if (sees & CASTS) show(k);
+      else if (sees) late.push(k);
+    }
+    this.casters = n;
+    late.forEach(show);
+    live.length = mesh.count = n;
+    mesh.visible = n > 0;
+    if (!n) return;
+    sendFirst(mesh.instanceMatrix, n);
+    if (mesh.instanceColor) sendFirst(mesh.instanceColor, n);
+    if (items[0].state !== undefined) {
+      const state = mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
+      for (let k = 0; k < n; k++) state.setX(k, items[live[k]].state ?? 1);
+      sendFirst(state, n);
+    }
+    this.onList?.();
   }
 }

@@ -223,6 +223,14 @@ export class TraceField extends Window {
     this.fadeScene.add(full);
   }
 
+  /** Build the shaders before the first mark is made. */
+  prepare(r: THREE.WebGLRenderer) {
+    this.aside(r, () => {
+      r.setRenderTarget(this.target);
+      for (const s of [this.scene, this.fadeScene]) r.compile(s, this.camera);
+    });
+  }
+
   update(r: THREE.WebGLRenderer, x: number, z: number, dt: number, time: number, fading: Fading) {
     const rates = [fading.rut, fading.berm, fading.film, fading.wet];
     const [tex, at] = this.far ? [traceUniforms.uTraceFar, traceUniforms.uTraceFarAt] : [traceUniforms.uTrace, traceUniforms.uTraceAt];
@@ -363,6 +371,14 @@ export class Ripples extends Window {
     const mesh = new THREE.Mesh(this.s.g, this.pushMat);
     mesh.frustumCulled = false;
     this.pushScene.add(mesh);
+  }
+
+  /** Build the shaders before the first splash. */
+  prepare(r: THREE.WebGLRenderer) {
+    this.aside(r, () => {
+      r.setRenderTarget(this.a);
+      for (const s of [this.pushScene, this.stepScene]) r.compile(s, this.camera);
+    });
   }
 
   /** Something moves through the water from one point to another, `depth` metres deep. */

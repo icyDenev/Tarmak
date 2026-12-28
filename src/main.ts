@@ -8,6 +8,7 @@ import { cityUniforms } from './engine/cityMaterial';
 import { Pipeline } from './engine/pipeline';
 import { Game } from './game';
 import { InputManager } from './input/input';
+import { LookPad } from './input/lookPad';
 import { TILT_MESSAGES } from './input/tilt';
 import { isTouch, loadSettings, saveSettings, type Settings } from './settings';
 import { h, icon, toast } from './ui/dom';
@@ -16,12 +17,16 @@ import { GarageScene } from './ui/garage3d';
 import { Hud } from './ui/hud';
 import { settingsPanel } from './ui/settingsPanel';
 import type { Fault } from './vehicles/damage';
+import { loadOwnCars } from './own/ownCars';
 import { hasCity, loadCity } from './world/osmLoader';
 import * as THREE from 'three';
 
 type State = 'garage' | 'loading' | 'driving' | 'paused' | 'busted';
 
 const settings = loadSettings();
+// Cars the player added. A browser that keeps nothing, as in private windows, must not hold up the game.
+await Promise.race([loadOwnCars().catch((err) => console.warn('No cars of your own', err)), new Promise((r) => setTimeout(r, 1500))]);
+settings.car = carById(settings.car).id;
 if (!hasCity(settings.city)) settings.city = CITIES.find((c) => hasCity(c.id))?.id ?? settings.city;
 const ui = document.getElementById('ui')!;
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -74,6 +79,9 @@ function applySetting(key: keyof Settings) {
       pipeline.setQuality(QUALITY[settings.quality]);
       game?.setQuality(settings.quality);
       break;
+    case 'meter':
+      hud?.setMeter(settings.meter);
+      break;
     case 'volume':
       audio.setVolume(settings.volume);
   }
@@ -96,11 +104,16 @@ const garageUI = new GarageUI({
     saveSettings(settings);
   },
   onDrive: () => void drive(),
+  onPreview: (cfg) => studio.setCar(cfg, cfg.colors[0] ?? '#ffffff'),
+});
+for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, (e) => {
+  e.preventDefault();
+  if (type === 'drop' && state === 'garage' && e.dataTransfer?.files.length) garageUI.drop([...e.dataTransfer.files]);
 });
 
 function showCar() {
   const c = carById(settings.car);
-  studio.setCar(c, settings.colors[c.id] ?? c.colors[0]).catch(() => toast('That car did not load. Check the connection and try again.'));
+  studio.setCar(c, settings.colors[c.id] ?? c.colors[0] ?? '#ffffff').catch(() => toast('That car did not load. Check the connection and try again.'));
 }
 async function showCity() {
   const id = settings.city;
@@ -127,6 +140,7 @@ function enterGarage() {
   garageUI.refresh();
 }
 function leaveGame() {
+  lookPad.clear();
   input.enabled = false;
   input.release();
   audio.setActive(false);
@@ -150,6 +164,8 @@ window.addEventListener('pointerup', () => {
   dragX = null;
   studio.release();
 });
+
+const lookPad = new LookPad(canvas, () => (state === 'driving' && game ? game.rig.look : null));
 
 // ---- driving ------------------------------------------------------------------------------------
 
@@ -180,7 +196,7 @@ async function drive() {
     const map = await loadCity(settings.city);
     bar.style.transform = 'scaleX(0.2)';
     const car = carById(settings.car);
-    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0], settings.mode, settings.time, settings.weather, settings.quality, (f, text) => {
+    game = await Game.create(pipeline, map, cfg, car, settings.colors[car.id] ?? car.colors[0] ?? '#ffffff', settings.mode, settings.time, settings.weather, settings.quality, (f, text) => {
       bar.style.transform = `scaleX(${f})`;
       label.textContent = text;
     });
@@ -192,8 +208,9 @@ async function drive() {
     return;
   }
   game.rig.mode = settings.camera;
-  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair }, settings.mode === 'wanted');
+  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
   hud.setSteering(settings.steering);
+  hud.setMeter(settings.meter);
   ui.replaceChildren(hud.el);
   if (isTouch()) ui.append(rotateHint());
   audio.unlock();
@@ -204,7 +221,7 @@ async function drive() {
   input.enabled = true;
   state = 'driving';
   if (settings.mode === 'wanted') hud.flash('Heat 1: get moving', true, 2.6);
-  else if (!isTouch()) hud.flash('W A S D to drive, Space to drift', false, 3.5);
+  else hud.flash(isTouch() ? 'Drag the screen to look around' : 'W A S D to drive, drag to look around', false, 3.5);
 }
 
 function rotateHint() {
@@ -219,13 +236,14 @@ function repair() {
   hud?.offerTow(false);
 }
 const FAULTS: Record<Fault, string> = {
-  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', tyre: 'Tyre burst',
-  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead',
+  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
+  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead', overturned: 'Car overturned',
 };
 
 function nextCamera() {
   if (!game) return;
   settings.camera = game.rig.mode = (game.rig.mode + 1) % CAMERA_NAMES.length;
+  game.rig.look.recenter();
   hud?.showCamera(game.rig.mode);
   saveSettings(settings);
 }
@@ -235,6 +253,10 @@ function nextTime() {
   settings.time = order[(order.indexOf(game.time) + 1) % 3];
   game.setTime(settings.time);
   hud?.showTime(settings.time);
+  saveSettings(settings);
+}
+function showCondition(open: boolean) {
+  settings.condition = open;
   saveSettings(settings);
 }
 function switchUnits() {
@@ -258,6 +280,7 @@ function openModal(el: HTMLElement, tick?: () => void) {
 function pause() {
   if (state === 'paused') return resume();
   if (state !== 'driving') return;
+  lookPad.clear();
   state = 'paused';
   input.enabled = false;
   input.release();
@@ -308,6 +331,7 @@ input.onAction = (a) => {
   else if (a === 'camera') nextCamera();
   else if (a === 'time') nextTime();
   else if (a === 'units') switchUnits();
+  else if (a === 'condition') hud?.toggleCondition();
   else if (a === 'reset') repair();
 };
 document.addEventListener('visibilitychange', () => {
@@ -323,6 +347,8 @@ let bustedAt = 0;
 let fpsFrames = 0;
 let fpsTime = 0;
 let settle = 0;
+/** Milliseconds spent since the last measurement on the game itself and on handing pictures to the graphics chip, and the longest frame. */
+let gameTime = 0, pictureTime = 0, slowest = 0;
 const auto = !new URLSearchParams(location.search).has('fixed');
 
 /** One frame. `real` is the elapsed wall-clock time in seconds. */
@@ -344,18 +370,22 @@ function frame(real: number) {
   const { session } = game;
   slow = state === 'busted' ? Math.max(0.12, slow - real * 1.6) : 1;
   const dt = real * slow;
+  const started = performance.now();
+  if (input.lookTurn) game.rig.look.turn(input.lookTurn * 2.4 * real, 0);
   game.update(dt, real, input.update(real));
   for (const e of session.events) {
     if (e.type === 'impact') audio.crash(e.strength);
     else if (e.type === 'honk') audio.honk(e.car, e.long, session.player);
     else if (e.type === 'breach') audio.crash(Math.max(9.5, e.speed));
     else if (e.type === 'fault') {
-      hud.flash(FAULTS[e.what], e.what === 'engine', e.what === 'engine' ? 4 : 2.6);
-      if (e.what === 'engine') hud.offerTow(true);
+      const stuck = e.what === 'engine' || e.what === 'overturned';
+      hud.flash(FAULTS[e.what], stuck, stuck ? 4 : 2.6);
+      if (stuck) hud.offerTow(true);
     } else if (e.type === 'heat') {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);
     } else {
+      lookPad.clear();
       state = 'busted';
       bustedAt = performance.now();
       input.enabled = false;
@@ -375,24 +405,31 @@ function frame(real: number) {
   hud.update(real, session, settings.units);
   const units = session.police.units.filter((u) => u.role !== 'block' || u.car.speed > 0).map((u) => ({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz }));
   audio.update(session.player, game.car, cityUniforms.uWet.value > 0.6 ? 1 : 0, units, session.police.heli);
+  const drawn = performance.now();
   game.render(real);
+  gameTime += drawn - started;
+  pictureTime += performance.now() - drawn;
 }
 
 function loop(now: number) {
   requestAnimationFrame(loop);
-  const real = Math.min(0.1, (now - last) / 1000);
+  const passed = now - last;
+  const real = Math.min(0.1, passed / 1000);
   last = now;
   frame(real);
   // Measure over two-second windows and adjust the resolution, but only while driving.
-  if (state === 'driving' && auto) {
+  if (state === 'driving') {
     fpsFrames++;
     fpsTime += real;
     settle += real;
+    if (settle > 1) slowest = Math.max(slowest, passed);
     if (fpsTime > 2) {
-      if (settle > 5) pipeline.adapt(fpsFrames / fpsTime);
-      fpsFrames = fpsTime = 0;
+      const fps = fpsFrames / fpsTime;
+      if (settings.meter) hud?.showMeter(fps, slowest, gameTime / fpsFrames, pictureTime / fpsFrames, pipeline.sharpness);
+      if (settle > 5 && auto) pipeline.adapt(fps, gameTime / 1000 / fpsTime);
+      fpsFrames = fpsTime = gameTime = pictureTime = slowest = 0;
     }
-  } else fpsFrames = fpsTime = settle = 0;
+  } else fpsFrames = fpsTime = settle = gameTime = pictureTime = slowest = 0;
 }
 
 window.addEventListener('resize', () => pipeline.resize());

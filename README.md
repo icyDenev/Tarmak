@@ -23,16 +23,29 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | --- | --- |
 | `W A S D` or arrows | Drive |
 | `Space` | Handbrake |
+| Drag, or `Q` and `E` | Look around; double-click to look ahead again |
+| Mouse wheel | Camera closer or further |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
+| `V` | Car condition: open or close the list of parts |
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
+
+On a phone, drag any free part of the screen to look around, pinch to move the camera, and tap twice to look ahead again. Touches on or right beside the driving controls never turn the view. The view returns behind the car a moment after you let go, but only while the car is moving (`src/engine/lookAround.ts`).
 
 ### Water, snow and sand
 
 - `src/engine/airborne.ts`: gravity, air drag and a car's wake. `src/vehicles/footing.ts`: how far tyres sink, what that costs, and when they float on water. Both use SI units and are tested against measured values.
 - `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
 - `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
+
+### Your own car models
+
+**Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
+
+### Car condition
+
+The panel at the top right shows the engine temperature, the coolant, the pressure in each tyre and the car from above, dented where the real one is. Tap it for the engine, radiator, gearbox, battery, steering and suspension. `src/vehicles/condition.ts` turns the damage model into what is shown and holds the colour scale; `src/ui/conditionView.ts` draws it.
 
 ## Put it online
 
@@ -81,9 +94,18 @@ Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a w
 
 ## Crash damage
 
-Hits dent the bodywork where they land: a pole leaves a notch, a wall flattens the whole nose. Glass and lamps crack or fall out, panels work loose and tear off, and wheels bend. Bent wheels pull to one side and cost some power, but the car always stays drivable. "Back to road" repairs it. The model lives in `src/vehicles/damage.ts`.
+Gentle knocks dent the bodywork where they land. From about 9 km/h into something solid, the player's car becomes a soft body until it is back on its wheels and calm: 336 weighted points joined by 2270 struts that spring back a little and then bend for good, worked out 960 times a second. Those sums are written in C (`scripts/crash/crash.c`) and compiled to WebAssembly, four struts at a time; `src/vehicles/softbody.ts` sets them up. Walls, posts, trees, other cars and the road push on those points, and four springs with tyres carry them (`src/vehicles/softcrash.ts`), so the car can fold in any direction, spin, climb and roll over. Only the player's car does this; traffic and police cars dent. After a change to `crash.c`, run `npm run crash:build` (needs clang and lld 16 or newer) and commit the new `src/vehicles/crashCode.ts`; a test fails if you forget.
+
+`src/vehicles/damage.ts` decides what fails when the metal moves: glass and lamps crack, panels and lamps work loose and tear off, wheels bend or break away, and the radiator, engine, gearbox, battery and steering give up. A badly damaged car may not drive at all. "Back to road" repairs it. Lamps are cut out of the bodywork into mounts of their own when a model is loaded (`mountLamps` in `carFormat.ts`), using the lamp zones of the model.
 
 Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. Traffic, parked and police cars fold in on the side that was hit and lose paint and lamps (`src/vehicles/bruises.ts`). How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
+
+## Speed
+
+Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
+
+- Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
+- Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
 ## Credits
 

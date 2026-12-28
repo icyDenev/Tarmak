@@ -13,6 +13,10 @@ export interface Settings {
   units: 'kmh' | 'mph';
   volume: number;
   camera: number;
+  /** The list of parts next to the car condition is open. */
+  condition: boolean;
+  /** Frames per second and what they are spent on are shown while driving. */
+  meter: boolean;
 }
 
 export const isTouch = () => matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
@@ -29,7 +33,7 @@ const KEY = 'tarmak-settings';
 export function loadSettings(): Settings {
   const base: Settings = {
     car: 'norda', colors: {}, city: 'sofia', time: 'night', weather: 'rain', mode: 'drive', quality: guessQuality(),
-    steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0,
+    steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0, condition: false, meter: false,
   };
   try {
     return { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>) };

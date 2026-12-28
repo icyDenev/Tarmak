@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { groundAt } from '../world/terrain';
 import { type Hole, MAX_HOLES } from '../world/collision';
+import { GOODS_H, GOODS_W } from '../world/facade/goods';
+import { pictureOf } from '../world/facade/interiors';
+import type { FacadeSet } from '../world/facade/textures';
 import { cityMaterial } from './cityMaterial';
 
 /** Holes in the walls, shared by every material that has to leave them open. */
@@ -39,13 +42,22 @@ export const BREACH_GLSL = /* glsl */ `
   }`;
 
 const RING = 40;
+/** Rooms are this deep and high; the furniture stands just beyond where a car gets stuck. */
+const ROOM_DEPTH = 3, ROOM_HEIGHT = 3.1, FURNITURE_AT = 2.05;
+/** Kinds of face: the broken edge, then the parts of the room. */
+const [EDGE, BACK, SIDE, FLOOR, CEILING, FURNITURE, STEP] = [0, 1, 2, 3, 4, 5, 6];
+/** Homes have boards on the floor, everything else tiles or concrete. */
+const LAST_HOME = pictureOf('bedroom');
+
 /** What shows through the holes: the broken edge of the wall and the room behind it. */
 export class Breaches {
   readonly mesh: THREE.InstancedMesh;
   private is: THREE.InstancedBufferAttribute;
+  private room: THREE.InstancedBufferAttribute;
+  private fit: THREE.InstancedBufferAttribute;
 
-  constructor() {
-    // aHole.x angle around the hole; y 0 at the wall's face and 1 at its back; z 0 edge, 1 room.
+  constructor(tex: FacadeSet) {
+    // aHole: x angle around the hole, y 0 at the wall's face and 1 at its back, z the kind of face.
     const v: number[] = [], tag: number[] = [];
     const quad = (p: number[][], t: number[][]) => {
       for (const i of [0, 1, 2, 0, 2, 3]) {
@@ -55,57 +67,99 @@ export class Breaches {
     };
     for (let i = 0; i < RING; i++) {
       const a = (i / RING) * Math.PI * 2 - Math.PI, b = ((i + 1) / RING) * Math.PI * 2 - Math.PI;
-      quad([[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], [[a, 0, 0], [b, 0, 0], [b, 1, 0], [a, 1, 0]]);
+      quad([[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], [[a, 0, EDGE], [b, 0, EDGE], [b, 1, EDGE], [a, 1, EDGE]]);
     }
-    // The room: five sides of a box, open towards the street.
-    const box = (p: number[][]) => quad(p, p.map(() => [0, 0, 1]));
-    const [w, h, d] = [1.25, 1.35, 1];
-    box([[-w, 0, -d], [w, 0, -d], [w, h, -d], [-w, h, -d]]);
-    box([[-w, 0, 0], [-w, 0, -d], [-w, h, -d], [-w, h, 0]]);
-    box([[w, 0, -d], [w, 0, 0], [w, h, 0], [w, h, -d]]);
-    box([[-w, 0, 0], [w, 0, 0], [w, 0, -d], [-w, 0, -d]]);
-    box([[-w, h, -d], [w, h, -d], [w, h, 0], [-w, h, 0]]);
+    // The room: a box open towards the street. x runs from its left side to its right one, y from floor to ceiling.
+    const face = (kind: number, p: number[][]) => quad(p, p.map(() => [0, 0, kind]));
+    const d = -ROOM_DEPTH, f = -FURNITURE_AT;
+    face(BACK, [[0, 0, d], [1, 0, d], [1, 1, d], [0, 1, d]]);
+    face(SIDE, [[0, 0, 0], [0, 0, d], [0, 1, d], [0, 1, 0]]);
+    face(SIDE, [[1, 0, d], [1, 0, 0], [1, 1, 0], [1, 1, d]]);
+    face(FLOOR, [[0, 0, 0], [1, 0, 0], [1, 0, d], [0, 0, d]]);
+    face(CEILING, [[0, 1, d], [1, 1, d], [1, 1, 0], [0, 1, 0]]);
+    face(FURNITURE, [[0, 0, f], [1, 0, f], [1, 1, f], [0, 1, f]]);
+    // The edge of the floor, down to the street.
+    face(STEP, [[0, -0.25, -0.02], [1, -0.25, -0.02], [1, 0, -0.02], [0, 0, -0.02]]);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(v.map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
     g.setAttribute('aHole', new THREE.Float32BufferAttribute(tag, 3));
-    this.is = new THREE.InstancedBufferAttribute(new Float32Array(MAX_HOLES * 4), 4);
-    g.setAttribute('iHole', this.is);
+    const per = () => new THREE.InstancedBufferAttribute(new Float32Array(MAX_HOLES * 4), 4);
+    g.setAttribute('iHole', (this.is = per()));
+    g.setAttribute('iRoom', (this.room = per()));
+    g.setAttribute('iFit', (this.fit = per()));
     this.mesh = new THREE.InstancedMesh(g, cityMaterial(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.95 }), {
       key: 'breach', snow: '0.0',
-      // iHole: half width, height, seed (negative for shops), depth of the room.
-      vertexPars: `attribute vec3 aHole; attribute vec4 iHole; varying vec3 vIn; flat varying vec2 vKind; ${EDGE_GLSL}`,
+      uniforms: { uGoods: { value: tex.goods }, uRooms: { value: tex.rooms } },
+      // iHole: half width, height, seed (negative for shops), height of the floor.
+      // iRoom: distance to the left and right side walls, picture, place on the picture at the hole's middle.
+      // iFit: metres of picture per metre of wall, light by day, light by night.
+      vertexPars: /* glsl */ `
+        attribute vec3 aHole; attribute vec4 iHole; attribute vec4 iRoom; attribute vec4 iFit;
+        varying vec3 vIn; flat varying float vKind; flat varying vec3 vEye; flat varying vec4 vHole; flat varying vec4 vRoom; flat varying vec4 vFit;
+        ${EDGE_GLSL}`,
       vertexMain: /* glsl */ `
-        vKind = vec2(aHole.z, iHole.z);
+        vKind = aHole.z; vHole = iHole; vRoom = iRoom; vFit = iFit;
+        vEye = (cameraPosition - instanceMatrix[3].xyz) * mat3(instanceMatrix);
         if (aHole.z < 0.5) {
           float e = holeEdge(aHole.x, iHole.z) * (1.0 + 0.10 * aHole.y * sin(aHole.x * 17.0));
           transformed = vec3(cos(aHole.x) * e * iHole.x, iHole.y * 0.38 + sin(aHole.x) * e * iHole.y * 0.62, -aHole.y * (iHole.z < 0.0 ? 0.05 : 0.30));
-        } else transformed = vec3(position.x * iHole.x, position.y * iHole.y + 0.02, position.z * iHole.w - 0.04);
+        } else transformed = vec3(mix(-iRoom.x, iRoom.y, position.x), position.y * ${ROOM_HEIGHT.toFixed(2)} + iHole.w, position.z - 0.04);
         vIn = transformed;`,
-      fragmentPars: 'varying vec3 vIn; flat varying vec2 vKind;',
+      fragmentPars: /* glsl */ `
+        precision highp sampler2DArray;
+        uniform sampler2DArray uGoods, uRooms;
+        varying vec3 vIn; flat varying float vKind; flat varying vec3 vEye; flat varying vec4 vHole; flat varying vec4 vRoom; flat varying vec4 vFit;
+        ${EDGE_GLSL}
+        vec4 roomPicture(vec2 at, float front, vec2 gx, vec2 gy) {
+          vec2 size = vec2(${GOODS_W.toFixed(1)}, ${GOODS_H.toFixed(1)});
+          float n = (vRoom.z < 0.0 ? -1.0 - vRoom.z : vRoom.z) * 2.0 + front;
+          return vRoom.z < 0.0 ? textureGrad(uRooms, vec3(at / size, n), gx / size, gy / size) : textureGrad(uGoods, vec3(at / size, n), gx / size, gy / size);
+        }
+        /** A room may reach further than its building. Only what lies in line with the hole can be seen of it. */
+        bool outOfSight() {
+          if (vEye.z <= 0.0) return vEye.z < ${(-ROOM_DEPTH).toFixed(1)} || vEye.x < -vRoom.x || vEye.x > vRoom.y || vEye.y > vHole.w + ${ROOM_HEIGHT.toFixed(2)};
+          if (vKind < 0.5) return false;
+          vec2 p = mix(vEye.xy, vIn.xy, vEye.z / (vEye.z - vIn.z));
+          p = (p - vec2(0.0, vHole.y * 0.38)) / vec2(vHole.x, vHole.y * 0.62);
+          return length(p) > holeEdge(atan(p.y, p.x), vHole.z) * 1.04;
+        }`,
       color: /* glsl */ `
-        vec4 n = texture2D(uNoise, vIn.xy * 0.4 + vKind.y);
-        if (vKind.x < 0.5) {
+        // Taken before anything is discarded, while neighbouring pixels are still there.
+        vec2 at = vec2(vRoom.w + vIn.x * vFit.x, vIn.y - vHole.w);
+        vec2 gx = dFdx(at), gy = dFdy(at);
+        if (outOfSight()) discard;
+        vec4 n = texture2D(uNoise, vIn.xy * 0.4 + vHole.z);
+        if (vKind < 0.5) {
           vec2 b = vec2(vIn.x * 4.0 + 0.5 * mod(floor(vIn.y / 0.075), 2.0) + vIn.z * 4.0, vIn.y / 0.075);
           float mortar = max(step(0.93, fract(b.x)), step(0.84, fract(b.y)));
-          diffuseColor.rgb = vKind.y < 0.0 ? vec3(0.2, 0.28, 0.27) : mix(vec3(0.32, 0.14, 0.09) * (0.65 + 0.7 * n.g), vec3(0.36, 0.34, 0.31), mortar);
+          diffuseColor.rgb = vHole.z < 0.0 ? vec3(0.2, 0.28, 0.27) : mix(vec3(0.32, 0.14, 0.09) * (0.65 + 0.7 * n.g), vec3(0.36, 0.34, 0.31), mortar);
           // Plaster still sticks to the outer lip.
-          if (vKind.y > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.59, 0.53), smoothstep(-0.045, -0.02, vIn.z));
+          if (vHole.z > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.59, 0.53), smoothstep(-0.045, -0.02, vIn.z));
         } else {
-          float deep = clamp(-vIn.z / 2.6, 0.0, 1.0);
-          vec3 wall = vKind.y < 0.0 ? vec3(0.46, 0.43, 0.38) : vec3(0.34, 0.31, 0.27);
-          wall *= 0.75 + 0.4 * n.g;
-          if (vIn.y < 0.06) wall = vec3(0.16, 0.12, 0.09) * (0.7 + 0.5 * step(0.08, fract(vIn.x * 6.0)));
-          else if (vKind.y < 0.0 && vIn.y < 1.9) {
-            // Shelves with goods along the walls of a shop.
-            float row = fract(vIn.y / 0.42), at = floor((vIn.x + vIn.z * 0.9) * 7.0);
-            float item = fract(sin(at * 12.99 + floor(vIn.y / 0.42) * 78.2) * 43758.5);
-            wall = row < 0.09 ? vec3(0.2, 0.14, 0.1) : row < 0.25 + 0.55 * item ? mix(vec3(0.34, 0.31, 0.27), 0.1 + 0.36 * (0.5 + 0.5 * cos(6.283 * (item * 5.0 + vec3(0.0, 0.33, 0.67)))), 0.4) * (0.5 + 0.8 * fract(item * 17.0)) : vec3(0.05);
+          float deep = clamp(-vIn.z / ${ROOM_DEPTH.toFixed(1)}, 0.0, 1.0);
+          vec3 c;
+          if (vKind < 1.5) c = roomPicture(at, 0.0, gx, gy).rgb;
+          else if (vKind < 2.5) c = roomPicture(vec2(0.1, 2.9), 0.0, vec2(0.2, 0.0), vec2(0.0, 0.2)).rgb * 0.8;
+          else if (vKind < 3.5) {
+            vec2 q = vec2(vIn.x, vIn.z);
+            c = vRoom.z < 0.0 && vRoom.z > ${(LAST_HOME - 0.5).toFixed(1)} ? vec3(0.27, 0.17, 0.10) * (0.8 + 0.4 * fract(floor(q.x * 8.0) * 0.618)) * (0.75 + 0.25 * step(0.05, fract(q.x * 8.0)))
+              : vec3(0.34, 0.31, 0.27) * (0.8 + 0.2 * step(0.03, min(fract(q.x / 0.6), fract(q.y / 0.6))));
+          } else if (vKind < 4.5) c = vec3(0.62) + (vRoom.z < 0.0 ? 0.0 : 1.6) * step(abs(fract(vIn.x / 1.6) - 0.5), 0.12) * step(abs(vIn.z + 1.5), 1.0);
+          else if (vKind > 5.5) c = vec3(0.22, 0.21, 0.19);
+          else {
+            vec4 d = roomPicture(at, 1.0, gx, gy);
+            if (d.a < 0.5) discard;
+            c = d.rgb / d.a;
           }
-          diffuseColor.rgb = wall * mix(0.75, 0.22, deep);
+          // Dust and shadow gather on the floor and in the corners.
+          diffuseColor.rgb = c * (0.85 + 0.25 * n.g) * mix(1.0, 0.72, deep) * (0.7 + 0.3 * smoothstep(0.0, 0.5, at.y + step(2.5, vKind) * 0.3));
         }`,
-      // Lights in the shop are still on.
-      emissive: 'if (vKind.x > 0.5 && vKind.y < 0.0) totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.86, 0.66) * (0.35 + 0.5 * uNight);',
+      emissive: /* glsl */ `
+        if (vKind > 0.5) {
+          totalEmissiveRadiance += diffuseColor.rgb * mix(vec3(1.0), vec3(1.0, 0.86, 0.66), uNight) * mix(vFit.y, vFit.z, uNight);
+          diffuseColor.rgb *= 0.35;
+        }`,
       normal: 'normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); if (dot(normal, vViewPosition) < 0.0) normal = -normal;',
     }), MAX_HOLES);
     this.mesh.count = 0;
@@ -125,11 +179,19 @@ export class Breaches {
       breachUniforms.uHoleAt.value[i].set(h.x, y, h.z, h.half);
       breachUniforms.uHoleIs.value[i].set(h.nx, h.nz, h.height, seed);
       this.mesh.setMatrixAt(i, M.makeRotationY(Math.atan2(h.nx, h.nz)).setPosition(h.x, y, h.z));
-      this.is.setXYZW(i, h.half, h.height, seed, h.limit + 0.5);
+      // The floor lies on the highest ground of the room, so that no slope comes up through it.
+      let floor = y;
+      for (const out of [0, -1, -2, -3]) for (const o of [-1, 0, 1]) floor = Math.max(floor, groundAt(h.x + h.nx * out + h.nz * h.half * o, h.z + h.nz * out - h.nx * h.half * o));
+      const r = h.room ?? { picture: pictureOf('workshop'), left: h.half + 0.2, right: h.half + 0.2, at: 0, scale: 1, closed: false };
+      // Open shops have their lights on; in houses somebody is in every other room.
+      const lit = h.shop ? (r.closed ? 0.07 : 0.47) : h.seed < 0.5 ? 0.34 : 0.03;
+      this.is.setXYZW(i, h.half, h.height, seed, Math.min(floor - y, 0.6) + 0.03);
+      this.room.setXYZW(i, r.left, r.right, r.picture, r.at);
+      this.fit.setXYZW(i, r.scale, h.shop ? 0.3 : 0.17, lit, 0);
     });
     if (!changed) return;
     this.mesh.count = breachUniforms.uHoles.value = holes.length;
-    this.mesh.instanceMatrix.needsUpdate = this.is.needsUpdate = true;
+    this.mesh.instanceMatrix.needsUpdate = this.is.needsUpdate = this.room.needsUpdate = this.fit.needsUpdate = true;
   }
 
   dispose() {

@@ -124,6 +124,11 @@ export class Pipeline {
     this.resize();
   }
 
+  /** The plane that shows a mirror image in this frame, if there is one. */
+  get mirror() {
+    return this.q.reflection > 0 && !this.reflection.idle ? this.reflection.uniforms.uMirror.value : null;
+  }
+
   setBloom(k: number) {
     this.bloom.intensity = k;
   }
@@ -149,10 +154,14 @@ export class Pipeline {
   /**
    * Trade resolution for frame rate in small steps. Called every two seconds. A scale that was too
    * slow is not tried again for a minute, or the picture would keep switching between two sizes.
+   * `busy` is the share of the time that went into the game itself: where that is most of it, a coarser
+   * picture would only be blurred and not come any faster.
    */
-  adapt(fps: number) {
+  adapt(fps: number, busy: number) {
     let next = this.dynamicScale;
-    if (fps < 42) {
+    if (fps < 42 && busy > 0.6) {
+      this.calm = 0;
+    } else if (fps < 42) {
       next = Math.max(0.6, next - 0.1);
       this.scaleLimit = next;
       this.calm = 0;
@@ -165,6 +174,11 @@ export class Pipeline {
       this.dynamicScale = next;
       this.resize();
     }
+  }
+
+  /** Resolution now, as a share of what the quality setting asks for. */
+  get sharpness() {
+    return this.dynamicScale;
   }
 
   render(scene: THREE.Scene, dt: number, hideInMirror: THREE.Object3D[] = []) {

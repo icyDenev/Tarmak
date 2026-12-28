@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
 import { CameraRig } from './engine/cameraRig';
+import { View } from './engine/cull';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
+import { warmUp } from './engine/warm';
 import { makeRain, Particles, TyreMarks } from './engine/effects';
 import { Breaches } from './engine/breach';
 import { WallScars } from './engine/scars';
@@ -38,6 +40,9 @@ const RED = new THREE.Color(1, 0.05, 0.04);
 const BLUE = new THREE.Color(0.08, 0.22, 1);
 const PARKED_COLORS = ['#c9ccd0', '#8a9097', '#16181c', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50'].map((c) => new THREE.Color(c));
 
+/** Half the side of the square around the car in which the sun throws shadows, in metres. */
+const SHADOW_RANGE = 95;
+
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** The city scene for one run: connects the simulation with everything that is drawn. */
@@ -60,7 +65,7 @@ export class Game {
   private rotor: THREE.Mesh;
   private heliMat = makePropMaterial();
   private scars = new WallScars();
-  private breaches = new Breaches();
+  private breaches!: Breaches;
   private scrap!: Scrap;
   private smoke = new Smoke();
   private leaves = new Leaves(floorAt);
@@ -74,6 +79,7 @@ export class Game {
   readonly weathering = new Weathering();
   private env: EnvironmentMaker;
   private shadowSize = 0;
+  private view = new View();
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
   time: TimeId = 'night';
@@ -105,6 +111,7 @@ export class Game {
     await nextFrame();
     g.city = new City(map, cityConfig, q, pipeline.reflection);
     g.scene.add(g.city.group);
+    g.breaches = new Breaches(g.city.facade);
     progress(0.7, 'Parking the traffic');
     await nextFrame();
     const [model, street] = await Promise.all([getCarModel(car), getStreetModels()]);
@@ -161,6 +168,16 @@ export class Game {
     await nextFrame();
     g.update(1 / 60, 1 / 60, { steer: 0, throttle: 0, brake: 0, handbrake: false });
     g.render(1 / 60);
+    progress(0.94, 'Warming up the engine');
+    await nextFrame();
+    g.city.breakables.prepare();
+    g.scrap.prepare();
+    for (const t of [...g.traces, g.ripples, pipeline.volumetrics]) t?.prepare(pipeline.renderer);
+    // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
+    warmUp([g.scene, pipeline.volumetrics.lights], () => {
+      for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0);
+    });
+    g.render(0);
     return g;
   }
 
@@ -192,8 +209,9 @@ export class Game {
 
   /** `dt` is game time (slowed when busted); `real` is wall-clock time. */
   update(dt: number, real: number, input: DriveInput) {
-    const { session, fleet, city, car } = this;
+    const { session, city, car } = this;
     const v = session.player;
+    session.view = this.rig.heading;
     session.update(dt, input);
     cityUniforms.uTime.value += dt;
     const time = cityUniforms.uTime.value;
@@ -235,19 +253,6 @@ export class Game {
     const cam = this.pipeline.camera;
     city.update(cam.position, session.time);
 
-    fleet.begin();
-    if (!inside) fleet.addShadow(v.x, v.z, v.yaw, car.body.length, car.body.width);
-    city.parked.forEach((p) => {
-      if (p.gone) return;
-      const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
-      const d = Math.hypot(dx, dz);
-      // Far cars grow into place, so that none pops up.
-      if (d < 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0, 0, 0, undefined, Math.min(1, (150 - d) / 20));
-    });
-    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
-    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
-    fleet.end();
-
     this.updatePoliceLights(time);
     this.updateHelicopter(dt);
     const track = car.body.width * 0.42, rear = car.body.wheelbase / 2;
@@ -256,14 +261,14 @@ export class Game {
     const h = this.pipeline.renderer.domElement.height;
     this.particles.update(dt, v, track, rear + 0.2, dry, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
 
-    // The sun follows the car; snapping to texels keeps shadow edges still.
-    const range = 95;
+    // The sun follows the car and the view; snapping to texels keeps shadow edges still.
+    const range = SHADOW_RANGE;
     const texel = (range * 2) / Math.max(1, this.shadowSize);
     // The steps run along the shadow map's own axes, as seen from the sun.
     const sunDir = cityUniforms.uSunDir.value;
     const right = this.v.set(0, 1, 0).cross(sunDir).normalize();
     const up = this.d.crossVectors(sunDir, right);
-    const at = this.sun.target.position.set(v.x + Math.sin(v.yaw) * 45, groundAt(v.x, v.z), v.z + Math.cos(v.yaw) * 45);
+    const at = this.sun.target.position.set(v.x + Math.sin(this.rig.heading) * 45, groundAt(v.x, v.z), v.z + Math.cos(this.rig.heading) * 45);
     const [r, u] = [at.dot(right), at.dot(up)];
     at.addScaledVector(right, Math.round(r / texel) * texel - r).addScaledVector(up, Math.round(u / texel) * texel - u);
     this.sun.position.copy(at).addScaledVector(sunDir, 420);
@@ -301,7 +306,7 @@ export class Game {
   private drawTraces(dt: number) {
     const { player: v } = this.session;
     const r = this.pipeline.renderer;
-    const look = this.rig.mode ? v.yaw : this.rig.heading;
+    const look = this.rig.heading;
     const s = Math.sin(look), c = Math.cos(look);
     // The window reaches further ahead of the camera than behind it.
     this.traces.forEach((t, i) => t.update(r, v.x + s * (i ? 30 : 9), v.z + c * (i ? 30 : 9), dt, this.work.clock, this.work.fading));
@@ -354,12 +359,11 @@ export class Game {
       const at = e.type === 'glass' ? e.at : damage.model.parts[PARTS.indexOf(e.id)].center;
       const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
       const y = groundAt(x, z) + at.y;
-      if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
+      if (e.type === 'panel' && e.id.startsWith('lamp')) this.shards.burst(x, y, z, v.vx, v.vz, 10, e.id.startsWith('lampR') ? 'red' : 'glass');
+      else if (e.type === 'panel') this.shards.burst(x, y, z, v.vx, v.vz, 9, 'paint', this.playerCar.uniforms.uPaint.value);
       else if (e.id.startsWith('head') || e.id.startsWith('tail')) {
         const tail = e.id.startsWith('tail');
         this.shards.burst(x, y, z, v.vx, v.vz, tail ? 10 : 12, tail ? 'red' : 'glass');
-        // The whole unit is knocked out of its mounts and bounces away.
-        if (e.out) this.scrap.add(tail ? 'taillamp' : 'lamp', x, y + 0.1, z, v.before[0] * 0.6 + (Math.random() - 0.5) * 4, 1.5 + Math.random() * 2, v.before[1] * 0.6 + (Math.random() - 0.5) * 4);
       } else if (e.id === 'windshield') this.shards.burst(x, y, z, v.vx, v.vz, 8, 'glass');
       else this.shards.burst(x, y, z, v.vx, v.vz, 34, 'glass');
     }
@@ -484,6 +488,24 @@ export class Game {
     this.spotCone.instanceColor!.needsUpdate = true;
   }
 
+  /** List the cars that can be seen. */
+  private drawFleet() {
+    const { session, fleet, city, car } = this;
+    const v = session.player, cam = this.pipeline.camera;
+    fleet.begin(this.view);
+    if (this.playerCar.root.visible) fleet.addShadow(v.x, v.z, v.yaw, car.body.length, car.body.width);
+    city.parked.forEach((p) => {
+      if (p.gone) return;
+      const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
+      const d = Math.hypot(dx, dz);
+      // Far cars grow into place, so that none pops up.
+      if (d < 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0, 0, 0, undefined, Math.min(1, (150 - d) / 20));
+    });
+    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
+    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
+    fleet.end();
+  }
+
   render(dt: number) {
     this.drawTraces(dt);
     const cam = this.pipeline.camera.position;
@@ -495,6 +517,10 @@ export class Game {
     // A wet street mirrors along its own slope; on dry days the only mirror is the water.
     if (wetRoad) reflection.setMirror(this.v.set(v.x, groundAt(v.x, v.z), v.z), groundNormal(v.x, v.z, this.d));
     else if (water !== null) reflection.setMirror(this.v.set(0, water, 0), this.d.set(0, 1, 0));
+    const { sun } = this;
+    this.view.update(this.pipeline.camera, this.pipeline.mirror, sun.castShadow ? { target: sun.target.position, sun: cityUniforms.uSunDir.value, range: SHADOW_RANGE } : null);
+    this.city.cull(this.view);
+    this.drawFleet();
     // On dry days only open water mirrors, and traffic is never close enough to show in it.
     const unseen = [this.city.ground, this.marks.mesh];
     this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...unseen, this.fleet.group] : unseen);
@@ -505,6 +531,7 @@ export class Game {
     this.env.dispose();
     this.fleet.dispose();
     this.playerCar.dispose();
+    this.session.damage.crumple.dispose();
     this.marks.dispose();
     this.particles.dispose();
     this.shards.dispose();

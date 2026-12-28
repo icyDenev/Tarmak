@@ -1,3 +1,4 @@
+import type { Quaternion, Vector3 } from 'three';
 import type { Body } from '../world/collision';
 import { groundSlope } from '../world/terrain';
 import { clamp, damp, lerp } from '../util';
@@ -91,6 +92,8 @@ export class Vehicle implements Body {
   road = 1;
   /** What the wheels stand in: grip on top of `road`, extra deceleration (m/s2), turning pull from uneven drag (rad/s2), and how deep they have sunk (m). */
   readonly ground = { grip: 1, drag: 0, tug: 0, sink: 0 };
+  /** Where the car is while a crash runs it as a soft body, off its wheels and free to turn over, with the travel of each wheel. */
+  free: { position: Vector3; quaternion: Quaternion; travel: number[] } | null = null;
   /** Dents of cars drawn by the fleet; the player's own damage is kept in detail elsewhere. */
   readonly bruises = unhurt();
   private pitchV = 0;
@@ -118,22 +121,36 @@ export class Vehicle implements Body {
     this.pitch = this.roll = this.pitchV = this.rollV = this.lastForward = 0;
     this.gear = 1;
     this.shock = this.before[0] = this.before[1] = 0;
+    this.free = null;
   }
 
-  step(input: DriveInput, dt: number) {
-    const { spec, handicap, ground } = this;
-    const road = this.road * ground.grip;
+  /** Read the pedals and the wheel without moving the car, for a crash that moves it. Accelerations in m/s². */
+  pedals(input: DriveInput, dt: number) {
+    const { handicap, spec, ground } = this;
+    this.recall(dt);
+    const drive = this.engineForce(input, this.forwardSpeed, dt);
+    const abs = Math.abs(this.forwardSpeed);
+    const lock = lerp(0.62, 0.085, clamp(abs / 52, 0, 1) ** 0.62) * handicap.lock;
+    this.steerAngle = damp(this.steerAngle, clamp(input.steer + handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
+    this.updateEngine(this.forwardSpeed, spec.topKmh / 3.6, dt);
+    this.lastForward = this.forwardSpeed;
+    const foot = this.braking ? spec.brake * (input.handbrake && input.brake < 0.05 ? 0.42 : clamp(input.brake, 0, 1)) : 0;
+    return { drive, brake: foot + handicap.drag + ground.drag + (this.throttle < 0.05 ? 1.2 : 0) };
+  }
+
+  private recall(dt: number) {
     this.shock = Math.max(0, this.shock - dt * 1.3);
     const keep = Math.exp(-dt * 6);
     this.before[0] = this.vx + (this.before[0] - this.vx) * keep;
     this.before[1] = this.vz + (this.before[1] - this.vz) * keep;
-    const sin = Math.sin(this.yaw);
-    const cos = Math.cos(this.yaw);
-    let vf = this.vx * sin + this.vz * cos;
-    let vs = -this.vx * cos + this.vz * sin;
+  }
+
+  /** Work the pedals. Returns the push of the engine in m/s², negative in reverse. */
+  private engineForce(input: DriveInput, vf: number, dt: number) {
+    const { spec, handicap, ground } = this;
+    const road = this.road * ground.grip;
     const top = spec.topKmh / 3.6;
     const abs = Math.abs(vf);
-
     // The brake pedal becomes reverse once the car has almost stopped.
     const throttle = clamp(input.throttle, 0, 1);
     const brake = clamp(input.brake, 0, 1);
@@ -143,16 +160,30 @@ export class Vehicle implements Body {
     this.throttle = handicap.dead ? 0 : this.reversing ? brake * 0.6 : throttle;
 
     this.shift = Math.max(0, this.shift - dt);
-    let drive = 0;
-    if (handicap.dead) drive = 0;
-    else if (this.reversing) drive = vf > -11 ? -spec.accel * 0.55 * brake * handicap.power : 0;
-    else if (throttle > 0) {
-      // Strong launch, then power falls away towards top speed.
-      const k = clamp(vf / top, 0, 1);
-      drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
-      if (this.shift > 0) drive *= 0.25;
-      drive = Math.min(drive * throttle * handicap.power, spec.grip * road * handicap.grip * G);
-    }
+    if (handicap.dead) return 0;
+    if (this.reversing) return vf > -11 ? -spec.accel * 0.55 * brake * handicap.power : 0;
+    if (throttle <= 0) return 0;
+    // Strong launch, then power falls away towards top speed.
+    const k = clamp(vf / top, 0, 1);
+    let drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
+    if (this.shift > 0) drive *= 0.25;
+    return Math.min(drive * throttle * handicap.power, spec.grip * road * handicap.grip * G);
+  }
+
+  step(input: DriveInput, dt: number) {
+    const { spec, handicap, ground } = this;
+    const road = this.road * ground.grip;
+    this.recall(dt);
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    let vf = this.vx * sin + this.vz * cos;
+    let vs = -this.vx * cos + this.vz * sin;
+    const top = spec.topKmh / 3.6;
+    const abs = Math.abs(vf);
+
+    const throttle = clamp(input.throttle, 0, 1);
+    const brake = clamp(input.brake, 0, 1);
+    const drive = this.engineForce(input, vf, dt);
     let decel = handicap.drag * Math.min(1, abs / 2) + 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
     if (this.braking) decel += spec.brake * road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
     decel += ground.drag;

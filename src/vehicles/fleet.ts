@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
-import { groundPose } from '../world/terrain';
+import { CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
+import { groundAt, groundPose } from '../world/terrain';
 import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { type CarBody, carById } from '../config';
 import type { StreetModels } from './carFormat';
@@ -29,6 +30,9 @@ export class Fleet {
   private meshes = {} as Record<ModelId, THREE.InstancedMesh>;
   private info = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
   private hurt = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
+  /** How many cars of each kind, at the front of the list, throw a shadow into view. */
+  private casters = {} as Record<ModelId, number>;
+  private view: View | null = null;
   private shadow: THREE.InstancedMesh;
   private material: THREE.MeshStandardMaterial;
   private m = new THREE.Matrix4();
@@ -75,9 +79,11 @@ export class Fleet {
         // Black-and-white livery: dark bonnet and boot, white doors and roof.
         if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);
         if (vDent > 0.03 && vSurf < 0.5) {
-          vec4 g = texture2D(uNoise, vBody.zy * 1.9 + vBody.x * 1.3 + vCar.w);
-          float lost = vDent * 0.75 + (g.a - 0.5) * 0.9 + (g.g - 0.5) * 0.5;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.125, 0.12), smoothstep(0.62, 0.8, lost) * 0.7);
+          // Paint comes off in thin scrapes along the car where it was struck, not in patches all over.
+          vec4 g = texture2D(uNoise, vec2(vBody.z * 0.6 + vCar.w, vBody.y * 9.0 + vBody.x * 4.0));
+          vec4 f = texture2D(uNoise, vBody.zy * 6.3 + vBody.x * 4.1);
+          float lost = vDent * vDent * 0.5 + (g.a - 0.5) * 0.8 + (f.g - 0.5) * 0.5;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.155, 0.15), smoothstep(0.52, 0.72, lost) * 0.65);
         }
         // Crazed glass.
         if (abs(vSurf - 2.0) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.46, 0.47), smoothstep(0.25, 0.5, vDent) * smoothstep(0.35, 0.7, texture2D(uNoise, vBody.xy * 2.7 + vBody.z).a) * 0.8);
@@ -119,6 +125,7 @@ export class Fleet {
       geo.setAttribute('aEnds', new THREE.BufferAttribute(ends, 2));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
+      limitCasters(mesh, () => this.casters[id]);
       this.meshes[id] = mesh;
       this.group.add(mesh);
     }
@@ -132,11 +139,13 @@ export class Fleet {
     this.shadow.frustumCulled = false;
     this.shadow.renderOrder = -5;
     this.group.add(this.shadow);
-    this.begin();
+    this.begin(null);
   }
 
-  begin() {
-    for (const id of Object.keys(this.meshes) as ModelId[]) this.meshes[id].count = 0;
+  /** Start a new list of cars. Those that `view` cannot see are left out. */
+  begin(view: View | null) {
+    this.view = view;
+    for (const id of Object.keys(this.meshes) as ModelId[]) this.meshes[id].count = this.casters[id] = 0;
     this.shadow.count = 0;
   }
 
@@ -150,10 +159,18 @@ export class Fleet {
 
   add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1) {
     const mesh = this.meshes[id];
-    const i = mesh.count;
+    let i = mesh.count;
     if (i >= CAPACITY[id]) return;
-    mesh.count++;
     const b = MODEL_BODY[id];
+    const sees = this.view ? this.view.sees(x, groundAt(x, z), z, b.length * 0.6 + 1, true, true) : CASTS;
+    if (!sees) return;
+    mesh.count++;
+    if (sees & CASTS) {
+      // Make room at the front.
+      const first = this.casters[id]++;
+      if (first < i) for (const a of [mesh.instanceMatrix, mesh.instanceColor!, this.info[id], this.hurt[id]]) a.copyAt(i, a, first);
+      i = first;
+    }
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
     this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
     mesh.setMatrixAt(i, this.m);
@@ -168,12 +185,9 @@ export class Fleet {
       const m = this.meshes[id];
       m.visible = m.count > 0;
       if (!m.count) continue;
-      m.instanceMatrix.needsUpdate = true;
-      m.instanceColor!.needsUpdate = true;
-      this.info[id].needsUpdate = true;
-      this.hurt[id].needsUpdate = true;
+      for (const a of [m.instanceMatrix, m.instanceColor!, this.info[id], this.hurt[id]]) sendFirst(a, m.count);
     }
-    this.shadow.instanceMatrix.needsUpdate = true;
+    sendFirst(this.shadow.instanceMatrix, this.shadow.count);
   }
 
   dispose() {

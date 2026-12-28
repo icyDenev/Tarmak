@@ -167,6 +167,17 @@ export class VolumetricPass extends Pass {
     this.setSize(this.w, this.h);
   }
 
+  /** Build the shader of the sun's rays before the sun first comes into view. */
+  prepare(renderer: THREE.WebGLRenderer) {
+    if (!this.shafts) return;
+    const old = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.target);
+    this.quad.material = this.shaftMat;
+    renderer.compile(this.quadScene, this.quadCam);
+    this.quad.material = this.addMat;
+    renderer.setRenderTarget(old);
+  }
+
   override render(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget | null) {
     const cam = this.viewCamera;
     volumeUniforms.uNearFar.value.set(cam.near, cam.far);
