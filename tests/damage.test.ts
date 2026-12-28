@@ -139,6 +139,14 @@ describe('lamps', () => {
       let stuck = 0;
       for (let i = 0; i < pos.count; i++) if (zones.includes(info.getZ(i)) && [SURF.head, SURF.tail].includes(info.getY(i) as never) && bumpers.includes(info.getX(i)) && Math.abs(pos.getX(i)) > 0.45) stuck++;
       expect(stuck, id).toBe(0);
+      // Nor does a loose rim or frame stay where the lamp was.
+      const lamp = m.parts[PARTS.indexOf('lampFL')];
+      let rims = 0;
+      for (let i = 0; i < pos.count; i++) {
+        const inside = [pos.getX(i) - lamp.center.x, pos.getY(i) - lamp.center.y, pos.getZ(i) - lamp.center.z].every((x, k) => Math.abs(x) < lamp.half.getComponent(k) * 0.6);
+        if (inside && !lamps.includes(info.getX(i)) && info.getY(i) === SURF.metal) rims++;
+      }
+      expect(rims, id).toBeLessThan(60);
     }
   });
   it('hang by their wires after a knock, fly off in a crash, and are dark either way', () => {

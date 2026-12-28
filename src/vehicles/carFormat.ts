@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SURF } from './carBuilder';
 import type { CarConfig } from '../config';
 import bulwarkUrl from './models/bulwark.glb?url';
 import massifUrl from './models/massif.glb?url';
@@ -72,21 +73,35 @@ function mountLamps(g: THREE.BufferGeometry) {
     const [a, b, c] = [0, 1, 2].map((k) => root(index ? index.getX(t + k) : t + k));
     up[b] = up[c] = a;
   }
-  // Pieces that run across the middle of the car, such as a high brake light, belong to no lamp.
-  const reach = new Map<number, [number, number]>();
+  const pieces = new Map<number, THREE.Box3>(), v = new THREE.Vector3();
+  const lamps = new Map<PartId, THREE.Box3>();
+  const grow = <K>(boxes: Map<K, THREE.Box3>, key: K) => {
+    const box = boxes.get(key) ?? new THREE.Box3();
+    boxes.set(key, box.expandByPoint(v));
+  };
   for (let i = 0; i < pos.count; i++) {
-    const r = root(i), x = pos.getX(i), e = reach.get(r);
-    if (!e) reach.set(r, [x, x]);
-    else {
-      e[0] = Math.min(e[0], x);
-      e[1] = Math.max(e[1], x);
-    }
+    v.fromBufferAttribute(pos, i);
+    grow(pieces, root(i));
   }
   for (let i = 0; i < pos.count; i++) {
     const zone = ZONES[info.getZ(i)];
     if (!(zone in LAMPS)) continue;
-    const [lo, hi] = reach.get(root(i))!;
-    if (zone.endsWith('L') ? lo > -0.12 : hi < 0.12) info.setX(i, PARTS.indexOf(LAMPS[zone as keyof typeof LAMPS]));
+    // Pieces that run across the middle of the car, such as a high brake light, belong to no lamp.
+    const { min, max } = pieces.get(root(i))!;
+    if (zone.endsWith('L') ? min.x <= -0.12 : max.x >= 0.12) continue;
+    const part = LAMPS[zone as keyof typeof LAMPS];
+    info.setX(i, PARTS.indexOf(part));
+    grow(lamps, (v.fromBufferAttribute(pos, i), part));
+  }
+  // Rims, frames and bars that sit inside a lamp come off with it, though the files do not mark them.
+  const within = new Map<number, PartId>();
+  for (const [part, box] of lamps) {
+    box.expandByScalar(0.004);
+    for (const [r, piece] of pieces) if (box.containsBox(piece)) within.set(r, part);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const part = within.get(root(i));
+    if (part && info.getY(i) !== SURF.paint && info.getY(i) !== SURF.paint2) info.setX(i, PARTS.indexOf(part));
   }
 }
 
