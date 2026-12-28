@@ -338,6 +338,17 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     const blank = [layerOf(style.blank), seed, 0, 0];
     const plinth = [layerOf('stoneBlank'), seed, 0, 0];
 
+    // A wall against a neighbour hardly shows: one plain sheet from the ground to the roof.
+    if (s.kind === 'party' && grounded) {
+      const low = Math.min(groundAt(ax, az), groundAt(bx, bz)) - b.y - 0.3;
+      strip(0, n, low, wallTop, 0, (wallTop - low) / FLOOR, blank);
+      if (near) {
+        world.tag = -1;
+        world.addSegment(ax, az, bx, bz);
+      }
+      continue;
+    }
+
     // Ground floor, bay by bay where the street climbs.
     if (grounded) {
       const cells = s.bays ? s.ground : [{ name: style.blank, y: Math.min(0, groundAt((ax + bx) / 2, (az + bz) / 2) - b.y), shop: -1 }];
@@ -381,7 +392,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
     if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, tint }, fixtures, rng);
   }
-  if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint);
+  if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
 
   if (b.roof === 'd') {
     const gold = new THREE.Color(b.color ?? '#c9992e');
@@ -571,7 +582,7 @@ function dressShop(shop: Shop, s: Side, k: number, w: number, y: number, site: S
 }
 
 /** A moulded edge below the roof, mitred at the corners. */
-function cornice(c: ChunkBuilder, ring: number[], top: number, out: number, f: number[], color: THREE.Color) {
+function cornice(c: ChunkBuilder, ring: number[], top: number, out: number, f: number[], color: THREE.Color, hidden: (edge: number) => boolean) {
   const n = ring.length / 2;
   const rim: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -588,7 +599,7 @@ function cornice(c: ChunkBuilder, ring: number[], top: number, out: number, f: n
     const j = (i + 1) % n;
     const [ax, az, bx, bz] = [rim[i * 2], rim[i * 2 + 1], rim[j * 2], rim[j * 2 + 1]];
     const len = Math.hypot(bx - ax, bz - az);
-    if (len < 0.3) continue;
+    if (len < 0.3 || hidden(i)) continue;
     const k = [-(bz - az) / len, 0, (bx - ax) / len];
     const y = top + 0.06;
     c.wall(ax, az, bx, bz, y - deep * 0.6, y, k, 0, len / BAY, 0.5, 0.6, f, color);

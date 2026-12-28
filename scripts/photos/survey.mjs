@@ -3,13 +3,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 const UA = { 'user-agent': 'street-photo-survey/1.0 (one-off, low volume)' };
 const C = [43.2040, 27.9185];
 const KX = 111320 * Math.cos((C[0] * Math.PI) / 180), KY = 110574;
-const out = process.argv[2];
+const out = process.argv[2], only = process.argv[3];
 await mkdir(`${out}/img`, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function get(url) {
-  for (let i = 0; i < 4; i++) {
+async function get(url, tries = 3) {
+  for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { headers: UA });
+      const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(15000) });
       if (r.ok) return r;
       if (r.status !== 429 && r.status < 500) { console.log(r.status, url.slice(0, 140), (await r.text()).slice(0, 200)); return null; }
     } catch (e) { console.log(String(e), url.slice(0, 140)); }
@@ -17,6 +17,10 @@ async function get(url) {
   }
   return null;
 }
+if (only === 'commons') await commons();
+else await streets();
+
+async function commons() {
 const api = 'https://commons.wikimedia.org/w/api.php?format=json&formatversion=2&action=query';
 const info = '&prop=imageinfo|coordinates|categories&cllimit=max&colimit=max&iiprop=url|size|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal';
 const photos = new Map();
@@ -40,18 +44,7 @@ const list = [...photos.values()].map((p) => {
 const tally = {};
 for (const p of list) tally[p.licence] = (tally[p.licence] ?? 0) + 1;
 console.log('commons photos', list.length, tally);
-const kv = [];
-for (let dy = -900; dy <= 900; dy += 300) for (let dx = -900; dx <= 900; dx += 300) {
-  const r = await get(`https://api.openstreetcam.org/2.0/photo/?lat=${C[0] + dy / KY}&lng=${C[1] + dx / KX}&radius=220&itemsPerPage=500`);
-  kv.push(...((await r?.json())?.result?.data ?? []));
-  await sleep(200);
-}
-await writeFile(`${out}/kartaview.json`, JSON.stringify(kv));
-console.log('kartaview', kv.length, JSON.stringify(kv[0] ?? null).slice(0, 1500));
-const px = await get(`https://api.panoramax.xyz/api/search?limit=500&bbox=${C[1] - 1000 / KX},${C[0] - 1000 / KY},${C[1] + 1000 / KX},${C[0] + 1000 / KY}`);
-const pj = await px?.json();
-await writeFile(`${out}/panoramax.json`, JSON.stringify(pj ?? null));
-console.log('panoramax', pj?.features?.length);
+await writeFile(`${out}/commons.json`, JSON.stringify(list, null, 1));
 let n = 0;
 for (const p of list) {
   const r = await get(p.thumb);
@@ -60,3 +53,19 @@ for (const p of list) {
 }
 await writeFile(`${out}/commons.json`, JSON.stringify(list, null, 1));
 console.log('saved', n);
+}
+
+async function streets() {
+const kv = [];
+for (let dy = -900; dy <= 900; dy += 300) for (let dx = -900; dx <= 900; dx += 300) {
+  const r = await get(`https://api.openstreetcam.org/2.0/photo/?lat=${C[0] + dy / KY}&lng=${C[1] + dx / KX}&radius=220&itemsPerPage=500`, 1);
+  kv.push(...((await r?.json())?.result?.data ?? []));
+  await sleep(200);
+}
+await writeFile(`${out}/kartaview.json`, JSON.stringify(kv));
+console.log('kartaview', kv.length, JSON.stringify(kv[0] ?? null).slice(0, 1500));
+const px = await get(`https://api.panoramax.xyz/api/search?limit=500&bbox=${C[1] - 1000 / KX},${C[0] - 1000 / KY},${C[1] + 1000 / KX},${C[0] + 1000 / KY}`, 2);
+const pj = await px?.json();
+await writeFile(`${out}/panoramax.json`, JSON.stringify(pj ?? null));
+console.log('panoramax', pj?.features?.length);
+}
