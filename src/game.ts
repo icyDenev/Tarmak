@@ -15,7 +15,7 @@ import { makeConeMesh, setCone } from './engine/volumetrics';
 import { Session } from './gameplay/session';
 import { makeRng, pick } from './util';
 import { getCarModel, getStreetModels, PARTS } from './vehicles/carFormat';
-import { Fleet } from './vehicles/fleet';
+import { Fleet, randomModel } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
 import { Weathering } from './vehicles/weathering';
@@ -109,7 +109,7 @@ export class Game {
     for (const p of g.city.parked) {
       const taxi = rng() < cityConfig.taxiShare * 0.25;
       const r = rng();
-      p.model = taxi ? 'taxi' : r < 0.18 ? 'sedan' : r < 0.38 ? 'coupe' : r < 0.56 ? 'muscle' : r < 0.92 ? 'suv' : 'van';
+      p.model = taxi ? 'taxi' : randomModel(r, true);
       p.color = taxi ? new THREE.Color(cityConfig.taxi) : pick(rng, PARKED_COLORS);
     }
     g.shadowSize = q.shadow;

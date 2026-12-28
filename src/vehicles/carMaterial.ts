@@ -24,8 +24,6 @@ export interface CarUniforms {
   uToWorld: { value: THREE.Matrix4 };
   /** Wheel centres: height, front, rear, and tyre radius. */
   uHubs: { value: THREE.Vector4 };
-  /** 1 when there is no cabin to look into, so the windows are kept dark. */
-  uDark: { value: number };
 }
 
 export function carUniforms(): CarUniforms {
@@ -40,7 +38,6 @@ export function carUniforms(): CarUniforms {
     uGrime: { value: new THREE.Vector4() },
     uToWorld: { value: new THREE.Matrix4() },
     uHubs: { value: new THREE.Vector4(0.36, 1.4, -1.4, 0.36) },
-    uDark: { value: 0 },
   };
 }
 
@@ -233,7 +230,6 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
     vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); transformed = (panel * vec4(transformed, 1.0)).xyz;`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
-      uniform float uDark;
       float gWeb, gWet;
       // Cracks run out from the blow and are joined by rings.
       float web(vec3 p, vec3 c) {
@@ -255,7 +251,7 @@ export function makeGlassMaterial(u: CarUniforms): THREE.MeshPhysicalMaterial {
       gWeb = state > 0.5 ? web(vObj, uCrack[vSurf.y]) : 0.0;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.68, 0.7), gWeb);
       float facing = abs(dot(normalize(vViewPosition), normalize(vNormal)));
-      diffuseColor.a = max(mix(vSurf.y == ${ZONES.indexOf('headL')} || vSurf.y == ${ZONES.indexOf('headR')} ? 0.06 : uDark < 0.5 ? 0.42 : 0.88, 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);
+      diffuseColor.a = max(mix(vSurf.y == ${ZONES.indexOf('headL')} || vSurf.y == ${ZONES.indexOf('headR')} ? 0.06 : 0.42, 0.96, pow(1.0 - facing, 3.0)), gWeb * 0.9);
       // Dirt film and snow on the panes; the wipers keep two arcs of the windscreen clear.
       float swept = 0.0;
       if (vSurf.y == 1) {

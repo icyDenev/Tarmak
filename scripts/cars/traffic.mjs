@@ -11,8 +11,10 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 // Codes from SURF in carlib.py. Nobody looks into a passing car, so its cabin and mechanics go.
 const SKIP = new Set([12, 13, 14, 17, 18]);
+const DARK = 12;
 /** Finishes that look alike from across the street: mirror and rim as metal, carbon and dark paint as trim. */
 const AS = { 15: 7, 16: 7, 19: 1, 11: 1 };
+const METAL = 7, TRIM = 1;
 const BODY = 2600, WHEEL = 220;
 
 const [, , output, ...cars] = process.argv;
@@ -24,15 +26,21 @@ const scene = out.createScene();
 const credits = [];
 const hubs = {};
 
-function simplify(prims, target) {
+/** `ends`: distance from the middle beyond which bright metal stays; slivers of it along the sides would smear over the doors. */
+function simplify(prims, target, ends = 0) {
   const pos = [], nor = [], surf = [], idx = [];
   for (const p of prims) {
     const P = p.getAttribute('POSITION').getArray(), N = p.getAttribute('NORMAL').getArray(), I = p.getAttribute('_INFO').getArray(), T = p.getIndices().getArray();
     const base = surf.length;
-    for (let i = 0; i < P.length / 3; i++) surf.push(AS[I[i * 4 + 1]] ?? I[i * 4 + 1]);
+    for (let i = 0; i < P.length / 3; i++) {
+      let s = AS[I[i * 4 + 1]] ?? I[i * 4 + 1];
+      // Dark parts on the flanks are door pillars and arch linings: without them you would see through the car.
+      if (s === DARK && Math.abs(P[i * 3]) > 0.55 && Math.abs(N[i * 3]) > 0.4) s = TRIM;
+      surf.push(s === METAL && Math.abs(P[i * 3 + 2]) < ends ? TRIM : s);
+    }
     for (const v of P) pos.push(v);
     for (const v of N) nor.push(v);
-    for (let t = 0; t < T.length; t += 3) if (!SKIP.has(I[T[t] * 4 + 1])) idx.push(T[t] + base, T[t + 1] + base, T[t + 2] + base);
+    for (let t = 0; t < T.length; t += 3) if (!SKIP.has(surf[T[t] + base])) idx.push(T[t] + base, T[t + 1] + base, T[t + 2] + base);
   }
   // The surface code rides along as a heavy attribute, which keeps lamps and windows in their places.
   const attr = new Float32Array(surf.length * 4);
@@ -60,7 +68,7 @@ for (const arg of cars) {
   const prim = (name) => doc.getRoot().listMeshes().find((m) => m.getName() === name).listPrimitives()[0];
   credits.push(doc.getRoot().getAsset().copyright);
   hubs[id] = doc.getRoot().listScenes()[0].getExtras().hubs;
-  for (const [name, p] of [[id, simplify([prim('car'), prim('glass')], BODY)], [`${id}-wheel`, simplify([prim('wheel')], WHEEL)]]) scene.addChild(out.createNode(name).setMesh(out.createMesh(name).addPrimitive(p)));
+  for (const [name, p] of [[id, simplify([prim('car'), prim('glass')], BODY, 1.95)], [`${id}-wheel`, simplify([prim('wheel')], WHEEL)]]) scene.addChild(out.createNode(name).setMesh(out.createMesh(name).addPrimitive(p)));
 }
 scene.setExtras({ hubs });
 out.getRoot().getAsset().copyright = credits.join(' | ');

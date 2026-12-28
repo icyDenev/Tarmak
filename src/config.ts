@@ -118,13 +118,10 @@ export interface CarBody {
   height: number;
   wheelbase: number;
   wheelRadius: number;
-  ground: number;
-  /** Stations from tail to nose: [z as -1..1 of half length, shoulder height, centre height, half-width factor]. */
-  profile: [number, number, number, number][];
-  belt: { z0: number; z1: number; w: number; y: number };
-  roof: { z0: number; z1: number; w: number };
-  spoiler: 'none' | 'lip' | 'wing' | 'roof';
-  spokes: number;
+  /** Foot of the windscreen, where the bonnet camera sits. */
+  cowl: { z: number; y: number };
+  /** Middle of the roof, where light bars and taxi signs go. */
+  roof: number;
 }
 
 export interface CarConfig {
@@ -153,51 +150,31 @@ export const CARS: CarConfig[] = [
     id: 'norda', name: 'Norda S', kind: 'Sport coupe', blurb: 'The all-rounder. Forgiving, quick, quiet.',
     topKmh: 250, accel: 7.6, brake: 11.5, grip: 1.12, drift: 0.45, mass: 1580, redline: 7000, cylinders: 6, gears: 7,
     colors: ['#1c4fb8', '#c9ced6', '#101216', '#b3121d', '#e9ecef', '#2f5d50'],
-    body: {
-      length: 4.47, width: 1.85, height: 1.29, wheelbase: 2.49, wheelRadius: 0.335, ground: 0.1,
-      profile: [[-1, 0.78, 0.84, 0.8], [-0.94, 0.92, 1.0, 0.92], [-0.72, 0.95, 1.03, 0.99], [-0.35, 0.93, 1.0, 1], [0, 0.9, 0.97, 0.985], [0.35, 0.88, 0.97, 0.99], [0.7, 0.84, 0.93, 0.985], [0.92, 0.75, 0.83, 0.95], [1, 0.66, 0.72, 0.87]],
-      belt: { z0: -1.72, z1: 0.98, w: 0.8, y: 0.93 }, roof: { z0: -1.0, z1: 0.18, w: 0.58 }, spoiler: 'lip', spokes: 10,
-    },
+    body: { length: 4.53, width: 1.85, height: 1.29, wheelbase: 2.49, wheelRadius: 0.335, cowl: { z: 0.98, y: 0.93 }, roof: -0.41 },
   },
   {
     id: 'bulwark', name: 'Bulwark 427', kind: 'V8 muscle coupe', blurb: 'Huge torque, heavy tail, loud.',
     topKmh: 265, accel: 8.6, brake: 10.2, grip: 0.98, drift: 0.85, mass: 1760, redline: 6400, cylinders: 8, gears: 6,
     colors: ['#d1480f', '#14161a', '#8c1118', '#e7b416', '#3b4a54', '#f1f1ee'],
-    body: {
-      length: 4.49, width: 1.88, height: 1.24, wheelbase: 2.71, wheelRadius: 0.36, ground: 0.13,
-      profile: [[-1, 0.86, 0.9, 0.86], [-0.95, 0.97, 1.02, 0.95], [-0.7, 0.99, 1.04, 1], [-0.45, 0.97, 1.01, 1], [-0.05, 0.9, 0.96, 0.97], [0.35, 0.92, 1.0, 0.985], [0.75, 0.91, 0.98, 0.99], [0.95, 0.85, 0.91, 0.96], [1, 0.77, 0.83, 0.92]],
-      belt: { z0: -1.75, z1: 0.6, w: 0.8, y: 0.95 }, roof: { z0: -0.92, z1: -0.1, w: 0.58 }, spoiler: 'lip', spokes: 5,
-    },
+    body: { length: 4.53, width: 1.88, height: 1.24, wheelbase: 2.71, wheelRadius: 0.36, cowl: { z: 0.6, y: 0.95 }, roof: -0.51 },
   },
   {
     id: 'vento', name: 'Vento LR', kind: 'Mid-engine supercar', blurb: 'Fastest here. Light, low and sharp.',
     topKmh: 325, accel: 10.8, brake: 13.5, grip: 1.36, drift: 0.35, mass: 1390, redline: 8600, cylinders: 10, gears: 7,
     colors: ['#e8c500', '#c5121b', '#0c8f6a', '#f4f5f6', '#5b2bb5', '#111317'],
-    body: {
-      length: 4.5, width: 2.08, height: 1.18, wheelbase: 2.88, wheelRadius: 0.395, ground: 0.1,
-      profile: [[-1, 0.8, 0.83, 0.88], [-0.93, 0.88, 0.94, 0.97], [-0.6, 0.88, 1.0, 1], [-0.25, 0.8, 0.95, 0.97], [0.05, 0.7, 0.82, 0.94], [0.4, 0.81, 0.77, 0.985], [0.68, 0.82, 0.7, 0.99], [0.92, 0.6, 0.58, 0.95], [1, 0.46, 0.49, 0.86]],
-      belt: { z0: -1.9, z1: 1.35, w: 0.8, y: 0.8 }, roof: { z0: -0.5, z1: 0.2, w: 0.52 }, spoiler: 'none', spokes: 7,
-    },
+    body: { length: 4.5, width: 2.08, height: 1.18, wheelbase: 2.88, wheelRadius: 0.395, cowl: { z: 1.35, y: 0.8 }, roof: -0.15 },
   },
   {
     id: 'pip', name: 'Pip Turbo', kind: 'Hot hatch', blurb: 'Small, eager and easy to thread through traffic.',
     topKmh: 232, accel: 7.4, brake: 11.8, grip: 1.2, drift: 0.55, mass: 1240, redline: 7200, cylinders: 4, gears: 6,
     colors: ['#e33b2e', '#f2f3f4', '#1796c9', '#8bbf1f', '#23262b', '#ef8a17'],
-    body: {
-      length: 4.02, width: 1.8, height: 1.46, wheelbase: 2.55, wheelRadius: 0.33, ground: 0.19,
-      profile: [[-1, 0.86, 0.9, 0.84], [-0.96, 0.96, 1.0, 0.95], [-0.7, 0.98, 1.04, 1], [-0.3, 0.95, 1.02, 0.99], [0.1, 0.92, 0.99, 0.98], [0.45, 0.9, 0.99, 0.985], [0.75, 0.86, 0.95, 0.98], [0.94, 0.77, 0.85, 0.94], [1, 0.68, 0.74, 0.87]],
-      belt: { z0: -1.9, z1: 1.0, w: 0.77, y: 0.95 }, roof: { z0: -1.62, z1: 0.24, w: 0.59 }, spoiler: 'roof', spokes: 8,
-    },
+    body: { length: 3.98, width: 1.72, height: 1.5, wheelbase: 2.58, wheelRadius: 0.29, cowl: { z: 1, y: 0.95 }, roof: -0.4 },
   },
   {
     id: 'massif', name: 'Massif X', kind: 'Performance SUV', blurb: 'Two tonnes. Shoves police cars aside.',
     topKmh: 248, accel: 7.1, brake: 10.6, grip: 1.02, drift: 0.4, mass: 2240, redline: 6600, cylinders: 8, gears: 8,
     colors: ['#2d3b2f', '#0f1114', '#dfe3e6', '#6d1f27', '#1f3a5f', '#b08d57'],
-    body: {
-      length: 4.86, width: 2.0, height: 1.72, wheelbase: 2.93, wheelRadius: 0.395, ground: 0.27,
-      profile: [[-1, 1.0, 1.04, 0.88], [-0.96, 1.12, 1.16, 0.96], [-0.7, 1.15, 1.2, 1], [-0.3, 1.13, 1.18, 0.99], [0.1, 1.1, 1.16, 0.985], [0.45, 1.08, 1.17, 0.99], [0.78, 1.05, 1.14, 0.99], [0.95, 0.97, 1.05, 0.95], [1, 0.88, 0.94, 0.9]],
-      belt: { z0: -2.2, z1: 0.98, w: 0.86, y: 1.12 }, roof: { z0: -1.85, z1: 0.18, w: 0.66 }, spoiler: 'roof', spokes: 6,
-    },
+    body: { length: 4.86, width: 1.9, height: 1.71, wheelbase: 2.87, wheelRadius: 0.369, cowl: { z: 0.98, y: 1.12 }, roof: -0.35 },
   },
 ];
 export const carById = (id: string) => CARS.find((c) => c.id === id) ?? CARS[0];

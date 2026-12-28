@@ -5,7 +5,7 @@ import { clamp, damp, makeRng, pick, wrapAngle } from '../util';
 import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city';
 import type { Body, Obb } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
-import { MODEL_BODY, type ModelId } from './fleet';
+import { MODEL_BODY, type ModelId, randomModel } from './fleet';
 import { unhurt } from './bruises';
 
 const COLORS = ['#c9ccd0', '#8a9097', '#14161a', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50', '#26282c', '#93a4b3'].map((c) => new THREE.Color(c));
@@ -49,7 +49,7 @@ export class TrafficCar implements Body {
     const b = MODEL_BODY[model];
     this.hl = b.length / 2;
     this.hw = b.width / 2;
-    this.mass = model === 'van' ? 2400 : model === 'suv' ? 2000 : 1500;
+    this.mass = model === 'camper' ? 3200 : model === 'suv' || model === 'taxi' ? 1900 : model === 'hatch' ? 1100 : 1500;
   }
 }
 
@@ -89,7 +89,7 @@ export class Traffic {
     if (this.cars.some((c) => Math.hypot(c.x - this.at.x, c.z - this.at.z) < 14)) return;
     const taxi = this.rng() < this.config.taxiShare;
     const r = this.rng();
-    const model: ModelId = taxi ? 'taxi' : r < 0.16 ? 'sedan' : r < 0.35 ? 'coupe' : r < 0.52 ? 'muscle' : r < 0.86 ? 'suv' : 'van';
+    const model: ModelId = taxi ? 'taxi' : randomModel(r);
     const car = new TrafficCar(model, taxi ? new THREE.Color(this.config.taxi) : pick(this.rng, COLORS), this.rng());
     car.edge = e;
     car.dir = e.road.oneway || this.rng() < 0.5 ? 1 : -1;

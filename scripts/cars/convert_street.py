@@ -8,7 +8,7 @@
     python convert_street.py camper motorhome/scene.gltf camper.glb     (traffic only)
 
 The sources, their authors and licences are listed in src/vehicles/models/README.md.
-Body shapes stay as their artists made them; badges, lettering and number plates are left out. Needs `pip install bpy`. Run compress.mjs on the output afterwards.
+The panels and proportions come from the source. designs.py gives each car its own nose, windows, tail and wheels, and badges, lettering and number plates are left out. Needs `pip install bpy`. Run compress.mjs on the output afterwards.
 """
 import math
 import sys
@@ -21,6 +21,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 from carlib import PARTS, SURF, ZONES, add_box, pack, sample_normal, smooth_source, write_car
+from designs import DESIGNS
 
 WHICH, SRC, OUT = sys.argv[1:4]
 
@@ -36,7 +37,7 @@ class Piece:
 
 def face_colours(me):
     """Average base colour under every polygon, 0..1, or None for a plain material."""
-    tex = [n for n in me.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and any('Color' in l.to_socket.name or l.to_socket.name == 'A' for o in n.outputs for l in o.links)]
+    tex = [n for n in me.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and any(l.to_socket.name in ('Base Color', 'A') for o in n.outputs for l in o.links)]
     if not tex or not me.uv_layers:
         return None
     img = tex[0].image
@@ -104,7 +105,7 @@ def load(path, scale, shift):
 
 
 # ---- what each source is made of ------------------------------------------------------------------
-# rule(piece) returns None to drop it, or (surface or a function of the face colour, share of triangles to keep, zone,
+# rule(piece) returns None to drop it, or (surface or a function of the face's colour and centre, share of triangles to keep, zone,
 # part or a function of the face centre).
 
 def cut(planes):
@@ -385,7 +386,7 @@ def tiguan(p):
     if size[1] > 3:
         return 'dark', 0.4, 'none', 'body'
     if y < -1.7:
-        return surf, 0.5, 'none', 'bumperF'
+        return surf, 1, 'none', 'bumperF'
     if y > 1.7:
         return surf, 0.6, 'none', 'bumperR' if z < 0.65 else 'hatch' if size[0] > 0.3 or x < 0.6 else 'quarter' + p.side
     if x > 0.82 and 0.95 < z < 1.3 and size[1] < 0.3 and y < -0.5:
@@ -410,25 +411,28 @@ def datsun(p):
     return surf, keep, 'none', 'body'
 
 
-def camper_surface(rgb):
+def camper_surface(rgb, at):
     r, g, b = rgb
     if r > 0.35 and g < 0.12:
-        return 'tail'
-    if r > 0.3 and r > b * 2.2:
+        return 'tail' if at.y > 0 else 'trim'
+    if r > 0.3 and r > b * 2.2 or min(rgb) > 0.55:
         return 'paint'
-    if min(rgb) > 0.55:
-        return 'mirror'
     return 'metal' if r > 0.25 else 'trim'
+
+
+def camper_shell(rgb, at):
+    """The body itself is one mesh whose stripes exist only in the picture on it, so it gets a single colour."""
+    return 'trim' if max(rgb) < 0.06 else 'paint'
 
 
 def camper(p):
     if p.mat == 'clay.001':
-        return (lambda rgb: 'metal' if max(rgb) > 0.2 else 'tyre', 1, 'none', 'wheel') if p.c[0] > 0 and p.c[1] > 1.2 else None
+        return (lambda rgb, _: 'metal' if max(rgb) > 0.2 else 'tyre', 1, 'none', 'wheel') if p.c[0] > 0 and p.c[1] > 1.2 else None
     if p.mat == 'windows':
         return 'glass', 1, 'none', 'body'
     if p.mat == 'interior' or p.hi[2] > 1.4 * 1.98 and (p.hi - p.lo).max() < 0.2:
         return None
-    return camper_surface, 1, 'none', 'body'
+    return camper_shell if p.hi[1] - p.lo[1] > 3 else camper_surface, 1, 'none', 'body'
 
 
 def planes(k, list_):
@@ -440,32 +444,32 @@ CARS = {
     'bulwark': {
         'scale': 0.00503, 'shift': (0, 0, -0.0243), 'rule': c7, 'cuts': {},
         'wheel': (0.795, 1.3605, 0.3598), 'hubs': [(0.795, -1.3515), (0.795, 1.3605)],
-        'copyright': 'Based on "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Badges removed.',
+        'copyright': 'Based on "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Redesigned; badges removed.',
         'beam': (-2.02, 2.0),
     },
     'norda': {
         'scale': 1.02, 'shift': (0.0155, 0, 0.645), 'rule': p9,
         'cuts': {'coat': cut([((0, 0.52, 0), (0, 1, 0)), ((0, 0, 0.93), (0, 0, 1))])},
         'front': -1.275 * 1.02, 'beam': (-1.98, 1.85),
-        'copyright': 'Based on "(FREE) Porsche 911 Carrera 4S" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0; cabin from "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Badges removed. This file is licensed CC BY-SA 4.0.',
+        'copyright': 'Based on "(FREE) Porsche 911 Carrera 4S" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0; cabin from "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Redesigned; badges removed. This file is licensed CC BY-SA 4.0.',
     },
     'pip': {
         'scale': PK, 'shift': (0.04 * PK, 0, 0), 'rule': punto, 'cuts': {'gt_body': planes(PK, PUNTO_CUTS), 'gt_details': planes(PK, [('y', 0.62), ('y', -0.88)])},
-        'front': -1.225 * PK, 'beam': (-1.80, 1.80),
-        'copyright': 'Based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Badges removed.',
+        'front': -1.225 * PK, 'beam': (-1.80, 1.80), 'bulb': (0.49, 0.623, 0.10, 0.052),
+        'copyright': 'Based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Redesigned; badges removed.',
     },
     'massif': {
         'scale': TK, 'shift': (0, 0, 0), 'rule': tiguan, 'cuts': {'Paint_Color': planes(TK, TIGUAN_CUTS)}, 'textured': True,
         'front': -1.445 * TK, 'beam': (-2.12, 2.15),
-        'copyright': 'Based on "Volkswagen Tiguan 2020" by ItsDiyor (https://sketchfab.com/ItsDiyor), CC BY 4.0. Badges removed.',
+        'copyright': 'Based on "Volkswagen Tiguan 2020" by ItsDiyor (https://sketchfab.com/ItsDiyor), CC BY 4.0. Redesigned; badges removed.',
     },
     'classic': {
         'scale': 1.09, 'shift': (9.41 * 1.09, 3.78 * 1.09, 10.935 * 1.09), 'rule': datsun, 'cuts': {}, 'front': -1.29 * 1.09, 'light': True,
-        'copyright': 'Based on "(FREE) 1972 Datsun 240k GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0. Badges removed. This file is licensed CC BY-SA 4.0.',
+        'copyright': 'Based on "(FREE) 1972 Datsun 240k GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0. Redesigned; badges removed. This file is licensed CC BY-SA 4.0.',
     },
     'camper': {
         'scale': 0.66, 'shift': (0, -0.07, 1.4 * 0.66), 'rule': camper, 'cuts': {}, 'textured': True, 'front': -3.06 * 0.66 - 0.07, 'middle': 1.14 * 0.66 - 0.07, 'light': True,
-        'copyright': 'Based on "FREE GMC Motorhome reimagined low poly" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Lettering removed.',
+        'copyright': 'Based on "FREE GMC Motorhome reimagined low poly" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Redesigned; lettering removed.',
     },
 }
 
@@ -485,7 +489,7 @@ def collect(path, scale, shift, rule):
             continue
         sorts = defaultdict(list)
         for f in faces:
-            sorts[r[0](tint[f]) if callable(r[0]) else r[0]].append(f)
+            sorts[r[0](tint[f], f.calc_center_median()) if callable(r[0]) else r[0]].append(f)
         for surf, some in sorts.items():
             bm, _ = groups.setdefault((piece.mat, piece.obj, surf, *r[1:]), (bmesh.new(), normals))
             made = {v: bm.verts.new(v.co) for v in {v for f in some for v in f.verts}}
@@ -540,6 +544,11 @@ for mat, bm, src, surf, keep, zone, part in meshes:
     wheel = part == 'wheel'
     bm = decimated(bm, keep) if keep < 1 else bm
     cuts = spec['cuts'].get(mat, []) if callable(part) else []
+    bulb = spec.get('bulb') if surf == 'head' else None
+    if bulb:
+        # The source has one flat lens: light an octagon in the middle and leave a reflector around it.
+        cuts = cut([((s * (bulb[0] + math.cos(a) * bulb[2]), 0, bulb[1] + math.sin(a) * bulb[3]), (s * math.cos(a) / bulb[2], 0, math.sin(a) / bulb[3]))
+                    for s in (1, -1) for a in np.arange(8) * math.pi / 4])
     if surf == 'paint' and not spec.get('light'):
         refine(bm, src, 0.14)
     for co, no in cuts:
@@ -553,13 +562,16 @@ for mat, bm, src, surf, keep, zone, part in meshes:
         c = f.calc_center_median()
         if bucket == 'glass' and f.normal.dot(c - Vector((0, 0.2 if zone[:4] != 'head' else c.y + 0.5, 0.7))) < 0:
             continue  # the inner face of the pane
+        s = surf
+        if bulb and any((abs(c.x) - bulb[0]) * math.cos(a) / bulb[2] + (c.z - bulb[1]) * math.sin(a) / bulb[3] > 1 for a in np.arange(8) * math.pi / 4):
+            s = 'mirror'
         name = 'body' if wheel else part(c) if callable(part) else part
         for v in f.verts:
             n = sample_normal(src, v.co.lerp(c, 0.04))
             if n @ np.array(f.normal) < 0:
                 n = -n
             p = v.co - wheel_at if wheel else v.co
-            soup[bucket].append((*p, *n, PARTS.index(name), SURF.index(surf), ZONES.index(zone)))
+            soup[bucket].append((*p, *n, PARTS.index(name), SURF.index(s), ZONES.index(zone)))
     if '-v' in sys.argv:
         print('FACES', mat, part if isinstance(part, str) else 'cut', len(bm.faces))
     bm.free()
@@ -587,6 +599,9 @@ def visible(rows, blockers, rays=48):
     print('VISIBLE', keep.sum(), 'of', len(a))
     return a[keep].reshape(-1, 9).tolist()
 
+
+if WHICH in DESIGNS:
+    DESIGNS[WHICH](soup)
 
 if WHICH != 'camper':
     soup['car'] = visible(soup['car'], np.array(soup['car']).reshape(-1, 3, 9))

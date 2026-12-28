@@ -63,16 +63,7 @@ export class GarageUI {
         ' · ',
         h('a', { href: 'https://doi.org/10.5281/zenodo.18887460', target: '_blank', rel: 'noopener' }, 'Terrain: GEDTM30 © OpenGeoHub, CC BY 4.0'),
         ', USGS 3DEP · ',
-        h('a', { href: 'https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept', target: '_blank', rel: 'noopener' }, 'Vento: Car Concept © Darmstadt Graphics Group, CC BY 4.0, modified'),
-        ' · ',
-        h('a', { href: 'https://sketchfab.com/3d-models/chevrolet-corvette-c7-2b509d1bce104224b147c81757f6f43a', target: '_blank', rel: 'noopener' }, 'Bulwark: based on a model by Martin Trafas'),
-        ', ',
-        h('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noopener' }, 'CC BY 4.0'),
-        ', modified · ',
-        h('a', { href: 'https://sketchfab.com/3d-models/free-porsche-911-carrera-4s-d01b254483794de3819786d93e0e1ebf', target: '_blank', rel: 'noopener' }, 'Norda: based on a model by Karol Miklas'),
-        ', ',
-        h('a', { href: 'https://creativecommons.org/licenses/by-sa/4.0/', target: '_blank', rel: 'noopener' }, 'CC BY-SA 4.0'),
-        ', modified',
+        'Cars based on models by Darmstadt Graphics Group, Martin Trafas, Karol Miklas and ItsDiyor, modified (credits in Settings)',
       ),
     );
     this.show('car');
