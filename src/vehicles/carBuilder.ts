@@ -249,23 +249,6 @@ export function buildCar(b: CarBody, detail: 0 | 1): CarParts {
     s.add('trim', new THREE.CylinderGeometry(0.007, 0.007, 0.62, 5).rotateZ(1.42).translate(0.22, beltY(belt.z1) + 0.045, belt.z1 - 0.12));
     s.add('trim', new THREE.CylinderGeometry(0.007, 0.007, 0.56, 5).rotateZ(1.42).translate(-0.36, beltY(belt.z1) + 0.045, belt.z1 - 0.12));
     s.add('paint', new THREE.ConeGeometry(0.035, 0.05, 8).scale(0.6, 1, 2.2).translate(0, H + 0.012, roof.z0 + 0.2));
-    if (b.stripes)
-      for (const x of [0.2, -0.2]) {
-        const strip = (z0: number, z1: number, y: (z: number) => number) => {
-          const rows: THREE.Vector3[][] = [];
-          for (let i = 0; i <= 24; i++) {
-            const z = lerp(z0, z1, i / 24);
-            rows.push([-0.11, 0, 0.11].map((o) => new THREE.Vector3(x + o, y(z) + 0.007, z)));
-          }
-          s.add('trim', gridSurface(rows, true));
-        };
-        const surf = (z: number) => {
-          const p = sampleProfile(b, z);
-          return lerp(p.shoulder, p.top, 0.965);
-        };
-        strip(belt.z1 + 0.02, L - 0.02, surf);
-        strip(-L + 0.02, belt.z0 - 0.02, surf);
-      }
   }
 
   // ---- aero ------------------------------------------------------------------------------------

@@ -2,10 +2,13 @@
 
     python convert_street.py bulwark corvette/scene.gltf bulwark.glb
     python convert_street.py norda 911/scene.gltf norda.glb corvette/scene.gltf
+    python convert_street.py pip punto/scene.gltf pip.glb
+    python convert_street.py massif tiguan/scene.gltf massif.glb
+    python convert_street.py classic datsun/scene.gltf classic.glb      (traffic only)
+    python convert_street.py camper motorhome/scene.gltf camper.glb     (traffic only)
 
-The sources are by Martin Trafas (CC BY 4.0) and Karol Miklas (CC BY-SA 4.0); see the README for links.
-Badges, lettering and number plates are left out, and the bodies are reshaped so that the cars in the game
-are not copies of real ones. Needs `pip install bpy`. Run compress.mjs on the output afterwards.
+The sources, their authors and licences are listed in src/vehicles/models/README.md.
+Body shapes stay as their artists made them; badges, lettering and number plates are left out. Needs `pip install bpy`. Run compress.mjs on the output afterwards.
 """
 import math
 import sys
@@ -25,10 +28,27 @@ WHICH, SRC, OUT = sys.argv[1:4]
 class Piece:
     """A connected bit of the source. Space: metres, x left, y back, z up, ground at 0."""
 
-    def __init__(self, mat, obj, lo, hi, count):
-        self.mat, self.obj, self.lo, self.hi, self.count = mat, obj, lo, hi, count
+    def __init__(self, mat, obj, lo, hi, count, rgb):
+        self.mat, self.obj, self.lo, self.hi, self.count, self.rgb = mat, obj, lo, hi, count, rgb
         self.c = (lo + hi) / 2
         self.side = 'L' if self.c[0] > 0 else 'R'
+
+
+def face_colours(me):
+    """Average base colour under every polygon, 0..1, or None for a plain material."""
+    tex = [n for n in me.materials[0].node_tree.nodes if n.type == 'TEX_IMAGE' and any('Color' in l.to_socket.name or l.to_socket.name == 'A' for o in n.outputs for l in o.links)]
+    if not tex or not me.uv_layers:
+        return None
+    img = tex[0].image
+    w, h = img.size
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    uv = np.empty(len(me.loops) * 2)
+    me.uv_layers[0].data.foreach_get('uv', uv)
+    uv = uv.reshape(-1, 2)
+    mid = np.array([uv[f.loop_start:f.loop_start + f.loop_total].mean(0) for f in me.polygons]) % 1
+    return px[np.minimum((mid[:, 1] * h).astype(int), h - 1), np.minimum((mid[:, 0] * w).astype(int), w - 1), :3]
 
 
 def load(path, scale, shift):
@@ -42,6 +62,8 @@ def load(path, scale, shift):
         wheel = ob.name.split('_')[0] if ob.name.startswith(('Rim', 'Tire', 'Brake', 'Cylinder')) else ''
         groups[mat, wheel].append((ob.data, place @ ob.matrix_world))
     for (mat, wheel), list_ in groups.items():
+        colours = [face_colours(me) for me, _ in list_] if spec.get('textured') else []
+        colours = np.concatenate(colours) if colours and all(c is not None for c in colours) else None
         bm = bmesh.new()
         for me, m in list_:
             me = me.copy()
@@ -53,6 +75,9 @@ def load(path, scale, shift):
         normals = smooth_source(me) if len(me.polygons) else None
         bm = bmesh.new()
         bm.from_mesh(me)
+        layer = bm.faces.layers.int.new('was')
+        for i, f in enumerate(bm.faces):
+            f[layer] = i
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=3e-5)
         bm.verts.ensure_lookup_table()
         seen = set()
@@ -73,12 +98,14 @@ def load(path, scale, shift):
             if not faces:
                 continue
             co = np.array([a.co[:] for a in verts])
-            yield Piece(mat, wheel, co.min(0), co.max(0), len(verts)), verts, faces, normals
+            tint = {f: colours[f[layer]] for f in faces} if colours is not None else {}
+            yield Piece(mat, wheel, co.min(0), co.max(0), len(verts), np.mean(list(tint.values()), 0) if tint else np.zeros(3)), verts, faces, normals, tint
         bm.free()
 
 
 # ---- what each source is made of ------------------------------------------------------------------
-# rule(piece) returns None to drop it, or (surface, share of triangles to keep, zone, part or a function of the face centre).
+# rule(piece) returns None to drop it, or (surface or a function of the face colour, share of triangles to keep, zone,
+# part or a function of the face centre).
 
 def cut(planes):
     return [(Vector(p), Vector(n)) for p, n in planes]
@@ -231,82 +258,216 @@ def p9_side(c):
     return 'body' if c.z > 0.93 or c.y < 0.52 else 'quarter' + s
 
 
+def by_plane(k, dx, f):
+    """A panel rule written in the source's own units, as read off its drawings."""
+    return lambda c: f(abs(c.x / k - dx), c.y / k, c.z / k, 'L' if c.x > 0 else 'R')
+
+
+PK = 0.93
+
+
+def punto_part(x, y, z, s):
+    if z > 1.50 and y > -0.25:
+        return 'roof'
+    if y < -1.60 and z < 0.60:
+        return 'bumperF'
+    if y < -0.88 and z < 1.12:
+        return 'hood' if x < 0.70 and z > 0.60 and y < -0.98 else 'fenderF' + s if z < 0.97 else 'body'
+    if y > 1.86 and z < 0.60:
+        return 'bumperR'
+    if y > 1.62 and x < 0.60 and z > 0.60:
+        return 'hatch'
+    if z > 0.95 or z < 0.30:
+        return 'body'
+    return 'door' + s if y < 0.62 else 'quarter' + s
+
+
+PUNTO_CUTS = ([('y', v) for v in (-1.60, -0.98, -0.88, 0.62, 1.62, 1.86)] + [('z', v) for v in (0.30, 0.60, 0.95, 1.50)] + [('x', v) for v in (-0.70, 0.70, -0.60, 0.60)])
+
+
+def punto(p):
+    size = (p.hi - p.lo) / PK
+    x, y, z = np.abs(p.c[0]) / PK, p.c[1] / PK, p.c[2] / PK
+    part = by_plane(PK, 0, punto_part)
+    if p.mat in ('gt_license', 'gt_shadow'):
+        return None
+    if p.mat in ('gt_tire', 'gt_rim'):
+        return ('tyre' if p.mat == 'gt_tire' else 'rim', 1, 'none', 'wheel') if y > 1 and p.c[0] > 0 else None
+    if p.mat == 'gt_windows':
+        if size[0] > 1:
+            return 'glass', 1, 'windshield' if y < 0 else 'rear', 'body' if y < 0 else 'hatch'
+        if size[0] > 0.5:
+            return 'glass', 1, 'none', 'roof'
+        return 'glass', 1, ('win' if y < 0.3 else 'side') + p.side, ('door' if y < 0.3 else 'quarter') + p.side
+    if p.mat == 'Hemi.001':
+        if y < -1.5:
+            return ('head', 1, 'head' + p.side, 'bumperF') if z > 0.5 else ('white', 1, 'none', 'bumperF')
+        if y > 1.5 and size[2] > 0.3:
+            return 'tail', 1, 'tail' + p.side, 'quarter' + p.side
+        return ('signal', 1, 'none', 'fenderF' + p.side) if y < 0 else None
+    if p.mat == 'gt_body':
+        if size[1] > 1:
+            return 'paint', 1, 'none', part
+        return 'paint', 1, 'none', 'mirror' + p.side
+    if p.mat == 'gt_details':
+        if y > 1.9 and z > 0.85 and size[0] < 0.4 or y < -1.7 and z > 0.60 and x < 0.3 or size[2] > 0.35 and x < 0.2:
+            return None  # badges and the aerial
+        if x > 0.85 and y < 0 and 0.9 < z < 1.25:
+            return ('mirror' if size[1] < 0.06 else 'trim'), 1, 'none', 'mirror' + p.side
+        whole = 'body' if size[0] > 1 and size[1] > 1 else 'bumperF' if y < -1.5 else 'bumperR' if y > 1.7 and z < 0.7 else 'hatch' if y > 1.6 else 'roof' if z > 1.5 else part if size[1] > 0.3 and x > 0.7 else 'body'
+        return 'trim', 1, 'none', whole
+    inside = z > 0.8 and size[0] < 1.5
+    return 'cabin' if inside else 'dark', 1, 'none', 'bumperF' if y < -1.7 and size[1] < 0.5 else 'body'
+
+
+TK = 1.03
+
+
+def tiguan_part(x, y, z, s):
+    if y < -1.85 and z < 0.66 or y < -2.12:
+        return 'bumperF'
+    if z > 1.52 and y < 1.62:
+        return 'roof'
+    if y < -0.96 and z < 1.12:
+        return 'hood' if x < 0.74 and z > 0.66 and y < -1.20 else 'fenderF' + s if z < 1.05 else 'body'
+    if y > 1.75 and z < 0.60:
+        return 'bumperR'
+    if y > 1.62 and x < 0.70 and z > 0.60:
+        return 'hatch'
+    if z > 1.05 or z < 0.50 and y < 0.90:
+        return 'body'
+    return 'door' + s if y < 0.10 else 'quarter' + s
+
+
+TIGUAN_CUTS = ([('y', v) for v in (-2.12, -1.85, -1.20, -0.96, 0.10, 1.62, 1.75)] + [('z', v) for v in (0.50, 0.60, 0.66, 1.05, 1.52)] + [('x', v) for v in (-0.74, 0.74, -0.70, 0.70)])
+
+
+def tiguan(p):
+    size = (p.hi - p.lo) / TK
+    x, y, z = np.abs(p.c[0]) / TK, p.c[1] / TK, p.c[2] / TK
+    part = by_plane(TK, 0, tiguan_part)
+    light, red = p.rgb.max(), p.rgb[0] > 0.3 and p.rgb[1] < 0.15
+    if p.mat == 'Paint_Color':
+        return 'paint', 0.7, 'none', part if size[1] > 1 else 'mirror' + p.side if x > 0.92 else ('door' if y < 0.1 else 'quarter') + p.side
+    if p.mat == 'Index_0_2_SS':
+        return 'head', 0.6, 'head' + p.side, 'bumperF'
+    if p.mat == 'Index_0_2':
+        if red:
+            return 'tail', 1, 'tail' + p.side if z > 0.7 else 'none', 'hatch' if x < 0.6 and z > 0.7 else 'quarter' + p.side if z > 0.7 else 'bumperR'
+        if size[0] > 1.2:
+            return 'glass', 1, 'windshield' if y < 0 else 'rear', 'body' if y < 0 else 'hatch'
+        if z > 1.5:
+            return ('glass', 1, 'none', 'roof') if size[0] > 0.5 else ('tail', 1, 'none', 'hatch')
+        if z > 1.0 and x > 0.6 and size[2] > 0.15:
+            return 'glass', 1, ('win' if y < 0.1 else 'side') + p.side, ('door' if y < 0.1 else 'quarter') + p.side
+        if y < -1.8 and size[2] > 0.15 and size[0] < 0.6:
+            return 'glass', 1, 'head' + p.side, 'bumperF'
+        if y < -1.8:
+            return 'trim', 1, 'none', 'bumperF'
+        return 'signal', 1, 'none', 'mirror' + p.side if x > 0.9 and z > 1 else 'fenderF' + p.side if y < 0 else 'quarter' + p.side
+    # Wheels: one is enough.
+    if 0.6 < x < 0.95 and z < 0.7 and size[2] > 0.04 and max(size[1], size[2]) < 0.8 and min(abs(y + 1.445), abs(y - 1.34)) < 0.12:
+        if y < 0 or p.c[0] < 0:
+            return None
+        if size[2] > 0.65:
+            return 'tyre', 1, 'none', 'wheel'
+        if size[2] < 0.1:
+            return ('metal', 0.3, 'none', 'wheel') if p.count > 200 else None
+        return ('rim', 0.3, 'none', 'wheel') if size[0] < 0.1 else ('disc', 0.3, 'none', 'wheel')
+    # The maker's badges and the model's name.
+    if x < 0.05 and size[0] < 0.2 and (y > 2.2 and 0.9 < z < 1.12 or y < -2.15 and z > 0.6):
+        return None
+    if y > 2.1 and 0.74 < z < 0.96 and size.max() < 0.4 and x < 0.75:
+        return None
+    if size[0] < 1.62 and max(abs(p.lo[0]), abs(p.hi[0])) < 0.8 * TK and -1.25 < y < 2.0 and p.hi[2] < 1.545 * TK and p.lo[2] > 0.6 * TK:
+        return 'cabin' if size[0] > 0.7 or size[2] < 0.5 else 'accent', 0.5, 'none', 'body'
+    surf = 'metal' if light > 0.45 else 'trim'
+    if size[1] > 3:
+        return 'dark', 0.4, 'none', 'body'
+    if y < -1.7:
+        return surf, 0.5, 'none', 'bumperF'
+    if y > 1.7:
+        return surf, 0.6, 'none', 'bumperR' if z < 0.65 else 'hatch' if size[0] > 0.3 or x < 0.6 else 'quarter' + p.side
+    if x > 0.82 and 0.95 < z < 1.3 and size[1] < 0.3 and y < -0.5:
+        return surf, 0.6, 'none', 'mirror' + p.side
+    return surf, 0.6, 'none', 'roof' if p.lo[2] > 1.5 else 'body'
+
+
+DATSUN = {'chrome': ('metal', 0.03), 'black_matte': ('trim', 0.05), 'black_paint': ('trim', 0.05), 'coat': ('paint', 0.07), 'tire': ('tyre', 0.08), 'alloy': ('rim', 0.08),
+          'headlights': ('head', 0.04), 'red_glass': ('tail', 0.08), 'orange_glass': ('signal', 0.08), 'glass': ('glass', 0.3)}
+
+
+def datsun(p):
+    if p.mat not in DATSUN or p.count < 30:
+        return None
+    surf, keep = DATSUN[p.mat]
+    if p.obj:
+        return (surf, keep, 'none', 'wheel') if p.obj == 'Cylinder.012' else None
+    if p.mat == 'headlights' and p.c[1] > 0:
+        surf = 'tail'
+    if p.mat == 'chrome' and (p.hi - p.lo).max() < 0.12:  # lettering
+        return None
+    return surf, keep, 'none', 'body'
+
+
+def camper_surface(rgb):
+    r, g, b = rgb
+    if r > 0.35 and g < 0.12:
+        return 'tail'
+    if r > 0.3 and r > b * 2.2:
+        return 'paint'
+    if min(rgb) > 0.55:
+        return 'mirror'
+    return 'metal' if r > 0.25 else 'trim'
+
+
+def camper(p):
+    if p.mat == 'clay.001':
+        return (lambda rgb: 'metal' if max(rgb) > 0.2 else 'tyre', 1, 'none', 'wheel') if p.c[0] > 0 and p.c[1] > 1.2 else None
+    if p.mat == 'windows':
+        return 'glass', 1, 'none', 'body'
+    if p.mat == 'interior' or p.hi[2] > 1.4 * 1.98 and (p.hi - p.lo).max() < 0.2:
+        return None
+    return camper_surface, 1, 'none', 'body'
+
+
+def planes(k, list_):
+    axis = {'x': (1, 0, 0), 'y': (0, 1, 0), 'z': (0, 0, 1)}
+    return cut([(tuple(np.array(axis[a]) * v * k), axis[a]) for a, v in list_])
+
+
 CARS = {
     'bulwark': {
         'scale': 0.00503, 'shift': (0, 0, -0.0243), 'rule': c7, 'cuts': {},
         'wheel': (0.795, 1.3605, 0.3598), 'hubs': [(0.795, -1.3515), (0.795, 1.3605)],
-        'copyright': 'Based on "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Reshaped, badges removed.',
-        'stripes': True, 'beam': (-2.02, 2.0),
+        'copyright': 'Based on "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Badges removed.',
+        'beam': (-2.02, 2.0),
     },
     'norda': {
         'scale': 1.02, 'shift': (0.0155, 0, 0.645), 'rule': p9,
         'cuts': {'coat': cut([((0, 0.52, 0), (0, 1, 0)), ((0, 0, 0.93), (0, 0, 1))])},
-        'wheel': None, 'hubs': None, 'stripes': False, 'beam': (-1.98, 1.85),
-        'copyright': 'Based on "(FREE) Porsche 911 Carrera 4S" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0; cabin from "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Reshaped, badges removed. This file is licensed CC BY-SA 4.0.',
+        'front': -1.275 * 1.02, 'beam': (-1.98, 1.85),
+        'copyright': 'Based on "(FREE) Porsche 911 Carrera 4S" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0; cabin from "Chevrolet Corvette (C7)" by Martin Trafas (https://sketchfab.com/Bexxie), CC BY 4.0. Badges removed. This file is licensed CC BY-SA 4.0.',
+    },
+    'pip': {
+        'scale': PK, 'shift': (0.04 * PK, 0, 0), 'rule': punto, 'cuts': {'gt_body': planes(PK, PUNTO_CUTS), 'gt_details': planes(PK, [('y', 0.62), ('y', -0.88)])},
+        'front': -1.225 * PK, 'beam': (-1.80, 1.80),
+        'copyright': 'Based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Badges removed.',
+    },
+    'massif': {
+        'scale': TK, 'shift': (0, 0, 0), 'rule': tiguan, 'cuts': {'Paint_Color': planes(TK, TIGUAN_CUTS)}, 'textured': True,
+        'front': -1.445 * TK, 'beam': (-2.12, 2.15),
+        'copyright': 'Based on "Volkswagen Tiguan 2020" by ItsDiyor (https://sketchfab.com/ItsDiyor), CC BY 4.0. Badges removed.',
+    },
+    'classic': {
+        'scale': 1.09, 'shift': (9.41 * 1.09, 3.78 * 1.09, 10.935 * 1.09), 'rule': datsun, 'cuts': {}, 'front': -1.29 * 1.09, 'light': True,
+        'copyright': 'Based on "(FREE) 1972 Datsun 240k GT" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY-SA 4.0. Badges removed. This file is licensed CC BY-SA 4.0.',
+    },
+    'camper': {
+        'scale': 0.66, 'shift': (0, -0.07, 1.4 * 0.66), 'rule': camper, 'cuts': {}, 'textured': True, 'front': -3.06 * 0.66 - 0.07, 'middle': 1.14 * 0.66 - 0.07, 'light': True,
+        'copyright': 'Based on "FREE GMC Motorhome reimagined low poly" by Karol Miklas (https://sketchfab.com/karolmiklas), CC BY 4.0. Lettering removed.',
     },
 }
-
-
-def bump(v, c, w):
-    return np.exp(-(((v - c) / w) ** 2))
-
-
-def step(v, a, b):
-    t = np.clip((v - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def reshape(p):
-    """Move points of the finished car, so that its proportions and face are its own."""
-    q = p.copy()
-    x, y, z = p.T
-    if WHICH == 'bulwark':
-        # A muscle coupe: longer bonnet, higher blunt nose, taller cabin set further back, squarer tail.
-        q[:, 1] -= 0.10 * step(y, -0.55, -0.95) * (y < -0.4)
-        nose = step(-y, 1.35, 2.2)
-        q[:, 2] += nose * (step(z, 0.18, 0.62) * 0.13 + step(z, 0.40, 0.52) * 0.035)
-        q[:, 2] += 0.055 * step(z, 0.88, 1.18) * bump(y, 0.25, 1.1)
-        q[:, 1] += 0.05 * step(y, 1.9, 2.25) * step(z, 0.95, 0.55)
-        q[:, 2] += 0.045 * step(y, 0.9, 1.9) * step(z, 0.6, 0.9)
-        q[:, 0] *= 1 + 0.02 * step(-y, 0.9, 1.9)
-    else:
-        # A grand-touring coupe: longer wheelbase, slim swept lamps, higher tail.
-        q[:, 1] += 0.09 * step(y, -0.55, 0.95) - 0.05
-        lamp = np.exp(-((np.abs(x) - 0.70) / 0.24) ** 2 - ((y + 1.76) / 0.34) ** 2)
-        q[:, 2] -= lamp * (z - 0.66) * 0.58 * step(z, 0.40, 0.52)
-        q[:, 1] += lamp * (np.abs(x) - 0.70) * 0.9
-        q[:, 2] += 0.10 * step(y, 0.8, 1.9) * step(z, 0.55, 0.85)
-        q[:, 2] += 0.05 * step(z, 0.95, 1.2) * bump(y, 0.95, 0.55)
-        q[:, 2] += 0.05 * step(-y, 1.5, 2.2) * step(z, 0.25, 0.6)
-        q[:, 0] *= 1 - 0.025 * step(y, 0.7, 1.4) * step(z, 0.3, 0.7)
-    return q
-
-
-GRILLE = (0.42, 0.34, 0.50)  # half width, bottom and top of the norda's
-
-
-def face_lift(surf, part, c, n):
-    """Repaint what would give the original away: a grille where there was none, a dark band between the lamps."""
-    if surf not in ('paint', 'paint2'):
-        return surf
-    if WHICH == 'norda' and part == 'bumperF' and abs(c.x) < GRILLE[0] and GRILLE[1] < c.z < GRILLE[2] and n.y < -0.3:
-        return 'carbon'
-    if WHICH == 'norda' and part == 'hatch' and abs(c.x) < 0.43 and 1.68 < c.y < 1.93 and c.z > 0.8:
-        return 'carbon'
-    if WHICH == 'bulwark' and c.y > 2.0 and 0.70 < c.z < 0.925 and n.y > 0.3:
-        return 'trim'
-    return surf
-
-
-def warp(rows):
-    """reshape() for positions, and its inverse transpose for normals."""
-    a = np.array(rows, dtype=np.float64)
-    p, n = a[:, :3], a[:, 3:6]
-    e = 1e-4
-    j = np.stack([(reshape(p + d) - reshape(p - d)) / (2 * e) for d in np.eye(3) * e], 2)
-    m = np.linalg.solve(np.transpose(j, (0, 2, 1)), n[:, :, None])[:, :, 0]
-    a[:, :3], a[:, 3:6] = reshape(p), m / np.linalg.norm(m, axis=1, keepdims=True)
-    return a
 
 
 spec = CARS[WHICH]
@@ -316,18 +477,21 @@ meshes = []  # (bmesh of one group, source normals, surface, zone, part)
 
 def collect(path, scale, shift, rule):
     groups = {}
-    for piece, verts, faces, normals in load(path, scale, shift):
+    for piece, verts, faces, normals, tint in load(path, scale, shift):
         r = rule(piece)
         if '-v' in sys.argv:
             print('PIECE', piece.mat, piece.obj, piece.count, piece.lo.round(2), piece.hi.round(2), r and (r[0], r[2], r[3]))
         if not r:
             continue
-        key = (piece.mat, piece.obj, *r)
-        bm, _ = groups.setdefault(key, (bmesh.new(), normals))
-        made = {v: bm.verts.new(v.co) for v in verts}
+        sorts = defaultdict(list)
         for f in faces:
-            bm.faces.new([made[v] for v in f.verts])
-        if r[3] == 'wheel' and r[0] == 'tyre':
+            sorts[r[0](tint[f]) if callable(r[0]) else r[0]].append(f)
+        for surf, some in sorts.items():
+            bm, _ = groups.setdefault((piece.mat, piece.obj, surf, *r[1:]), (bmesh.new(), normals))
+            made = {v: bm.verts.new(v.co) for v in {v for f in some for v in f.verts}}
+            for f in some:
+                bm.faces.new([made[v] for v in f.verts])
+        if r[3] == 'wheel' and (callable(r[0]) or r[0] == 'tyre'):
             spec['tyre'] = piece
     for (mat, _, surf, keep, zone, part), (bm, normals) in groups.items():
         meshes.append((mat, bm, normals, surf, keep, zone, part))
@@ -366,25 +530,19 @@ if WHICH == 'norda':
         return 'cabin' if p.lo[2] < 0.5 and p.hi[2] < 0.6 else 'accent' if p.hi[2] > 1.1 and p.c[1] > 0.3 else 'cabin', 0.45, 'none', 'body'
     collect(sys.argv[4], 0.00485, (0, -0.03, -0.045), cabin)
 
-if WHICH == 'norda':
+if not spec.get('wheel'):
     t = spec['tyre']
     spec['wheel'] = tuple(t.c)
-    spec['hubs'] = [(t.c[0] - 0.012, -1.275 * 1.02), (t.c[0], t.c[1])]
+    spec['hubs'] = [(t.c[0] - 0.012, spec['front'])] + [(t.c[0], y) for y in (spec.get('middle'), t.c[1]) if y is not None]
 wheel_at = Vector(spec['wheel'])
 
 for mat, bm, src, surf, keep, zone, part in meshes:
     wheel = part == 'wheel'
     bm = decimated(bm, keep) if keep < 1 else bm
-    planes = spec['cuts'].get(mat, []) if callable(part) else []
-    if spec['stripes'] and part in ('hood', 'roof', 'hatch', 'body', 'bumperF') and surf == 'paint':
-        planes = planes + cut([((x, 0, 0), (1, 0, 0)) for x in (-0.30, -0.07, 0.07, 0.30)])
-    if surf == 'paint' and part == 'bumperF' and WHICH == 'norda':
-        planes = planes + cut([((x, 0, 0), (1, 0, 0)) for x in (-GRILLE[0], GRILLE[0])] + [((0, 0, z), (0, 0, 1)) for z in GRILLE[1:]])
-    if surf == 'paint' and part in ('hatch', 'bumperR') and WHICH == 'bulwark':
-        planes = planes + cut([((0, 0, z), (0, 0, 1)) for z in (0.70, 0.925)] + [((0, 1.97, 0), (0, 1, 0))])
-    if surf == 'paint':
+    cuts = spec['cuts'].get(mat, []) if callable(part) else []
+    if surf == 'paint' and not spec.get('light'):
         refine(bm, src, 0.14)
-    for co, no in planes:
+    for co, no in cuts:
         bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, dist=1e-4)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.normal_update()
@@ -395,17 +553,13 @@ for mat, bm, src, surf, keep, zone, part in meshes:
         c = f.calc_center_median()
         if bucket == 'glass' and f.normal.dot(c - Vector((0, 0.2 if zone[:4] != 'head' else c.y + 0.5, 0.7))) < 0:
             continue  # the inner face of the pane
-        s = surf
-        if spec['stripes'] and surf == 'paint' and 0.07 < abs(c.x) < 0.30 and c.z > 0.55 and c.y < 1.97:
-            s = 'paint2'
-        s = face_lift(s, part, c, f.normal)
         name = 'body' if wheel else part(c) if callable(part) else part
         for v in f.verts:
             n = sample_normal(src, v.co.lerp(c, 0.04))
             if n @ np.array(f.normal) < 0:
                 n = -n
             p = v.co - wheel_at if wheel else v.co
-            soup[bucket].append((*p, *n, PARTS.index(name), SURF.index(s), ZONES.index(zone)))
+            soup[bucket].append((*p, *n, PARTS.index(name), SURF.index(surf), ZONES.index(zone)))
     if '-v' in sys.argv:
         print('FACES', mat, part if isinstance(part, str) else 'cut', len(bm.faces))
     bm.free()
@@ -434,29 +588,27 @@ def visible(rows, blockers, rays=48):
     return a[keep].reshape(-1, 9).tolist()
 
 
-soup['car'] = visible(soup['car'], np.array(soup['car']).reshape(-1, 3, 9))
+if WHICH != 'camper':
+    soup['car'] = visible(soup['car'], np.array(soup['car']).reshape(-1, 3, 9))
 
 # What shows once a bumper is off: crash beams on struts, a radiator and lamp buckets in front, a silencer behind.
 car = soup['car']
-f, r = spec['beam']
-add_box(car, 0, f, 0.45, 1.24, 0.07, 0.11, 'metal', 0.015)
-for x in (-0.44, 0.44):
-    add_box(car, x, f + 0.17, 0.45, 0.09, 0.32, 0.10, 'dark', 0.01)
-    add_box(car, x, r - 0.12, 0.50, 0.09, 0.24, 0.10, 'dark', 0.01)
-add_box(car, 0, f + 0.15, 0.37, 0.80, 0.05, 0.32, 'dark')
-for i in range(12):
-    add_box(car, 0, f + 0.115, 0.235 + i * 0.025, 0.76, 0.02, 0.006, 'metal')
-add_box(car, 0, r, 0.50, 1.28, 0.07, 0.11, 'metal', 0.015)
-add_box(car, 0, r - 0.10, 0.33, 0.78, 0.20, 0.17, 'metal', 0.05)
+if not spec.get('light'):
+    f, r = spec['beam']
+    add_box(car, 0, f, 0.45, 1.24, 0.07, 0.11, 'metal', 0.015)
+    for x in (-0.44, 0.44):
+        add_box(car, x, f + 0.17, 0.45, 0.09, 0.32, 0.10, 'dark', 0.01)
+        add_box(car, x, r - 0.12, 0.50, 0.09, 0.24, 0.10, 'dark', 0.01)
+    add_box(car, 0, f + 0.15, 0.37, 0.80, 0.05, 0.32, 'dark')
+    for i in range(12):
+        add_box(car, 0, f + 0.115, 0.235 + i * 0.025, 0.76, 0.02, 0.006, 'metal')
+    add_box(car, 0, r, 0.50, 1.28, 0.07, 0.11, 'metal', 0.015)
+    add_box(car, 0, r - 0.10, 0.33, 0.78, 0.20, 0.17, 'metal', 0.05)
 
-for k in ('car', 'glass'):
-    soup[k] = warp(soup[k])
-hubs_src = np.array([(x, y, wheel_at.z) for x, y in spec['hubs']])
-hubs_new = reshape(hubs_src)
-mid = np.concatenate([soup['car'][:, 1]])
+mid = np.array(soup['car'])[:, 1]
 CY = -(mid.min() + mid.max()) / 2
 packed = {k: pack(v, k in ('wheel', 'caliper'), 1, 1, CY) for k, v in soup.items()}
-hubs = [(s * x, wheel_at.z, -(y + CY)) for x, y, _ in hubs_new.tolist() for s in (1, -1)]
+hubs = [(s * x, wheel_at.z, -(y + CY)) for x, y in spec['hubs'] for s in (1, -1)]
 p = packed['car'][0]
 print('SIZE', (p.max(0) - p.min(0)).round(3), 'min', p.min(0).round(3), 'hubs', np.round(hubs, 3).tolist())
 write_car(packed, hubs, spec['copyright'], OUT, 'convert_street.py')

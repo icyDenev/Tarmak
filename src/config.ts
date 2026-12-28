@@ -124,7 +124,6 @@ export interface CarBody {
   belt: { z0: number; z1: number; w: number; y: number };
   roof: { z0: number; z1: number; w: number };
   spoiler: 'none' | 'lip' | 'wing' | 'roof';
-  stripes?: boolean;
   spokes: number;
 }
 
@@ -155,7 +154,7 @@ export const CARS: CarConfig[] = [
     topKmh: 250, accel: 7.6, brake: 11.5, grip: 1.12, drift: 0.45, mass: 1580, redline: 7000, cylinders: 6, gears: 7,
     colors: ['#1c4fb8', '#c9ced6', '#101216', '#b3121d', '#e9ecef', '#2f5d50'],
     body: {
-      length: 4.56, width: 1.86, height: 1.29, wheelbase: 2.57, wheelRadius: 0.335, ground: 0.13,
+      length: 4.47, width: 1.85, height: 1.29, wheelbase: 2.49, wheelRadius: 0.335, ground: 0.1,
       profile: [[-1, 0.78, 0.84, 0.8], [-0.94, 0.92, 1.0, 0.92], [-0.72, 0.95, 1.03, 0.99], [-0.35, 0.93, 1.0, 1], [0, 0.9, 0.97, 0.985], [0.35, 0.88, 0.97, 0.99], [0.7, 0.84, 0.93, 0.985], [0.92, 0.75, 0.83, 0.95], [1, 0.66, 0.72, 0.87]],
       belt: { z0: -1.72, z1: 0.98, w: 0.8, y: 0.93 }, roof: { z0: -1.0, z1: 0.18, w: 0.58 }, spoiler: 'lip', spokes: 10,
     },
@@ -165,9 +164,9 @@ export const CARS: CarConfig[] = [
     topKmh: 265, accel: 8.6, brake: 10.2, grip: 0.98, drift: 0.85, mass: 1760, redline: 6400, cylinders: 8, gears: 6,
     colors: ['#d1480f', '#14161a', '#8c1118', '#e7b416', '#3b4a54', '#f1f1ee'],
     body: {
-      length: 4.63, width: 1.9, height: 1.3, wheelbase: 2.81, wheelRadius: 0.36, ground: 0.13,
+      length: 4.49, width: 1.88, height: 1.24, wheelbase: 2.71, wheelRadius: 0.36, ground: 0.13,
       profile: [[-1, 0.86, 0.9, 0.86], [-0.95, 0.97, 1.02, 0.95], [-0.7, 0.99, 1.04, 1], [-0.45, 0.97, 1.01, 1], [-0.05, 0.9, 0.96, 0.97], [0.35, 0.92, 1.0, 0.985], [0.75, 0.91, 0.98, 0.99], [0.95, 0.85, 0.91, 0.96], [1, 0.77, 0.83, 0.92]],
-      belt: { z0: -1.75, z1: 0.6, w: 0.8, y: 0.95 }, roof: { z0: -0.92, z1: -0.1, w: 0.58 }, spoiler: 'lip', stripes: true, spokes: 5,
+      belt: { z0: -1.75, z1: 0.6, w: 0.8, y: 0.95 }, roof: { z0: -0.92, z1: -0.1, w: 0.58 }, spoiler: 'lip', spokes: 5,
     },
   },
   {
