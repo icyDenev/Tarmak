@@ -17,6 +17,8 @@ export interface Places {
   /** Fixed geometry in the prop material's format, in world coordinates. */
   parts: THREE.BufferGeometry[];
   props: Record<PlaceProp, Placement[]>;
+  /** Street lamps, which get their posts with the others. */
+  lamps: Placement[];
 }
 
 type Spot = [number, number];
@@ -68,7 +70,7 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
 }
 
 export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings'>, world: CollisionWorld): Places {
-  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [] } };
+  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [] }, lamps: [] };
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
     const base = map.buildings.find((b) => b.base < 1 && pointInArea(130, -90, b));
@@ -153,6 +155,10 @@ function colonnade(line: Spot[], out: Places, world: CollisionWorld) {
     const p = along(line, total * share), [fx, fz] = front(p), at = { x: p.x - fx * 1.7, z: p.z - fz * 1.7 };
     put(flaredColumn(), at.x, groundAt(at.x, at.z), at.z, Math.atan2(-p.dz, p.dx));
     world.addPost(at.x, at.z, 0.65);
+  }
+  for (const share of [0.18, 0.52, 0.86]) {
+    const p = along(line, total * share), [fx, fz] = front(p);
+    out.lamps.push({ x: p.x + fx * 3, y: 0, z: p.z + fz * 3, yaw: Math.atan2(-fz, fx), sx: 1, sy: 1 });
   }
   for (const share of [0.03, 0.34, 0.66, 0.96]) {
     const p = along(line, total * share), [fx, fz] = front(p);

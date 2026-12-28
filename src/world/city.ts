@@ -123,6 +123,7 @@ export class City {
     const leafMat = makeLeafMaterial();
     this.disposables.push(propMat, wallMat, leafMat, leafMat.map!);
     const street = this.placeStreet();
+    for (const l of places.lamps) street.lamps.push({ ...l, post: this.world.addPost(l.x, l.z, 0.13, POST_RULES.lamp) });
     const k = q.propScale;
     const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind | 'roof') => {
       if (kind !== 'roof') for (const it of items) it.y += groundAt(it.x, it.z);
