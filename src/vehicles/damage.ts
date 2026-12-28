@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../util';
-import { PARTS, ZONES, type CarModel, type PartId, type ZoneId } from './carFormat';
+import { LAMPS, PARTS, ZONES, type CarModel, type PartId, type ZoneId } from './carFormat';
 import { Crumple } from './crumple';
 import type { RigidBody } from '../world/loose';
 import type { Handicap } from './physics';
@@ -8,7 +8,7 @@ import type { Handicap } from './physics';
 export type { HitKind } from './crash';
 
 export type PartState = 'fixed' | 'loose' | 'gone';
-type HingeKind = 'up' | 'door' | 'sag' | 'hang';
+type HingeKind = 'up' | 'door' | 'sag' | 'hang' | 'wire';
 
 export interface Panel {
   id: PartId;
@@ -35,14 +35,15 @@ const RULES: Record<PartId, [number, number, HingeKind, number]> = {
   bumperF: [0.1, 0.3, 'sag', 0.24], bumperR: [0.1, 0.3, 'sag', 0.24],
   fenderFL: [0.2, 0.46, 'hang', 0.1], fenderFR: [0.2, 0.46, 'hang', 0.1], quarterL: [0.4, 9, 'hang', 0.05], quarterR: [0.4, 9, 'hang', 0.05],
   doorL: [0.15, 0.42, 'door', 1.15], doorR: [0.15, 0.42, 'door', 1.15], mirrorL: [0.04, 0.05, 'hang', 0], mirrorR: [0.04, 0.05, 'hang', 0],
+  lampFL: [0.11, 0.25, 'wire', 1.2], lampFR: [0.11, 0.25, 'wire', 1.2], lampRL: [0.11, 0.25, 'wire', 1], lampRR: [0.11, 0.25, 'wire', 1],
 };
 /** Shift of the metal around a pane or lamp at which it cracks, and at which it falls out. Windscreens are laminated and stay in. */
 const BRITTLE: Partial<Record<ZoneId, [number, number]>> = {
   windshield: [0.07, 9], winL: [0.08, 0.1], winR: [0.08, 0.1], sideL: [0.08, 0.1], sideR: [0.08, 0.1], rear: [0.08, 0.1],
-  headL: [0.05, 0.2], headR: [0.05, 0.2], tailL: [0.05, 0.2], tailR: [0.05, 0.2],
+  headL: [0.05, 9], headR: [0.05, 9], tailL: [0.05, 9], tailR: [0.05, 9],
 };
 
-export type Fault = 'radiator' | 'overheating' | 'engine' | 'suspension' | 'leak' | 'tyre' | 'wheel' | 'steering' | 'gearbox' | 'battery';
+export type Fault = 'radiator' | 'overheating' | 'engine' | 'suspension' | 'leak' | 'tyre' | 'wheel' | 'steering' | 'gearbox' | 'battery' | 'overturned';
 export type DamageEvent =
   | { type: 'panel'; id: PartId }
   | { type: 'glass'; id: ZoneId; at: THREE.Vector3; out: boolean }
@@ -111,10 +112,11 @@ export class CarDamage {
       // Bonnets are hinged at the windscreen, boots at the rear window, doors and wings at their front or rear edge.
       const pivot = hinge === 'up' ? new THREE.Vector3(0, c.y + h.y, id === 'hood' ? c.z - h.z : c.z + h.z)
         : hinge === 'door' ? new THREE.Vector3(c.x + left * h.x, c.y, c.z + h.z)
+          : hinge === 'wire' ? new THREE.Vector3(c.x, c.y + h.y * 0.8, c.z - Math.sign(c.z) * h.z * 0.7)
           : hinge === 'hang' ? new THREE.Vector3(c.x, c.y + h.y * 0.6, c.z - h.z)
             : new THREE.Vector3(c.x - h.x * 0.9, c.y + h.y * 0.5, c.z);
       const axis = hinge === 'up' ? new THREE.Vector3(id === 'hood' ? -1 : 1, 0, 0) : hinge === 'door' ? new THREE.Vector3(0, left, 0)
-        : hinge === 'hang' ? new THREE.Vector3(0.6, left, 0).normalize() : new THREE.Vector3(0, 0, -1);
+        : hinge === 'wire' ? new THREE.Vector3(Math.sign(c.z), 0, 0) : hinge === 'hang' ? new THREE.Vector3(0.6, left, 0).normalize() : new THREE.Vector3(0, 0, -1);
       return { id, state: 'fixed', hurt: 0, loosen, tear, hinge, pivot, axis, angle: 0, spin: 0, max, body: null, cloud: clouds[i] };
     });
     this.near = ZONES.map((_, i) => model.zones[i].center.clone());
@@ -175,6 +177,7 @@ export class CarDamage {
       if (p.hurt > p.tear * this.luck[i]) this.tear(p);
       else if (p.hurt > p.loosen * this.luck[i] && p.state === 'fixed') {
         p.state = 'loose';
+        this.unplug(p.id);
         p.spin = p.hinge === 'up' ? 1.2 + strength * 0.14 : p.hinge === 'door' ? 1 + strength * 0.06 : 0.8;
       }
     });
@@ -283,14 +286,25 @@ export class CarDamage {
     this.engine = 0;
     this.fail('engine');
   }
+  /** The car lies on its side or roof, or no longer does. */
+  capsize(on: boolean) {
+    if (on) this.fail('overturned');
+    else this.known.delete('overturned');
+  }
   private fail(what: Fault) {
     if (this.known.has(what)) return;
     this.known.add(what);
     this.events.push({ type: 'fault', what });
   }
 
+  /** A lamp that has left its mount goes dark. */
+  private unplug(id: PartId) {
+    for (const z of Object.keys(LAMPS) as (keyof typeof LAMPS)[]) if (LAMPS[z] === id) this.zones[ZONES.indexOf(z)] = Math.max(1, this.zones[ZONES.indexOf(z)]);
+  }
+
   private tear(p: Panel) {
     p.state = 'gone';
+    this.unplug(p.id);
     this.crumple.freeze(PARTS.indexOf(p.id));
     this.events.push({ type: 'panel', id: p.id });
     // Whatever hangs on the panel goes with it.
@@ -353,6 +367,7 @@ export class CarDamage {
         push = wind + Math.sin(p.angle * 40 + speed) * Math.min(3, speed * 0.1) - 7 * Math.cos(p.angle) - along * 0.4;
         if (p.id === 'hood' && speed > 34 && p.angle > 0.8) this.tear(p);
       } else if (p.hinge === 'door') push = -across * (p.id === 'doorL' ? 1 : -1) * 0.9 + along * 0.8 - speed * 0.35 * p.angle;
+      else if (p.hinge === 'wire') push = 24 * Math.cos(p.angle) - along * 0.8 * Math.sin(p.angle) + Math.sin(speed * 2 + p.angle * 30) * Math.min(5, speed * 0.3);
       else {
         push = (p.max * 0.8 - p.angle) * 60 + Math.sin(speed * 3 + p.angle * 90) * Math.min(6, speed * 0.3);
         // A bumper that drags on the road is worn off its last clips.

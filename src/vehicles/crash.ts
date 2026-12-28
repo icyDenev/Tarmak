@@ -3,6 +3,8 @@ import { clamp } from '../util';
 import { type Body, CRUSH_A, CRUSH_B, CRUSH_MAX, crushForce, type CollisionWorld, type Hole, NARROW, type Obb, type WallHit } from '../world/collision';
 import type { Bruises } from './bruises';
 import { type Crumple, OUTLINE } from './crumple';
+import type { DriveInput } from './physics';
+import { MASONRY, SHOPFRONT, type SoftCrash } from './softcrash';
 
 export type HitKind = 'post' | 'wall' | 'car';
 
@@ -48,10 +50,11 @@ const SPRING = 0.045;
 const BUMPER_Y = 0.52;
 /** Doors resist less than the ends of a car do. */
 const SIDE = 0.62;
-/** Newtons per metre that a masonry wall and a shop window take before they give way. */
-const MASONRY = 330e3, SHOPFRONT = 9e3;
 /** Slower than this, in m/s, a car only leans on them. */
 const MASONRY_FROM = 5, SHOPFRONT_FROM = 2.5;
+/** Hit faster than this, in m/s, by something that stops more than this many newtons, the car is run as a soft body. */
+const HARD_FROM = 2.5, HARD = 20e3;
+const COAST: DriveInput = { steer: 0, throttle: 0, brake: 0, handbrake: false };
 
 /**
  * Collides the player's car, in the shape it has now, with walls, posts and other cars. Whatever it
@@ -75,14 +78,18 @@ export class CrashSolver {
   private give = new Map<number, number>();
   private d = new THREE.Vector3();
 
-  constructor(readonly car: Body & { shock?: number }, readonly crumple: Crumple, private scene: CollisionWorld) {}
+  constructor(readonly car: Body & { shock?: number }, readonly crumple: Crumple, private scene: CollisionWorld, readonly soft: SoftCrash | null = null) {}
 
-  step(dt: number, others: readonly (Body & { bruises: Bruises })[]) {
-    const { car, crumple, scene } = this;
+  step(dt: number, others: readonly (Body & { bruises: Bruises })[], input = COAST) {
+    const { car, crumple, scene, soft } = this;
     this.impact.strength = this.jerk = 0;
     this.breaches.length = 0;
     this.struck.clear();
     this.contacts.length = 0;
+    if (soft?.active) {
+      this.fold(dt, others, input);
+      return;
+    }
     const reach = Math.hypot(car.hl, car.hw) + 0.1;
     scene.near(car.x, car.z, reach, this.walls, this.posts);
     const close = others.filter((o) => o !== car && Math.hypot(o.x - car.x, o.z - car.z) < reach + Math.hypot(o.hl, o.hw));
@@ -106,7 +113,23 @@ export class CrashSolver {
     }
     for (const o of close) this.meetCar(o);
     if (!this.contacts.length) return;
-    this.solve(dt, s, c);
+    if (soft && this.contacts.some((k) => this.hard(k))) {
+      soft.start(dt);
+      this.fold(dt, others, input);
+    } else this.solve(dt, s, c);
+  }
+
+  private fold(dt: number, others: readonly (Body & { bruises: Bruises })[], input: DriveInput) {
+    const soft = this.soft!;
+    soft.step(dt, others.filter((o) => o !== this.car), input, this);
+    this.jerk = soft.jerk;
+  }
+  /** Is this more than a nudge? Thin posts and shop windows break without folding the car. */
+  private hard(k: Contact) {
+    const { car } = this;
+    const o = k.other;
+    const vx = car.vx + car.yawRate * k.oz - (o?.vx ?? 0), vz = car.vz - car.yawRate * k.ox - (o?.vz ?? 0);
+    return -(vx * k.nx + vz * k.nz) > HARD_FROM && k.hold > HARD;
   }
 
   private add(k: number, ox: number, oz: number, nx: number, nz: number, depth: number, extra: Partial<Contact>) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SURF } from './carBuilder';
 import type { CarConfig } from '../config';
 import bulwarkUrl from './models/bulwark.glb?url';
 import massifUrl from './models/massif.glb?url';
@@ -7,8 +8,11 @@ import pipUrl from './models/pip.glb?url';
 import trafficUrl from './models/traffic.glb?url';
 import ventoUrl from './models/vento.glb?url';
 
-/** Panels that can come off. Keep these lists in step with scripts/cars/carlib.py. */
-export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof'] as const;
+/**
+ * Panels that can come off. Keep these lists in step with scripts/cars/carlib.py, except for the lamps at the
+ * end: the files store each lamp with the panel around it, and `mountLamps` gives it a mount of its own.
+ */
+export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof', 'lampFL', 'lampFR', 'lampRL', 'lampRR'] as const;
 export type PartId = (typeof PARTS)[number];
 /** Panes and lamps that can break. */
 export const ZONES = ['none', 'windshield', 'winL', 'winR', 'sideL', 'sideR', 'rear', 'headL', 'headR', 'tailL', 'tailR', 'screen'] as const;
@@ -53,7 +57,57 @@ function boxes(geos: THREE.BufferGeometry[], channel: 'x' | 'z', count: number):
   return lo.map((a, i) => (a.x > hi[i].x ? { center: new THREE.Vector3(), half: new THREE.Vector3() } : { center: a.clone().add(hi[i]).multiplyScalar(0.5), half: hi[i].clone().sub(a).multiplyScalar(0.5) }));
 }
 
+/** The panel that carries each lamp. */
+export const LAMPS = { headL: 'lampFL', headR: 'lampFR', tailL: 'lampRL', tailR: 'lampRR' } as const satisfies Partial<Record<ZoneId, PartId>>;
+
+/** Lamps are bolted to the frame of a car, not to its bumper, so each becomes a panel of its own. */
+function mountLamps(g: THREE.BufferGeometry) {
+  const info = g.getAttribute('aInfo'), pos = g.getAttribute('position'), index = g.index;
+  const count = index ? index.count : pos.count;
+  const up = Int32Array.from({ length: pos.count }, (_, i) => i);
+  const root = (i: number) => {
+    while (up[i] !== i) i = up[i] = up[up[i]];
+    return i;
+  };
+  for (let t = 0; t < count; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => root(index ? index.getX(t + k) : t + k));
+    up[b] = up[c] = a;
+  }
+  const pieces = new Map<number, THREE.Box3>(), v = new THREE.Vector3();
+  const lamps = new Map<PartId, THREE.Box3>();
+  const grow = <K>(boxes: Map<K, THREE.Box3>, key: K) => {
+    const box = boxes.get(key) ?? new THREE.Box3();
+    boxes.set(key, box.expandByPoint(v));
+  };
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    grow(pieces, root(i));
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const zone = ZONES[info.getZ(i)];
+    if (!(zone in LAMPS)) continue;
+    // Pieces that run across the middle of the car, such as a high brake light, belong to no lamp.
+    const { min, max } = pieces.get(root(i))!;
+    if (zone.endsWith('L') ? min.x <= -0.12 : max.x >= 0.12) continue;
+    const part = LAMPS[zone as keyof typeof LAMPS];
+    info.setX(i, PARTS.indexOf(part));
+    grow(lamps, (v.fromBufferAttribute(pos, i), part));
+  }
+  // Rims, frames and bars that sit inside a lamp come off with it, though the files do not mark them.
+  const within = new Map<number, PartId>();
+  for (const [part, box] of lamps) {
+    box.expandByScalar(0.004);
+    for (const [r, piece] of pieces) if (box.containsBox(piece)) within.set(r, part);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const part = within.get(root(i));
+    if (part && info.getY(i) !== SURF.paint && info.getY(i) !== SURF.paint2) info.setX(i, PARTS.indexOf(part));
+  }
+}
+
 function finish(m: Omit<CarModel, 'parts' | 'zones' | 'headlights'>): CarModel {
+  mountLamps(m.body);
+  mountLamps(m.glass);
   const zones = boxes([m.body, m.glass], 'z', ZONES.length);
   const lamp = (id: ZoneId) => {
     const b = zones[ZONES.indexOf(id)];

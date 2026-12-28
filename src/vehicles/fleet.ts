@@ -75,9 +75,11 @@ export class Fleet {
         // Black-and-white livery: dark bonnet and boot, white doors and roof.
         if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);
         if (vDent > 0.03 && vSurf < 0.5) {
-          vec4 g = texture2D(uNoise, vBody.zy * 1.9 + vBody.x * 1.3 + vCar.w);
-          float lost = vDent * 0.75 + (g.a - 0.5) * 0.9 + (g.g - 0.5) * 0.5;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.125, 0.12), smoothstep(0.62, 0.8, lost) * 0.7);
+          // Paint comes off in thin scrapes along the car where it was struck, not in patches all over.
+          vec4 g = texture2D(uNoise, vec2(vBody.z * 0.6 + vCar.w, vBody.y * 9.0 + vBody.x * 4.0));
+          vec4 f = texture2D(uNoise, vBody.zy * 6.3 + vBody.x * 4.1);
+          float lost = vDent * vDent * 0.5 + (g.a - 0.5) * 0.8 + (f.g - 0.5) * 0.5;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.155, 0.15), smoothstep(0.52, 0.72, lost) * 0.65);
         }
         // Crazed glass.
         if (abs(vSurf - 2.0) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.46, 0.47), smoothstep(0.25, 0.5, vDent) * smoothstep(0.35, 0.7, texture2D(uNoise, vBody.xy * 2.7 + vBody.z).a) * 0.8);

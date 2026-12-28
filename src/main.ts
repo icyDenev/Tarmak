@@ -224,7 +224,7 @@ function repair() {
 }
 const FAULTS: Record<Fault, string> = {
   radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
-  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead',
+  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead', overturned: 'Car overturned',
 };
 
 function nextCamera() {
@@ -362,8 +362,9 @@ function frame(real: number) {
     else if (e.type === 'honk') audio.honk(e.car, e.long, session.player);
     else if (e.type === 'breach') audio.crash(Math.max(9.5, e.speed));
     else if (e.type === 'fault') {
-      hud.flash(FAULTS[e.what], e.what === 'engine', e.what === 'engine' ? 4 : 2.6);
-      if (e.what === 'engine') hud.offerTow(true);
+      const stuck = e.what === 'engine' || e.what === 'overturned';
+      hud.flash(FAULTS[e.what], stuck, stuck ? 4 : 2.6);
+      if (stuck) hud.offerTow(true);
     } else if (e.type === 'heat') {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);

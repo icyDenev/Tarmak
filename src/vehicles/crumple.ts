@@ -29,7 +29,8 @@ export class Crumple {
   /** Grid that each panel follows: 0 while it is on the car. */
   readonly slots = new Float32Array(PARTS.length);
   touched = false;
-  private readonly rest = new Float32Array(N * 3);
+  /** Undamaged position of every node. */
+  readonly rest = new Float32Array(N * 3);
   /** How easily a node gives. The cabin is a stiff cell, the ends are made to fold. */
   private readonly give = new Float32Array(N);
   private readonly texels = new Uint16Array(N * 4 * SLOTS);
@@ -202,6 +203,12 @@ export class Crumple {
             d[n + 1] = Math.max(d[n + 1], lift);
           }
       }
+  }
+
+  /** `d` has been written to from outside. */
+  changed() {
+    this.touched = this.dirty = true;
+    this.buckle();
   }
 
   /** From now on the panel keeps the shape it has. */
