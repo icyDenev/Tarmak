@@ -11,6 +11,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
+import { separateOverlaps } from './overlaps';
 import { signMaterial, type Board, type SignAtlas } from './shops';
 import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
@@ -47,6 +48,9 @@ export function getTextures(q: QualityConfig): SharedTextures {
   return shared;
 }
 
+/** The camera moves this far, in metres, before the lamps with a cone are chosen again. */
+const CONE_STEP = 6;
+
 export const SIGNAL_GREEN = 11;
 export const SIGNAL_AMBER = 2.6;
 export const SIGNAL_ALL_RED = 1.4;
@@ -78,6 +82,10 @@ export class City {
   private lampHead: { y: number; reach: number };
   private coneColor = new THREE.Color();
   private lastNight = -1;
+  /** Lamps that have a cone of light, and where the camera was when they were chosen. */
+  private coneLamps: Placement[] = [];
+  private coneReach = 0;
+  private coneAt = new THREE.Vector2(Infinity, Infinity);
   /** Shoreline samples as x, z, water level. */
   private shorePoints: number[] = [];
 
@@ -88,6 +96,7 @@ export class City {
     const tex = getTextures(q);
     useTerrain(map.terrain);
     completeMap(map);
+    separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
     const land = buildGround(map, config.american, tex.ground, reflection, banks);
@@ -104,7 +113,7 @@ export class City {
     const k = q.propScale;
     const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind | 'roof') => {
       if (kind !== 'roof') for (const it of items) it.y += groundAt(it.x, it.z);
-      const f = new InstanceField(geo, mat, items, radius, cap);
+      const f = new InstanceField(geo, mat, items, radius, cap, kind === 'lamp' || kind === 'signal');
       // Every prop shares one shader, which reads a per-instance state.
       geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
       f.mesh.castShadow = shadow;
@@ -532,12 +541,7 @@ export class City {
 
   update(cam: THREE.Vector3, time: number) {
     leafTime.uTimeV.value = time;
-    let lampsMoved = false;
-    for (const f of this.fields) {
-      const changed = f.update(cam.x, cam.z);
-      if (f === this.lamps) lampsMoved = changed;
-      if (f === this.lamps && changed) this.showStates();
-    }
+    for (const f of this.fields) if (f.update(cam.x, cam.z) && f === this.lamps) this.showStates();
     const sf = this.signField;
     if (sf?.f.update(cam.x, cam.z)) {
       this.showLooks();
@@ -553,32 +557,46 @@ export class City {
     });
     if (dirty) state.needsUpdate = true;
     const night = cityUniforms.uNight.value;
-    if (lampsMoved || night !== this.lastNight) this.placeCones(cam, night);
+    if (night !== this.lastNight || Math.hypot(cam.x - this.coneAt.x, cam.z - this.coneAt.y) > CONE_STEP) this.placeCones(cam, night);
+    this.dimCones(cam, night);
+  }
+
+  /** Cones fade with distance on every frame, so none is seen to switch on or off. */
+  private dimCones(cam: THREE.Vector3, night: number) {
+    const a = this.coneMesh.instanceColor!;
+    const { r, g, b } = this.coneColor;
+    this.coneLamps.forEach((l, i) => {
+      const k = 0.2 * night * Math.max(0, 1 - Math.hypot(l.x - cam.x, l.z - cam.z) / this.coneReach);
+      a.setXYZ(i, r * k, g * k, b * k);
+    });
+    a.needsUpdate = true;
   }
 
   private placeCones(cam: THREE.Vector3, night: number) {
     this.lastNight = night;
+    this.coneAt.set(cam.x, cam.z);
     const mesh = this.coneMesh;
     const color = this.coneColor.copy(cityUniforms.uLampColor.value);
     const from = new THREE.Vector3();
     const down = new THREE.Vector3(0, -1, 0);
-    let n = 0;
-    if (night > 0.2) {
-      const near = this.lamps.live
+    const max = mesh.instanceMatrix.count;
+    const range = Math.min(190, this.lamps.reach);
+    const near = night > 0.2
+      ? this.lamps.live
         .map((i) => this.lamps.items[i])
         .filter((l) => !l.pose)
         .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)
-        .filter(([d]) => d < 190)
+        .filter(([d]) => d < range + CONE_STEP)
         .sort((a, b) => a[0] - b[0])
-        .slice(0, mesh.instanceMatrix.count);
-      for (const [d, l] of near) {
-        from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, l.y + this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
-        setCone(mesh, n++, from, down, this.lampHead.y + 0.3, 3.3, color, 0.2 * night * (1 - d / 190));
-      }
-    }
-    mesh.count = n;
+      : [];
+    this.coneReach = near.length > max ? Math.min(range, near[max][0] - CONE_STEP) : range;
+    this.coneLamps = near.slice(0, max).map(([, l]) => l);
+    this.coneLamps.forEach((l, i) => {
+      from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, l.y + this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
+      setCone(mesh, i, from, down, this.lampHead.y + 0.3, 3.3, color, 0);
+    });
+    mesh.count = this.coneLamps.length;
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.instanceColor!.needsUpdate = true;
   }
 
   dispose() {

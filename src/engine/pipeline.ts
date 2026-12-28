@@ -71,6 +71,11 @@ export class Pipeline {
   private q!: QualityConfig;
   /** Lowered automatically when frames take too long. */
   private dynamicScale = 1;
+  /** The largest scale worth trying: just below one that proved too slow. */
+  private scaleLimit = 1;
+  private calm = 0;
+  /** The window or the scale changed; the buffers follow with the next frame. */
+  stale = false;
 
   constructor(canvas: HTMLCanvasElement) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: 'high-performance' });
@@ -94,7 +99,8 @@ export class Pipeline {
 
   setQuality(q: QualityConfig) {
     this.q = q;
-    this.dynamicScale = 1;
+    this.dynamicScale = this.scaleLimit = 1;
+    this.calm = 0;
     this.composer.multisampling = q.msaa;
     this.volumetrics.shafts = q.shafts;
     this.volumetrics.setScale(q.volumetric);
@@ -122,21 +128,39 @@ export class Pipeline {
     this.bloom.intensity = k;
   }
 
+  /** Resizing a canvas wipes it, so that waits until there is a new picture to put there. */
   resize() {
+    this.stale = true;
+    this.camera.aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private applySize() {
+    this.stale = false;
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio) * this.dynamicScale);
     this.renderer.setSize(w, h, true);
     this.composer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.reflection.configure(this.q.reflection, s.x, s.y);
   }
 
-  /** Trade resolution for frame rate in small steps. */
+  /**
+   * Trade resolution for frame rate in small steps. Called every two seconds. A scale that was too
+   * slow is not tried again for a minute, or the picture would keep switching between two sizes.
+   */
   adapt(fps: number) {
-    const next = fps < 42 ? Math.max(0.6, this.dynamicScale - 0.1) : fps > 57 ? Math.min(1, this.dynamicScale + 0.05) : this.dynamicScale;
+    let next = this.dynamicScale;
+    if (fps < 42) {
+      next = Math.max(0.6, next - 0.1);
+      this.scaleLimit = next;
+      this.calm = 0;
+    } else if (++this.calm >= 30) {
+      this.scaleLimit = 1;
+      this.calm = 0;
+    }
+    if (fps > 57) next = Math.min(this.scaleLimit, next + 0.05);
     if (Math.abs(next - this.dynamicScale) > 0.01) {
       this.dynamicScale = next;
       this.resize();
@@ -144,6 +168,7 @@ export class Pipeline {
   }
 
   render(scene: THREE.Scene, dt: number, hideInMirror: THREE.Object3D[] = []) {
+    if (this.stale) this.applySize();
     this.renderer.info.reset();
     this.reflection.render(this.renderer, scene, this.camera, hideInMirror);
     this.renderPass.mainScene = scene;
