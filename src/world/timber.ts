@@ -102,7 +102,7 @@ function dress(g: THREE.BufferGeometry, names: string[], like: THREE.BufferAttri
 }
 
 const KEEP = 14;
-/** Stumps and fallen tops of one kind of tree. Made the first time one breaks. */
+/** Stumps and fallen tops of one kind of tree. */
 export class BrokenTrees {
   readonly group = new THREE.Group();
   readonly crown: { y: number; r: number; h: number };

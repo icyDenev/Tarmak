@@ -166,11 +166,11 @@ describe('the soft body', () => {
     const d = new CarDamage(model, v.hl, v.hw, () => 0.5);
     const s = solver(v, d, world), { soft } = s;
     soft!.start(STEP);
-    const { p, v: speed, count } = soft!.body;
-    for (let n = 0; n < count * 3; n += 3) {
-      p[n + 1] += 1;
-      speed[n] = -spin * (p[n + 1] - 1.5) + 4;
-      speed[n + 1] = spin * p[n];
+    const { px, py, vx, vy, points } = soft!.body;
+    for (const n of points) {
+      py[n] += 1;
+      vx[n] = -spin * (py[n] - 1.5) + 4;
+      vy[n] = spin * px[n];
     }
     for (let i = 0; i < seconds * 120; i++) {
       if (!soft!.active) v.step(idle, STEP);

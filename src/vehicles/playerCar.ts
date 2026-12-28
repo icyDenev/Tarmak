@@ -177,6 +177,7 @@ export class PlayerCar {
     const { crumple } = damage;
     crumple.upload();
     u.uCrumple.value = crumple.texture;
+    u.uTorn.value = crumple.torn;
     u.uCrumpleLo.value = crumple.lo;
     u.uCrumpleSpan.value = crumple.span;
     u.uSlot.value = crumple.slots;

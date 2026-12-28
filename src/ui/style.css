@@ -136,6 +136,7 @@ kbd { font: inherit; font-weight: 700; color: var(--paint); }
 .minimap { width: 122px; height: 122px; border-radius: 50%; border: 2px solid rgb(243 241 234 / 0.75); display: block; }
 .street { position: absolute; top: 2px; left: 132px; max-width: min(34vw, 260px); width: max-content; font-weight: 700; font-size: 14px; line-height: 1.15; padding: 6px 10px 4px; border-radius: 4px; box-shadow: inset 0 0 0 2px currentColor, 0 0 0 2px var(--bg, transparent); outline: 2px solid transparent; opacity: 0; transition: opacity 0.25s; text-shadow: none; }
 .street.on { opacity: 1; }
+.meter { position: absolute; top: 128px; left: 4px; width: max-content; margin: 0; font-size: 11px; font-weight: 600; line-height: 1.25; white-space: pre; font-variant-numeric: tabular-nums; }
 .tools { position: absolute; top: calc(12px + var(--t)); right: calc(14px + var(--r)); display: flex; gap: 8px; }
 .round { width: 46px; height: 46px; border-radius: 50%; background: rgb(11 12 14 / 0.55); display: grid; place-items: center; font-size: 21px; }
 .heat { position: absolute; top: calc(14px + var(--t)); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 3px; font-weight: 700; font-size: 13px; }
@@ -229,6 +230,7 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: c
   .corner, .minimap { width: 104px; }
   .minimap { height: 104px; }
   .street { top: 112px; max-width: calc(100vw - 226px - var(--l) - var(--r)); }
+  .meter { top: 144px; }
   .hud:has(.condition.open) .street { opacity: 0; }
   .heat { top: calc(68px + var(--t)); left: auto; right: calc(14px + var(--r)); transform: none; justify-items: end; }
   .steer, .pedals, .wheel { bottom: calc(66px + var(--b)); }

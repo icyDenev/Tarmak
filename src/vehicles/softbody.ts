@@ -1,22 +1,48 @@
 import * as THREE from 'three';
 import { clamp } from '../util';
 import { PARTS, type CarModel } from './carFormat';
+import { PLAIN, SIMD } from './crashCode';
 import type { Crumple } from './crumple';
 
 /** Points of the frame across, up and along the car. */
 export const BX = 7, BY = 4, BZ = 12;
-const N = BX * BY * BZ;
-const at = (i: number, j: number, k: number) => i + BX * (j + BY * k);
+/** Rows are stored eight points wide; the eighth is a gap that weighs nothing. */
+const ROW = 8;
+const N = ROW * BY * BZ;
+const at = (i: number, j: number, k: number) => i + ROW * (j + BY * k);
 /** Struts run to every neighbour that shares an edge or a face diagonal. */
 const DIRS: [number, number, number][] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1], [0, 1, 1], [0, 1, -1]];
 
-/** Spring rate in N/m and damping in Ns/m of every strut. */
-const STIFF = 5.2e5, DAMP = 220;
-/** A strut cannot be folded shorter than this share of its length, and tears more than it stretches past the other. */
-const DENSE = 0.32, TAUT = 1.22;
+const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+/** The compiled code: see scripts/crash/crash.c. Browsers from before 2021 to 2023 lack SIMD and get a slower build of the same source. */
+const fast = bytes(SIMD);
+const code = await WebAssembly.compile(WebAssembly.validate(fast) ? fast : bytes(PLAIN));
 
-/** Crumpled sheet gives back this share of the push that bent it, from this share of its strength on. */
-const GIVEBACK = 0.4, SPRUNG = 0.05;
+/** What crash.c offers. Everything else goes through its memory, at the places `layout` points to. */
+interface Exports {
+  memory: WebAssembly.Memory;
+  layout(): number;
+  step(dt: number, fine: number, faces: number, poles: number): void;
+  nudge(dx: number, dz: number, vx: number, vz: number, turn: number): void;
+  shift(dx: number, dy: number, dz: number): void;
+  arrest(nx: number, nz: number, share: number): void;
+  frame(): void;
+  motion(): void;
+  begin(): void;
+  follow(): number;
+}
+/** Order of the pointers in `layout`. */
+const PLACES = ['px', 'py', 'pz', 'vx', 'vy', 'vz', 'ease', 'mass', 'restX', 'restY', 'restZ', 'strutA', 'strutB', 'len', 'whole', 'bend', 'real', 'spreadOut',
+  'rings', 'skin', 'cabin', 'ground', 'hubN', 'hubW', 'gridN', 'gridW', 'dents', 'faces', 'poles', 'others', 'wheels', 'state'] as const;
+/** Fields of the state in crash.c, counted in numbers of four bytes. */
+export const S = {
+  quarter: 0, grip: 1, brake: 2, cap: 3, strength: 4, x: 5, z: 6, nx: 7, nz: 8, kind: 9, wall: 10, post: 11, grindX: 12, grindZ: 13, grindSpeed: 14, folding: 15,
+  origin: 16, left: 19, up: 22, ahead: 25, speed: 28, spin: 31, middle: 34, spread: 37, struts: 46, skins: 47, cabins: 48,
+} as const;
+/** How many numbers a face, a pole, another car and a wheel take, and how many fit. */
+export const FACE = 9, POLE = 11, OTHER = 8, WHEEL = 8;
+export const MAX_FACES = 2048, MAX_POLES = 256, MAX_OTHERS = 64;
+
 /** Struts that a place on the car hangs from: eight frame points and their shares. */
 export interface Mount {
   n: Int16Array;
@@ -29,20 +55,30 @@ export interface Mount {
  * can fold in any direction, spin, climb, roll over and land on its roof.
  *
  * The points lie on the shape of the real body, not in a box around it, and carry the weight of engine,
- * cabin and floor where those are.
+ * cabin and floor where those are. This class sets the frame up and reads it; the sums are done by compiled
+ * code in whose memory the arrays lie.
  */
 export class SoftBody {
-  /** Position on the undamaged car, position and speed in the world, three numbers per point. */
-  readonly rest = new Float64Array(N * 3);
-  readonly p = new Float64Array(N * 3);
-  readonly v = new Float64Array(N * 3);
-  readonly mass = new Float64Array(N);
-  /** Points on the outside. */
+  readonly run: Exports;
+  /** Every number of the compiled code, as single-precision and as whole numbers, and where each table starts. */
+  readonly f: Float32Array;
+  readonly i: Int32Array;
+  readonly start4 = {} as Record<(typeof PLACES)[number], number>;
+  /** Positions are measured from here, which keeps them exact far from the middle of the map. */
+  readonly base = new THREE.Vector3();
+  /** Position from `base`, and speed. */
+  readonly px: Float32Array;
+  readonly py: Float32Array;
+  readonly pz: Float32Array;
+  readonly vx: Float32Array;
+  readonly vy: Float32Array;
+  readonly vz: Float32Array;
+  readonly restZ: Float32Array;
+  /** Height of the ground under every point, from `base`. */
+  readonly ground: Float32Array;
+  /** All points, and those on the outside. */
+  readonly points: number[] = [];
   readonly skin: number[] = [];
-  /** The outside points of each level, counter-clockwise seen from above. */
-  readonly rings: number[][] = [];
-  readonly count = N;
-  readonly hubs: Mount[];
   readonly struts: number;
   /** Where the origin of the car is, and its left, up and forward directions, after `frame`. */
   readonly origin = new THREE.Vector3();
@@ -55,24 +91,8 @@ export class SoftBody {
   /** Fastest folding of any strut in the last step, in m/s. */
   folding = 0;
 
-  private readonly a: Int16Array;
-  private readonly b: Int16Array;
-  /** The first strut of every point. */
-  private readonly first = new Int32Array(N + 1);
-  /** Length now at rest, length when new, and the push in newtons at which it bends. */
-  private readonly len: Float64Array;
-  private readonly ease = new Float64Array(N);
-  private readonly whole: Float64Array;
-  private readonly yields: Float64Array;
-  private readonly cabin: number[] = [];
-  private readonly middle = new THREE.Vector3();
-  /** Undoes the lopsided spread of the cabin's points, so that an unbent cabin reads as exactly straight. */
-  private readonly spread = new THREE.Matrix3();
-  private readonly shown = new Float32Array(N * 3);
-  private readonly now = new Float32Array(N * 3);
-  /** For every point of the crumple grid: where it hangs in the frame. */
-  private readonly skinning: Mount;
-  private readonly wear: Float32Array;
+  private readonly hubs: Mount[];
+  /** Shape of the body: half width along the car, ends across it, height all over, and its underside. */
   private readonly width: Float32Array;
   private readonly rear: Float32Array;
   private readonly front: Float32Array;
@@ -80,67 +100,102 @@ export class SoftBody {
   private readonly floor: number;
 
   constructor(model: CarModel, readonly crumple: Crumple, total: number) {
+    this.run = new WebAssembly.Instance(code).exports as unknown as Exports;
+    const { buffer } = this.run.memory;
+    const f = (this.f = new Float32Array(buffer)), whole = (this.i = new Int32Array(buffer));
+    PLACES.forEach((name, k) => (this.start4[name] = whole[this.run.layout() / 4 + k] / 4));
+    const { start4: o } = this;
+    const view = (name: (typeof PLACES)[number], count = N) => f.subarray(o[name], o[name] + count);
+    [this.px, this.py, this.pz, this.vx, this.vy, this.vz, this.restZ, this.ground] = (['px', 'py', 'pz', 'vx', 'vy', 'vz', 'restZ', 'ground'] as const).map((n) => view(n));
+    const mass = view('mass'), ease = view('ease'), restX = view('restX'), restY = view('restY'), { restZ, points, skin } = this;
+
     ({ width: this.width, rear: this.rear, front: this.front, roof: this.roof, floor: this.floor } = this.measure(model));
     const nose = model.hubs[0].z, tail = model.hubs[2].z;
     const cellFront = nose - 0.55, cellBack = tail + 0.25;
+    const cabin: number[] = [];
     let sum = 0;
     for (let k = 0; k < BZ; k++) for (let j = 0; j < BY; j++) for (let i = 0; i < BX; i++) {
       const n = at(i, j, k);
-      this.place(i / (BX - 1), j / (BY - 1), k / (BZ - 1), n);
-      const z = this.rest[n * 3 + 2];
+      points.push(n);
+      // On the outline of the body, at these shares of the way across, up and along.
+      const u = i / (BX - 1), v = j / (BY - 1), w = k / (BZ - 1);
+      restX[n] = (u * 2 - 1) * this.width[k];
+      restY[n] = this.floor + (this.roof[i + k * BX] - this.floor) * v;
+      const z = (restZ[n] = this.rear[i] + (this.front[i] - this.rear[i]) * w);
       // Floor, sills and running gear are heavy, the roof is light.
       let m = [1, 0.8, 0.36, 0.2][j];
       if (j < 2 && Math.abs(i - 3) < 2 && z > nose - 0.75 && z < nose + 0.35) m += 1.5;
       if (j < 2 && Math.abs(z - nose) < 0.25) m += 0.35;
       if (j < 2 && Math.abs(z - tail) < 0.25) m += 0.45;
-      this.mass[n] = m;
+      mass[n] = m;
       sum += m;
-      const edge = (i === 0 || i === BX - 1 ? 1 : 0) + (j === 0 || j === BY - 1 ? 1 : 0) + (k === 0 || k === BZ - 1 ? 1 : 0);
-      if (edge) this.skin.push(n);
-      if (j < 3 && z < cellFront && z > cellBack) this.cabin.push(n);
+      if (i === 0 || i === BX - 1 || j === 0 || j === BY - 1 || k === 0 || k === BZ - 1) skin.push(n);
+      if (j < 3 && z < cellFront && z > cellBack) cabin.push(n);
     }
-    for (let n = 0; n < N; n++) this.ease[n] = 1 / (this.mass[n] *= total / sum);
+    for (const n of points) ease[n] = 1 / (mass[n] *= total / sum);
     for (let j = 0; j < BY; j++) {
       const ring: number[] = [];
       for (let i = 0; i < BX - 1; i++) ring.push(at(i, j, BZ - 1));
       for (let k = BZ - 1; k > 0; k--) ring.push(at(BX - 1, j, k));
       for (let i = BX - 1; i > 0; i--) ring.push(at(i, j, 0));
       for (let k = 0; k < BZ - 1; k++) ring.push(at(0, j, k));
-      this.rings.push(ring);
+      whole.set(ring, o.rings + j * ring.length);
     }
+    whole.set(skin, o.skin);
+    whole.set(cabin, o.cabin);
 
-    const list: [number, number, number, number][] = [];
-    for (let k = 0; k < BZ; k++) for (let j = 0; j < BY; j++) for (let i = 0; i < BX; i++)
-      for (const [di, dj, dk] of DIRS) {
-        const [x, y, z] = [i + di, j + dj, k + dk];
-        if (x < 0 || y < 0 || z < 0 || x >= BX || y >= BY || z >= BZ) continue;
-        const a = at(i, j, k), b = at(x, y, z);
-        const l = Math.hypot(this.rest[a * 3] - this.rest[b * 3], this.rest[a * 3 + 1] - this.rest[b * 3 + 1], this.rest[a * 3 + 2] - this.rest[b * 3 + 2]);
-        const mz = (this.rest[a * 3 + 2] + this.rest[b * 3 + 2]) / 2;
-        list.push([a, b, l, this.strength(di, dj, dk, (j + y) / 2, (i + x) / 2, mz, cellFront, cellBack, model)]);
-      }
-    this.struts = list.length;
-    this.a = Int16Array.from(list, (s) => s[0]);
-    this.b = Int16Array.from(list, (s) => s[1]);
-    for (const [a] of list) this.first[a + 1]++;
-    for (let n = 0; n < N; n++) this.first[n + 1] += this.first[n];
-    this.whole = Float64Array.from(list, (s) => s[2]);
-    this.len = this.whole.slice();
-    this.yields = Float64Array.from(list, (s) => s[3]);
+    this.struts = this.join((a, b, [di, dj, dk], i, j) => this.strength(di, dj, dk, j + dj / 2, i + di / 2, (restZ[a] + restZ[b]) / 2, cellFront, cellBack, model), restX, restY);
 
     this.hubs = model.hubs.map((h) => this.mount([h.x * 0.82, h.y, h.z]));
-    this.skinning = this.mount(crumple.rest);
-    this.wear = new Float32Array(N);
-    let mx = 0, my = 0, mz = 0;
-    for (const n of this.cabin) {
-      mx += this.rest[n * 3];
-      my += this.rest[n * 3 + 1];
-      mz += this.rest[n * 3 + 2];
-    }
-    this.middle.set(mx, my, mz).divideScalar(this.cabin.length);
+    this.hubs.forEach((h, i) => {
+      whole.set(h.n, o.hubN + i * 8);
+      f.set(h.w, o.hubW + i * 8);
+    });
+    const { n: gridN, w: gridW } = this.mount(crumple.rest);
+    new Int16Array(buffer, o.gridN * 4, gridN.length).set(gridN);
+    f.set(gridW, o.gridW);
+    crumple.keepIn(view('dents', crumple.d.length));
+
+    const middle = [restX, restY, restZ].map((r) => cabin.reduce((t, n) => t + r[n], 0) / cabin.length);
     const c = new Float64Array(9);
-    for (const n of this.cabin) for (let i = 0; i < 9; i++) c[i] += (this.rest[n * 3 + (i % 3)] - this.middle.getComponent(i % 3)) * (this.rest[n * 3 + Math.floor(i / 3)] - this.middle.getComponent(Math.floor(i / 3)));
-    this.spread.fromArray(c).invert();
+    for (const n of cabin) {
+      const r = [restX[n] - middle[0], restY[n] - middle[1], restZ[n] - middle[2]];
+      for (let i = 0; i < 9; i++) c[i] += r[i % 3] * r[Math.floor(i / 3)];
+    }
+    const state = o.state;
+    f.set(middle, state + S.middle);
+    f.set(new THREE.Matrix3().fromArray(c).invert().elements, state + S.spread);
+    whole.set([this.struts, skin.length, cabin.length], state + S.struts);
+  }
+
+  /**
+   * Lay the struts out in groups of four that share no point, so that each group can be worked out at once.
+   * They go from the tail to the nose; in an order that jumps about, folded metal keeps trembling for longer.
+   */
+  private join(strength: (a: number, b: number, dir: [number, number, number], i: number, j: number) => number, restX: Float32Array, restY: Float32Array) {
+    const { f, i: whole, restZ, start4: o } = this;
+    let s = 0;
+    const add = (a: number, b: number, dir: [number, number, number], i: number, j: number, real: boolean) => {
+      whole[o.strutA + s] = a;
+      whole[o.strutB + s] = b;
+      f[o.real + s] = real ? 1 : 0;
+      f[o.whole + s] = f[o.len + s] = real ? Math.hypot(restX[a] - restX[b], restY[a] - restY[b], restZ[a] - restZ[b]) : 1;
+      f[o.bend + s] = real ? strength(a, b, dir, i, j) : 1;
+      s++;
+    };
+    for (let k = 0; k < BZ; k++) for (let j = 0; j < BY; j++) for (const dir of DIRS) {
+      const [di, dj, dk] = dir;
+      if (!dj && !dk) {
+        // Along a row the ends are neighbours in memory and would share points; take the same strut of all four rows.
+        if (j === 0) for (let i = 0; i < BX - 1; i++) {
+          whole[o.spreadOut + s / 4] = 1;
+          for (let row = 0; row < BY; row++) add(at(i, row, k), at(i + 1, row, k), dir, i, row, true);
+        }
+      } else if (j + dj >= 0 && j + dj < BY && k + dk >= 0 && k + dk < BZ) {
+        for (let i = 0; i < ROW; i++) add(at(i, j, k), at(i + di, j + dj, k + dk), dir, i, j, i + di < BX);
+      }
+    }
+    return s;
   }
 
   /** Newtons a strut takes before it bends: soft at the bumpers, harder towards the cabin, hardest around it. */
@@ -200,15 +255,6 @@ export class SoftBody {
     return { width, rear, front, roof, floor: Math.max(floor, 0.1) };
   }
 
-  /** Put frame point `n` at the shares `u`, `v`, `w` of the way across, up and along. */
-  private place(u: number, v: number, w: number, n: number) {
-    const i = Math.round(u * (BX - 1)), k = Math.round(w * (BZ - 1));
-    const z = this.rear[i] + (this.front[i] - this.rear[i]) * w;
-    this.rest[n * 3] = (u * 2 - 1) * this.width[k];
-    this.rest[n * 3 + 1] = this.floor + (this.roof[i + k * BX] - this.floor) * v;
-    this.rest[n * 3 + 2] = z;
-  }
-
   /** Which struts carry each of the points `xyz` of the undamaged car. */
   private mount(xyz: ArrayLike<number>): Mount {
     const count = xyz.length / 3;
@@ -241,210 +287,76 @@ export class SoftBody {
 
   /** Take over a car that stands at `origin`, turned by `q`, in the shape it has now. `turn` is its yaw rate. */
   start(origin: THREE.Vector3, q: THREE.Quaternion, speed: THREE.Vector3, turn: number) {
-    const { rest, p, v, now, shown } = this;
+    const { f, i, px, py, pz, vx, vy, vz, restZ, start4: o } = this;
     const d = new THREE.Vector3(), r = new THREE.Vector3();
-    for (let n = 0; n < N; n++) {
-      this.crumple.sample(rest[n * 3], rest[n * 3 + 1], rest[n * 3 + 2], d);
-      now.set([d.x, d.y, d.z], n * 3);
-      r.set(rest[n * 3] + d.x, rest[n * 3 + 1] + d.y, rest[n * 3 + 2] + d.z).applyQuaternion(q);
-      p[n * 3] = origin.x + r.x;
-      p[n * 3 + 1] = origin.y + r.y;
-      p[n * 3 + 2] = origin.z + r.z;
-      v[n * 3] = speed.x + turn * r.z;
-      v[n * 3 + 1] = speed.y;
-      v[n * 3 + 2] = speed.z - turn * r.x;
+    this.base.copy(origin).round();
+    for (const n of this.points) {
+      r.set(f[o.restX + n], f[o.restY + n], restZ[n]);
+      r.add(this.crumple.sample(r.x, r.y, r.z, d)).applyQuaternion(q);
+      px[n] = origin.x - this.base.x + r.x;
+      py[n] = origin.y - this.base.y + r.y;
+      pz[n] = origin.z - this.base.z + r.z;
+      vx[n] = speed.x + turn * r.z;
+      vy[n] = speed.y;
+      vz[n] = speed.z - turn * r.x;
     }
-    shown.set(now);
     // Metal that is bent already stays bent.
     for (let s = 0; s < this.struts; s++) {
-      const a = this.a[s] * 3, b = this.b[s] * 3;
-      this.len[s] = Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]);
+      if (!f[o.real + s]) continue;
+      const a = i[o.strutA + s], b = i[o.strutB + s];
+      f[o.len + s] = Math.hypot(px[a] - px[b], py[a] - py[b], pz[a] - pz[b]);
     }
     this.folding = 0;
     this.frame();
     this.motion();
+    this.run.begin();
   }
 
-  /** Let the struts push and pull for `h` seconds, and gravity pull. */
-  flex(h: number) {
-    const { p, v, ease, first, b: B, len, whole, yields } = this;
-    let most = 0;
-    // The busiest loop of the game while a crash lasts: some two million struts a second. The struts are sorted
-    // by the point they start from, so that its place and speed are read and written only once.
-    for (let n = 0, s = 0; n < N; n++) {
-      const a = n * 3, px = p[a], py = p[a + 1], pz = p[a + 2], ea = ease[n] * h;
-      let vx = v[a], vy = v[a + 1], vz = v[a + 2];
-      for (const end = first[n + 1]; s < end; s++) {
-        const nb = B[s], b = nb * 3;
-        const dx = p[b] - px, dy = p[b + 1] - py, dz = p[b + 2] - pz;
-        const wx = v[b], wy = v[b + 1], wz = v[b + 2];
-        const l = Math.sqrt(dx * dx + dy * dy + dz * dz), w = 1 / l;
-        // Speed at which the strut gets longer.
-        const rate = ((wx - vx) * dx + (wy - vy) * dy + (wz - vz) * dz) * w;
-        const f0 = STIFF * (l - len[s]), size = f0 < 0 ? -f0 : f0, base = yields[s];
-        let f = f0;
-        if (size > base * SPRUNG) {
-          let y = size;
-          if (size > base) {
-            // Folded metal gets harder, and solid in the end; stretched metal soon goes taut.
-            const ratio = len[s] / whole[s];
-            y = base * (ratio < 1 ? 1 + (1 - ratio) * 1.4 + (ratio < DENSE + 0.12 ? (DENSE + 0.12 - ratio) * 160 : 0) : 1 + (ratio - 1) * 3 + (ratio > TAUT ? (ratio - TAUT) * 160 : 0));
-          }
-          if (size > y) {
-            f = f0 < 0 ? -y : y;
-            len[s] = l - f / STIFF;
-            const r = rate < 0 ? -rate : rate;
-            if (r > most) most = r;
-          } else if (f0 * rate < 0) f *= GIVEBACK;
-        }
-        f = (f + DAMP * rate) * w;
-        const fa = f * ea, fb = f * ease[nb] * h;
-        vx += dx * fa;
-        vy += dy * fa;
-        vz += dz * fa;
-        v[b] = wx - dx * fb;
-        v[b + 1] = wy - dy * fb;
-        v[b + 2] = wz - dz * fb;
-      }
-      v[a] = vx;
-      v[a + 1] = vy;
-      v[a + 2] = vz;
+  /** Where a wheel is mounted, in the world. */
+  hub(wheel: number, out: THREE.Vector3) {
+    const { n, w } = this.hubs[wheel];
+    out.copy(this.base);
+    for (let c = 0; c < 8; c++) {
+      out.x += this.px[n[c]] * w[c];
+      out.y += this.py[n[c]] * w[c];
+      out.z += this.pz[n[c]] * w[c];
     }
-    this.folding = Math.max(this.folding, most);
-    const g = 9.81 * h;
-    for (let n = 1; n < N * 3; n += 3) v[n] -= g;
-  }
-  travel(h: number) {
-    const { p, v } = this;
-    for (let n = 0; n < N * 3; n++) p[n] += v[n] * h;
+    return out;
   }
 
-  /** Position (into `out`) and speed (into `vel`) of a mounted place. */
-  locate(m: Mount, out: THREE.Vector3, vel: THREE.Vector3) {
-    out.set(0, 0, 0);
-    vel.set(0, 0, 0);
-    for (let c = 0; c < 8; c++) {
-      const n = m.n[c] * 3, w = m.w[c];
-      out.x += this.p[n] * w; out.y += this.p[n + 1] * w; out.z += this.p[n + 2] * w;
-      vel.x += this.v[n] * w; vel.y += this.v[n + 1] * w; vel.z += this.v[n + 2] * w;
-    }
-  }
-  /** Push a mounted place with an impulse in Ns. */
-  shove(m: Mount, x: number, y: number, z: number) {
-    for (let c = 0; c < 8; c++) {
-      const k = m.w[c] / this.mass[m.n[c]], n = m.n[c] * 3;
-      this.v[n] += x * k;
-      this.v[n + 1] += y * k;
-      this.v[n + 2] += z * k;
-    }
-  }
-  /** Change the speed of the whole car, as something else that runs into it does. */
+  /** Change the place and speed of the whole car, as something else that runs into it does. */
   nudge(dx: number, dz: number, vx: number, vz: number, turn: number) {
-    const { p, v, origin } = this;
-    for (let n = 0; n < N * 3; n += 3) {
-      v[n] += vx + turn * (p[n + 2] - origin.z);
-      v[n + 2] += vz - turn * (p[n] - origin.x);
-      p[n] += dx;
-      p[n + 2] += dz;
-    }
+    if (dx || dz || vx || vz || turn) this.run.nudge(dx, dz, vx, vz, turn);
   }
 
-  /** Work out where the car is and which way it faces from its cabin, which bends least. */
+  /** Keep `base` close to the car. */
+  recenter() {
+    const { base, origin, run } = this;
+    const dx = Math.round(origin.x - base.x), dy = Math.round(origin.y - base.y), dz = Math.round(origin.z - base.z);
+    if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) < 8) return;
+    run.shift(dx, dy, dz);
+    base.set(base.x + dx, base.y + dy, base.z + dz);
+  }
+
+  /** Work out where the car is and which way it faces. */
   frame() {
-    const { p, rest, cabin, middle, left, up, ahead, origin } = this;
-    let cx = 0, cy = 0, cz = 0;
-    for (const n of cabin) {
-      cx += p[n * 3];
-      cy += p[n * 3 + 1];
-      cz += p[n * 3 + 2];
-    }
-    cx /= cabin.length;
-    cy /= cabin.length;
-    cz /= cabin.length;
-    left.set(0, 0, 0);
-    ahead.set(0, 0, 0);
-    const e = this.spread.elements;
-    for (const n of cabin) {
-      const x = p[n * 3] - cx, y = p[n * 3 + 1] - cy, z = p[n * 3 + 2] - cz;
-      const rx = rest[n * 3] - middle.x, ry = rest[n * 3 + 1] - middle.y, rz = rest[n * 3 + 2] - middle.z;
-      const u = rx * e[0] + ry * e[1] + rz * e[2], w = rx * e[6] + ry * e[7] + rz * e[8];
-      left.x += x * u; left.y += y * u; left.z += z * u;
-      ahead.x += x * w; ahead.y += y * w; ahead.z += z * w;
-    }
-    ahead.normalize();
-    left.addScaledVector(ahead, -left.dot(ahead)).normalize();
-    up.copy(ahead).cross(left);
-    origin.set(cx, cy, cz).addScaledVector(left, -middle.x).addScaledVector(up, -middle.y).addScaledVector(ahead, -middle.z);
+    const { f, start4: { state } } = this;
+    this.run.frame();
+    this.origin.fromArray(f, state + S.origin).add(this.base);
+    this.left.fromArray(f, state + S.left);
+    this.up.fromArray(f, state + S.up);
+    this.ahead.fromArray(f, state + S.ahead);
   }
 
   /** Speed and turning speed of the car as a whole. */
   motion() {
-    const { p, v, mass, speed, spin } = this;
-    let m = 0, x = 0, y = 0, z = 0;
-    speed.set(0, 0, 0);
-    for (let n = 0; n < N; n++) {
-      const w = mass[n], q = n * 3;
-      m += w;
-      x += p[q] * w; y += p[q + 1] * w; z += p[q + 2] * w;
-      speed.x += v[q] * w; speed.y += v[q + 1] * w; speed.z += v[q + 2] * w;
-    }
-    x /= m; y /= m; z /= m;
-    speed.divideScalar(m);
-    // Turning about each axis of the car on its own is close enough for something so nearly a box.
-    let lx = 0, ly = 0, lz = 0, ix = 0, iy = 0, iz = 0;
-    const { left, up, ahead } = this;
-    for (let n = 0; n < N; n++) {
-      const w = mass[n], q = n * 3;
-      const rx = p[q] - x, ry = p[q + 1] - y, rz = p[q + 2] - z, vx = v[q] - speed.x, vy = v[q + 1] - speed.y, vz = v[q + 2] - speed.z;
-      const hx = ry * vz - rz * vy, hy = rz * vx - rx * vz, hz = rx * vy - ry * vx;
-      lx += w * (hx * left.x + hy * left.y + hz * left.z);
-      ly += w * (hx * up.x + hy * up.y + hz * up.z);
-      lz += w * (hx * ahead.x + hy * ahead.y + hz * ahead.z);
-      const a = rx * left.x + ry * left.y + rz * left.z, b = rx * up.x + ry * up.y + rz * up.z, c = rx * ahead.x + ry * ahead.y + rz * ahead.z;
-      ix += w * (b * b + c * c);
-      iy += w * (a * a + c * c);
-      iz += w * (a * a + b * b);
-    }
-    spin.set(0, 0, 0).addScaledVector(left, lx / ix).addScaledVector(up, ly / iy).addScaledVector(ahead, lz / iz);
+    this.run.motion();
+    this.speed.fromArray(this.f, this.start4.state + S.speed);
+    this.spin.fromArray(this.f, this.start4.state + S.spin);
   }
 
-  /** Hand the shape of the frame on to the crumple grid that the bodywork follows. Call `frame` first. */
+  /** Hand the shape of the frame on to the dents that the bodywork follows. Call `frame` first. */
   follow() {
-    const { p, rest, origin: o, left, up, ahead, now, shown, wear, crumple } = this;
-    let moved = 0;
-    for (let n = 0; n < N * 3; n += 3) {
-      const x = p[n] - o.x, y = p[n + 1] - o.y, z = p[n + 2] - o.z;
-      now[n] = x * left.x + y * left.y + z * left.z - rest[n];
-      now[n + 1] = x * up.x + y * up.y + z * up.z - rest[n + 1];
-      now[n + 2] = x * ahead.x + y * ahead.y + z * ahead.z - rest[n + 2];
-      moved = Math.max(moved, Math.abs(now[n] - shown[n]), Math.abs(now[n + 1] - shown[n + 1]), Math.abs(now[n + 2] - shown[n + 2]));
-    }
-    // Trembling of a few tenths of a millimetre is not worth a new shape.
-    if (moved < 4e-4) return;
-    wear.fill(0);
-    for (let s = 0; s < this.struts; s++) {
-      const bent = Math.abs(this.len[s] / this.whole[s] - 1);
-      if (bent < 0.02) continue;
-      const a = this.a[s], b = this.b[s];
-      wear[a] = Math.max(wear[a], bent);
-      wear[b] = Math.max(wear[b], bent);
-    }
-    const { n: N8, w: W8 } = this.skinning, { d } = crumple;
-    for (let q = 0, m = d.length / 4; q < m; q++) {
-      let x = 0, y = 0, z = 0, k = 0;
-      for (let c = q * 8, e = c + 8; c < e; c++) {
-        const n = N8[c], w = W8[c], t = n * 3;
-        x += (now[t] - shown[t]) * w;
-        y += (now[t + 1] - shown[t + 1]) * w;
-        z += (now[t + 2] - shown[t + 2]) * w;
-        k += wear[n] * w;
-      }
-      d[q * 4] += x;
-      d[q * 4 + 1] += y;
-      d[q * 4 + 2] += z;
-      d[q * 4 + 3] = Math.max(d[q * 4 + 3], Math.min(1, (k - 0.03) * 1.25));
-    }
-    shown.set(now);
-    crumple.changed();
+    if (this.run.follow()) this.crumple.changed();
   }
 }

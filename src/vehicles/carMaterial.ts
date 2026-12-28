@@ -3,7 +3,7 @@ import { cityMaterial } from '../engine/cityMaterial';
 import { makeFlakeNormal } from '../world/textures';
 import { SURF } from './carBuilder';
 import { PARTS, ZONES } from './carFormat';
-import { CRUMPLE_GLSL } from './crumple';
+import { CRUMPLE_GLSL, gridTexture } from './crumple';
 
 let flakes: THREE.Texture | null = null;
 
@@ -23,8 +23,9 @@ export interface CarUniforms {
   uGrime: { value: THREE.Vector4 };
   /** Car space to world space, for bumps that are worked out on the car. */
   uToWorld: { value: THREE.Matrix4 };
-  /** Deformation grid, the box it spans, which copy of it each panel follows, and 1 once anything is bent. */
+  /** Deformation grid, the copies of it that torn-off panels follow, the box it spans, which copy each panel follows, and 1 once anything is bent. */
   uCrumple: { value: THREE.Data3DTexture };
+  uTorn: { value: THREE.Data3DTexture };
   uCrumpleLo: { value: THREE.Vector3 };
   uCrumpleSpan: { value: THREE.Vector3 };
   uSlot: { value: Float32Array };
@@ -36,12 +37,7 @@ export interface CarUniforms {
 /** Stands in for the deformation grid of a car that cannot be damaged. */
 let none: THREE.Data3DTexture | null = null;
 function straight() {
-  if (!none) {
-    none = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
-    none.type = THREE.HalfFloatType;
-    none.needsUpdate = true;
-  }
-  return none;
+  return (none ??= gridTexture(1));
 }
 
 export function carUniforms(): CarUniforms {
@@ -56,6 +52,7 @@ export function carUniforms(): CarUniforms {
     uGrime: { value: new THREE.Vector4() },
     uToWorld: { value: new THREE.Matrix4() },
     uCrumple: { value: straight() },
+    uTorn: { value: straight() },
     uCrumpleLo: { value: new THREE.Vector3() },
     uCrumpleSpan: { value: new THREE.Vector3(1, 1, 1) },
     uSlot: { value: new Float32Array(PARTS.length) },
@@ -363,7 +360,7 @@ export function makeGlassMaterial(u: CarUniforms, own = false): THREE.MeshPhysic
 export function makeCarDepth(u: CarUniforms): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
-    for (const k of ['uPart', 'uCrumple', 'uCrumpleLo', 'uCrumpleSpan', 'uSlot', 'uHurt']) s.uniforms[k] = u[k];
+    for (const k of ['uPart', 'uCrumple', 'uTorn', 'uCrumpleLo', 'uCrumpleSpan', 'uSlot', 'uHurt']) s.uniforms[k] = u[k];
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${BEND}\n${MOVED}`);
   };

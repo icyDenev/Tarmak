@@ -112,6 +112,11 @@ export class Breakables {
     return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, broken: false, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
   }
 
+  /** Cut a tree of every kind now, so that the first one to be hit does not hold up the game. */
+  prepare() {
+    for (const { field, kind } of this.owner.values()) if (kind === 'tree') this.trees(field);
+  }
+
   private trees(field: InstanceField) {
     let t = this.timber.get(field);
     if (!t) {
