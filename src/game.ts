@@ -175,7 +175,7 @@ export class Game {
     for (const t of [...g.traces, g.ripples, pipeline.volumetrics]) t?.prepare(pipeline.renderer);
     // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
     warmUp([g.scene, pipeline.volumetrics.lights], () => {
-      for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0);
+      for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0, g.unmirrored);
     });
     g.render(0);
     return g;
@@ -506,6 +506,11 @@ export class Game {
     fleet.end();
   }
 
+  /** Never drawn into the mirror image: the ground reads that image, and a texture cannot be read while it is drawn to. */
+  private get unmirrored() {
+    return [this.city.ground, this.marks.mesh];
+  }
+
   render(dt: number) {
     this.drawTraces(dt);
     const cam = this.pipeline.camera.position;
@@ -522,8 +527,7 @@ export class Game {
     this.city.cull(this.view);
     this.drawFleet();
     // On dry days only open water mirrors, and traffic is never close enough to show in it.
-    const unseen = [this.city.ground, this.marks.mesh];
-    this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...unseen, this.fleet.group] : unseen);
+    this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...this.unmirrored, this.fleet.group] : this.unmirrored);
   }
 
   dispose() {
