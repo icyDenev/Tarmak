@@ -5,13 +5,26 @@ import { PARTS, type CarModel } from './carFormat';
 /** Nodes of the deformation grid across, up and along the car. */
 export const NX = 9, NY = 5, NZ = 19;
 const N = NX * NY * NZ;
-/** One grid that keeps moving, and a frozen copy for every panel that has been torn off. */
-export const SLOTS = PARTS.length + 1;
+/** A frozen copy of the grid for every panel that has been torn off. */
+const COPIES = PARTS.length;
 /** Folded metal cannot be pressed flatter than this share of its length, and sheet hardly stretches. */
 const DENSE = 0.3, TAUT = 1.05;
 /** Points that describe the outline of the car at bumper height. */
 export const OUTLINE = 32;
 const at = (i: number, j: number, k: number) => i + NX * (j + NY * k);
+
+const HALF = 2 ** -112;
+const single = new Float32Array(1), bits = new Uint32Array(single.buffer);
+
+/** Room for `slots` grids next to each other, all undented. */
+export function gridTexture(slots: number) {
+  const t = new THREE.Data3DTexture(new Uint16Array(N * 4 * slots), NX * slots, NY, NZ);
+  t.format = THREE.RGBAFormat;
+  t.type = THREE.HalfFloatType;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
 
 /**
  * The bodywork as a coarse grid of nodes that yields for good when it is pushed. The mesh follows the grid
@@ -22,18 +35,20 @@ export class Crumple {
   readonly lo: THREE.Vector3;
   readonly span: THREE.Vector3;
   /** Displacement of every node in metres, and how badly the metal around it is folded, 0..1. */
-  readonly d = new Float32Array(N * 4);
+  d: Float32Array = new Float32Array(N * 4);
   /** Undamaged outline as x, z pairs, counter-clockwise from the middle of the nose. */
   readonly outline: Float32Array;
-  readonly texture: THREE.Data3DTexture;
-  /** Grid that each panel follows: 0 while it is on the car. */
+  /** The grid that keeps moving, on its own because it is sent to the graphics card in every frame of a crash. */
+  readonly texture = gridTexture(1);
+  /** The grids of torn-off panels, side by side. */
+  readonly torn = gridTexture(COPIES);
+  /** Grid that each panel follows: 0 while it is on the car, then its number in `torn` plus one. */
   readonly slots = new Float32Array(PARTS.length);
   touched = false;
   /** Undamaged position of every node. */
   readonly rest = new Float32Array(N * 3);
   /** How easily a node gives. The cabin is a stiff cell, the ends are made to fold. */
   private readonly give = new Float32Array(N);
-  private readonly texels = new Uint16Array(N * 4 * SLOTS);
   private dirty = false;
   private t = new THREE.Vector3();
 
@@ -53,11 +68,6 @@ export class Crumple {
       this.give[n] = clamp(0.3 + out * 1.6, 0.22, 1);
     }
     this.outline = this.trace();
-    this.texture = new THREE.Data3DTexture(this.texels, NX * SLOTS, NY, NZ);
-    this.texture.format = THREE.RGBAFormat;
-    this.texture.type = THREE.HalfFloatType;
-    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
-    this.texture.needsUpdate = true;
   }
 
   /** The outermost bodywork between knee and hip height, seen from above. */
@@ -205,6 +215,12 @@ export class Crumple {
       }
   }
 
+  /** Keep the dents in memory that something else works on too. */
+  keepIn(memory: Float32Array) {
+    memory.set(this.d);
+    this.d = memory;
+  }
+
   /** `d` has been written to from outside. */
   changed() {
     this.touched = this.dirty = true;
@@ -213,45 +229,59 @@ export class Crumple {
 
   /** From now on the panel keeps the shape it has. */
   freeze(part: number) {
-    const slot = part + 1;
-    this.slots[part] = slot;
-    this.write(slot);
+    this.slots[part] = part + 1;
+    this.write(this.torn, part, COPIES);
   }
 
-  private write(slot: number) {
-    const row = NX * SLOTS * 4;
+  private write(texture: THREE.Data3DTexture, slot: number, slots: number) {
+    const texels = texture.image.data as Uint16Array;
+    const row = NX * slots * 4;
     for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) {
       const from = at(0, j, k) * 4, to = (k * NY + j) * row + slot * NX * 4;
-      for (let i = 0; i < NX * 4; i++) this.texels[to + i] = THREE.DataUtils.toHalfFloat(this.d[from + i]);
+      for (let i = 0; i < NX * 4; i++) {
+        // Scaled down like this, a number has the bits of a half float 13 places too high. A tenth of a millimetre is
+        // nothing: smaller numbers would be slow to work with.
+        const v = this.d[from + i];
+        single[0] = Math.abs(v) < 1e-4 ? 0 : v * HALF;
+        texels[to + i] = ((bits[0] >>> 16) & 0x8000) | (((bits[0] & 0x7fffffff) + 0x1000) >>> 13);
+      }
     }
-    this.texture.needsUpdate = true;
+    texture.needsUpdate = true;
   }
 
   /** Send changes to the graphics card, at most once a frame. */
   upload() {
     if (!this.dirty) return;
     this.dirty = false;
-    this.write(0);
+    this.write(this.texture, 0, 1);
+  }
+
+  dispose() {
+    this.texture.dispose();
+    this.torn.dispose();
   }
 
   repair() {
     this.d.fill(0);
     this.slots.fill(0);
-    this.texels.fill(0);
-    this.texture.needsUpdate = true;
+    for (const t of [this.texture, this.torn]) {
+      (t.image.data as Uint16Array).fill(0);
+      t.needsUpdate = true;
+    }
     this.touched = this.dirty = false;
   }
 }
 
 /** GLSL: follow the deformation grid, with creases finer than its nodes. */
 export const CRUMPLE_GLSL = /* glsl */ `
-  uniform sampler3D uCrumple;
+  uniform sampler3D uCrumple, uTorn;
   uniform vec3 uCrumpleLo, uCrumpleSpan;
   uniform float uSlot[${PARTS.length}];
   uniform float uHurt;
   vec4 crumple(vec3 p, float slot) {
     vec3 g = clamp((p - uCrumpleLo) / uCrumpleSpan, 0.0, 1.0) * vec3(${NX - 1}.0, ${NY - 1}.0, ${NZ - 1}.0) + 0.5;
-    vec4 c = texture(uCrumple, vec3(g.x + slot * ${NX}.0, g.yz) / vec3(${NX * SLOTS}.0, ${NY}.0, ${NZ}.0));
+    const vec3 size = vec3(${NX}.0, ${NY}.0, ${NZ}.0);
+    vec4 c = slot < 0.5 ? texture(uCrumple, g / size) : texture(uTorn, vec3(g.x + (slot - 1.0) * size.x, g.yz) / vec3(size.x * ${COPIES}.0, size.yz));
     // Sheet metal folds in ridges that run across the push.
     vec3 q = p + 0.12 * sin(p.yzx * 7.0);
     float fold = abs(fract(dot(q, vec3(2.3, 1.1, 5.3))) * 2.0 - 1.0) + 0.6 * abs(fract(dot(q, vec3(-6.1, 4.7, 7.9))) * 2.0 - 1.0) - 0.8;

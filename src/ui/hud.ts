@@ -21,6 +21,11 @@ export interface HudHooks {
 }
 const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', night: 'Night, wet roads' };
 
+/** Setting a text makes the browser lay out the page again, even when it is the same text. */
+const write = (el: HTMLElement, text: string) => {
+  if (el.textContent !== text) el.textContent = text;
+};
+
 /** In-game overlay: speed, map, street name, heat, busted bar and touch controls. */
 export class Hud {
   readonly el: HTMLElement;
@@ -41,6 +46,7 @@ export class Hud {
   private wheel: HTMLElement;
   private condition: ConditionView;
   private sheet: HTMLCanvasElement;
+  private meter = h('p.meter', { hidden: true });
   private lastStreet = '';
   private streetTimer = 0;
   private noteTimer = 0;
@@ -77,7 +83,7 @@ export class Hud {
     const btn = (label: string, i: Parameters<typeof icon>[0], fn: () => void) => h('button.round', { type: 'button', ariaLabel: label, title: label, onclick: fn }, icon(i));
     this.tow = h('button.tow', { type: 'button', hidden: true, onclick: o.onTow }, 'Repair and continue');
     this.el = h('div.hud', {},
-      h('div.corner', {}, this.map, this.street),
+      h('div.corner', {}, this.map, this.street, this.meter),
       this.heat,
       h('div.tools', {}, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
       this.condition.el, this.note, this.tow,
@@ -122,6 +128,13 @@ export class Hud {
     this.left.hidden = mode !== 'buttons';
     this.wheel.hidden = mode !== 'wheel';
   }
+  setMeter(on: boolean) {
+    this.meter.hidden = !on;
+  }
+  /** Say how fast the game runs. Times are in milliseconds for one frame. */
+  showMeter(fps: number, slowest: number, game: number, picture: number, sharpness: number) {
+    this.meter.textContent = `${Math.round(fps)} fps, slowest ${Math.round(slowest)} ms\nGame ${game.toFixed(1)} ms\nPicture ${picture.toFixed(1)} ms\nSharpness ${Math.round(sharpness * 100)}%`;
+  }
   showTime(t: TimeId) {
     this.flash(TIME_NAMES[t]);
   }
@@ -146,9 +159,9 @@ export class Hud {
 
   update(dt: number, s: Session, units: 'kmh' | 'mph') {
     const v = s.player;
-    this.speed.textContent = String(Math.round(v.speedKmh * (units === 'mph' ? 0.621371 : 1)));
-    this.unit.textContent = units === 'mph' ? 'mph' : 'km/h';
-    this.gear.textContent = v.reversing || v.forwardSpeed < -0.5 ? 'R' : v.speed < 0.3 && v.throttle < 0.05 ? 'N' : String(v.gear);
+    write(this.speed, String(Math.round(v.speedKmh * (units === 'mph' ? 0.621371 : 1))));
+    write(this.unit, units === 'mph' ? 'mph' : 'km/h');
+    write(this.gear, v.reversing || v.forwardSpeed < -0.5 ? 'R' : v.speed < 0.3 && v.throttle < 0.05 ? 'N' : String(v.gear));
     if (this.noteTimer > 0 && (this.noteTimer -= dt) <= 0) this.note.className = 'note';
 
     if (this.wheelFree() && this.wheelTurn) {
@@ -176,7 +189,7 @@ export class Hud {
       });
       this.heat.setAttribute('aria-label', `Heat level ${lv}`);
       const t = Math.floor(s.stats.seconds);
-      this.clock.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+      write(this.clock, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     }
     const p = s.busted.progress;
     this.busted.classList.toggle('on', p > 0);

@@ -94,11 +94,18 @@ Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a w
 
 ## Crash damage
 
-Gentle knocks dent the bodywork where they land. From about 9 km/h into something solid, the player's car becomes a soft body until it is back on its wheels and calm: 336 weighted points joined by 2270 struts that spring back a little and then bend for good, worked out 960 times a second (`src/vehicles/softbody.ts`). Walls, posts, trees, other cars and the road push on those points, and four springs with tyres carry them (`src/vehicles/softcrash.ts`), so the car can fold in any direction, spin, climb and roll over. Only the player's car does this; traffic and police cars dent.
+Gentle knocks dent the bodywork where they land. From about 9 km/h into something solid, the player's car becomes a soft body until it is back on its wheels and calm: 336 weighted points joined by 2270 struts that spring back a little and then bend for good, worked out 960 times a second. Those sums are written in C (`scripts/crash/crash.c`) and compiled to WebAssembly, four struts at a time; `src/vehicles/softbody.ts` sets them up. Walls, posts, trees, other cars and the road push on those points, and four springs with tyres carry them (`src/vehicles/softcrash.ts`), so the car can fold in any direction, spin, climb and roll over. Only the player's car does this; traffic and police cars dent. After a change to `crash.c`, run `npm run crash:build` (needs clang and lld 16 or newer) and commit the new `src/vehicles/crashCode.ts`; a test fails if you forget.
 
 `src/vehicles/damage.ts` decides what fails when the metal moves: glass and lamps crack, panels and lamps work loose and tear off, wheels bend or break away, and the radiator, engine, gearbox, battery and steering give up. A badly damaged car may not drive at all. "Back to road" repairs it. Lamps are cut out of the bodywork into mounts of their own when a model is loaded (`mountLamps` in `carFormat.ts`), using the lamp zones of the model.
 
 Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. Traffic, parked and police cars fold in on the side that was hit and lose paint and lamps (`src/vehicles/bruises.ts`). How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
+
+## Speed
+
+Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
+
+- Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
+- Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
 ## Credits
 

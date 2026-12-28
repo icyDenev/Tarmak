@@ -79,6 +79,9 @@ function applySetting(key: keyof Settings) {
       pipeline.setQuality(QUALITY[settings.quality]);
       game?.setQuality(settings.quality);
       break;
+    case 'meter':
+      hud?.setMeter(settings.meter);
+      break;
     case 'volume':
       audio.setVolume(settings.volume);
   }
@@ -207,6 +210,7 @@ async function drive() {
   game.rig.mode = settings.camera;
   hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
   hud.setSteering(settings.steering);
+  hud.setMeter(settings.meter);
   ui.replaceChildren(hud.el);
   if (isTouch()) ui.append(rotateHint());
   audio.unlock();
@@ -343,6 +347,8 @@ let bustedAt = 0;
 let fpsFrames = 0;
 let fpsTime = 0;
 let settle = 0;
+/** Milliseconds spent since the last measurement on the game itself and on handing pictures to the graphics chip, and the longest frame. */
+let gameTime = 0, pictureTime = 0, slowest = 0;
 const auto = !new URLSearchParams(location.search).has('fixed');
 
 /** One frame. `real` is the elapsed wall-clock time in seconds. */
@@ -364,6 +370,7 @@ function frame(real: number) {
   const { session } = game;
   slow = state === 'busted' ? Math.max(0.12, slow - real * 1.6) : 1;
   const dt = real * slow;
+  const started = performance.now();
   if (input.lookTurn) game.rig.look.turn(input.lookTurn * 2.4 * real, 0);
   game.update(dt, real, input.update(real));
   for (const e of session.events) {
@@ -398,24 +405,31 @@ function frame(real: number) {
   hud.update(real, session, settings.units);
   const units = session.police.units.filter((u) => u.role !== 'block' || u.car.speed > 0).map((u) => ({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz }));
   audio.update(session.player, game.car, cityUniforms.uWet.value > 0.6 ? 1 : 0, units, session.police.heli);
+  const drawn = performance.now();
   game.render(real);
+  gameTime += drawn - started;
+  pictureTime += performance.now() - drawn;
 }
 
 function loop(now: number) {
   requestAnimationFrame(loop);
-  const real = Math.min(0.1, (now - last) / 1000);
+  const passed = now - last;
+  const real = Math.min(0.1, passed / 1000);
   last = now;
   frame(real);
   // Measure over two-second windows and adjust the resolution, but only while driving.
-  if (state === 'driving' && auto) {
+  if (state === 'driving') {
     fpsFrames++;
     fpsTime += real;
     settle += real;
+    if (settle > 1) slowest = Math.max(slowest, passed);
     if (fpsTime > 2) {
-      if (settle > 5) pipeline.adapt(fpsFrames / fpsTime);
-      fpsFrames = fpsTime = 0;
+      const fps = fpsFrames / fpsTime;
+      if (settings.meter) hud?.showMeter(fps, slowest, gameTime / fpsFrames, pictureTime / fpsFrames, pipeline.sharpness);
+      if (settle > 5 && auto) pipeline.adapt(fps, gameTime / 1000 / fpsTime);
+      fpsFrames = fpsTime = gameTime = pictureTime = slowest = 0;
     }
-  } else fpsFrames = fpsTime = settle = 0;
+  } else fpsFrames = fpsTime = settle = gameTime = pictureTime = slowest = 0;
 }
 
 window.addEventListener('resize', () => pipeline.resize());

@@ -88,6 +88,11 @@ export class Scrap {
 
   constructor(private loose: LooseThings) {}
 
+  /** Model every kind of piece now, and not in the middle of a crash. */
+  prepare() {
+    for (const kind of Object.keys(KINDS) as ScrapKind[]) this.store(kind);
+  }
+
   private store(kind: ScrapKind): Store {
     let s = this.stores.get(kind);
     if (s) return s;

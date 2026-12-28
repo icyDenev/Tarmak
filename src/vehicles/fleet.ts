@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
-import { groundPose } from '../world/terrain';
+import { CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
+import { groundAt, groundPose } from '../world/terrain';
 import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { type CarBody, carById } from '../config';
 import type { StreetModels } from './carFormat';
@@ -29,6 +30,9 @@ export class Fleet {
   private meshes = {} as Record<ModelId, THREE.InstancedMesh>;
   private info = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
   private hurt = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
+  /** How many cars of each kind, at the front of the list, throw a shadow into view. */
+  private casters = {} as Record<ModelId, number>;
+  private view: View | null = null;
   private shadow: THREE.InstancedMesh;
   private material: THREE.MeshStandardMaterial;
   private m = new THREE.Matrix4();
@@ -121,6 +125,7 @@ export class Fleet {
       geo.setAttribute('aEnds', new THREE.BufferAttribute(ends, 2));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
+      limitCasters(mesh, () => this.casters[id]);
       this.meshes[id] = mesh;
       this.group.add(mesh);
     }
@@ -134,11 +139,13 @@ export class Fleet {
     this.shadow.frustumCulled = false;
     this.shadow.renderOrder = -5;
     this.group.add(this.shadow);
-    this.begin();
+    this.begin(null);
   }
 
-  begin() {
-    for (const id of Object.keys(this.meshes) as ModelId[]) this.meshes[id].count = 0;
+  /** Start a new list of cars. Those that `view` cannot see are left out. */
+  begin(view: View | null) {
+    this.view = view;
+    for (const id of Object.keys(this.meshes) as ModelId[]) this.meshes[id].count = this.casters[id] = 0;
     this.shadow.count = 0;
   }
 
@@ -152,10 +159,18 @@ export class Fleet {
 
   add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1) {
     const mesh = this.meshes[id];
-    const i = mesh.count;
+    let i = mesh.count;
     if (i >= CAPACITY[id]) return;
-    mesh.count++;
     const b = MODEL_BODY[id];
+    const sees = this.view ? this.view.sees(x, groundAt(x, z), z, b.length * 0.6 + 1, true, true) : CASTS;
+    if (!sees) return;
+    mesh.count++;
+    if (sees & CASTS) {
+      // Make room at the front.
+      const first = this.casters[id]++;
+      if (first < i) for (const a of [mesh.instanceMatrix, mesh.instanceColor!, this.info[id], this.hurt[id]]) a.copyAt(i, a, first);
+      i = first;
+    }
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
     this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
     mesh.setMatrixAt(i, this.m);
@@ -170,12 +185,9 @@ export class Fleet {
       const m = this.meshes[id];
       m.visible = m.count > 0;
       if (!m.count) continue;
-      m.instanceMatrix.needsUpdate = true;
-      m.instanceColor!.needsUpdate = true;
-      this.info[id].needsUpdate = true;
-      this.hurt[id].needsUpdate = true;
+      for (const a of [m.instanceMatrix, m.instanceColor!, this.info[id], this.hurt[id]]) sendFirst(a, m.count);
     }
-    this.shadow.instanceMatrix.needsUpdate = true;
+    sendFirst(this.shadow.instanceMatrix, this.shadow.count);
   }
 
   dispose() {
