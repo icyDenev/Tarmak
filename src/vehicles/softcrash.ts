@@ -260,7 +260,7 @@ export class SoftCrash {
   private arrest(nx: number, nz: number, far: number, dt: number) {
     const { v, ahead, speed, count } = this.body;
     if (far < 0) return;
-    const solid = 0.45 + 0.65 * (nx * ahead.x + nz * ahead.z) ** 2;
+    const solid = 0.45 + 0.4 * (nx * ahead.x + nz * ahead.z) ** 2;
     const share = clamp((solid - (speed.x * nx + speed.z * nz) * dt - far) / 0.4, 0, 1);
     if (!share) return;
     for (let n = 0; n < count * 3; n += 3) {

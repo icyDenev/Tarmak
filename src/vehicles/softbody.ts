@@ -57,6 +57,8 @@ export class SoftBody {
 
   private readonly a: Int16Array;
   private readonly b: Int16Array;
+  /** The first strut of every point. */
+  private readonly first = new Int32Array(N + 1);
   /** Length now at rest, length when new, and the push in newtons at which it bends. */
   private readonly len: Float64Array;
   private readonly ease = new Float64Array(N);
@@ -120,6 +122,8 @@ export class SoftBody {
     this.struts = list.length;
     this.a = Int16Array.from(list, (s) => s[0]);
     this.b = Int16Array.from(list, (s) => s[1]);
+    for (const [a] of list) this.first[a + 1]++;
+    for (let n = 0; n < N; n++) this.first[n + 1] += this.first[n];
     this.whole = Float64Array.from(list, (s) => s[2]);
     this.len = this.whole.slice();
     this.yields = Float64Array.from(list, (s) => s[3]);
@@ -263,35 +267,48 @@ export class SoftBody {
 
   /** Let the struts push and pull for `h` seconds, and gravity pull. */
   flex(h: number) {
-    const { p, v, ease, a: A, b: B, len, whole, yields } = this;
+    const { p, v, ease, first, b: B, len, whole, yields } = this;
     let most = 0;
-    for (let s = 0, m = this.struts; s < m; s++) {
-      const na = A[s], nb = B[s], a = na * 3, b = nb * 3;
-      const dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
-      const l = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-9, w = 1 / l;
-      const ux = dx * w, uy = dy * w, uz = dz * w;
-      const rate = (v[b] - v[a]) * ux + (v[b + 1] - v[a + 1]) * uy + (v[b + 2] - v[a + 2]) * uz;
-      let f = STIFF * (l - len[s]);
-      const L = whole[s], ratio = len[s] / L;
-      // Folded metal gets harder, and solid in the end; stretched metal soon goes taut.
-      const y = yields[s] * (ratio < 1 ? 1 + (1 - ratio) * 1.4 + (ratio < DENSE + 0.12 ? (DENSE + 0.12 - ratio) * 160 : 0) : 1 + (ratio - 1) * 3 + (ratio > TAUT ? (ratio - TAUT) * 160 : 0));
-      if (f > y || f < -y) {
-        const to = f > y ? y : -y;
-        len[s] = l - to / STIFF;
-        f = to;
-        const r = rate < 0 ? -rate : rate;
-        if (r > most) most = r;
-      } else if (f * rate < 0 && (f > yields[s] * SPRUNG || f < -yields[s] * SPRUNG)) {
-        f *= GIVEBACK;
+    // The busiest loop of the game while a crash lasts: some two million struts a second. The struts are sorted
+    // by the point they start from, so that its place and speed are read and written only once.
+    for (let n = 0, s = 0; n < N; n++) {
+      const a = n * 3, px = p[a], py = p[a + 1], pz = p[a + 2], ea = ease[n] * h;
+      let vx = v[a], vy = v[a + 1], vz = v[a + 2];
+      for (const end = first[n + 1]; s < end; s++) {
+        const nb = B[s], b = nb * 3;
+        const dx = p[b] - px, dy = p[b + 1] - py, dz = p[b + 2] - pz;
+        const wx = v[b], wy = v[b + 1], wz = v[b + 2];
+        const l = Math.sqrt(dx * dx + dy * dy + dz * dz), w = 1 / l;
+        // Speed at which the strut gets longer.
+        const rate = ((wx - vx) * dx + (wy - vy) * dy + (wz - vz) * dz) * w;
+        const f0 = STIFF * (l - len[s]), size = f0 < 0 ? -f0 : f0, base = yields[s];
+        let f = f0;
+        if (size > base * SPRUNG) {
+          let y = size;
+          if (size > base) {
+            // Folded metal gets harder, and solid in the end; stretched metal soon goes taut.
+            const ratio = len[s] / whole[s];
+            y = base * (ratio < 1 ? 1 + (1 - ratio) * 1.4 + (ratio < DENSE + 0.12 ? (DENSE + 0.12 - ratio) * 160 : 0) : 1 + (ratio - 1) * 3 + (ratio > TAUT ? (ratio - TAUT) * 160 : 0));
+          }
+          if (size > y) {
+            f = f0 < 0 ? -y : y;
+            len[s] = l - f / STIFF;
+            const r = rate < 0 ? -rate : rate;
+            if (r > most) most = r;
+          } else if (f0 * rate < 0) f *= GIVEBACK;
+        }
+        f = (f + DAMP * rate) * w;
+        const fa = f * ea, fb = f * ease[nb] * h;
+        vx += dx * fa;
+        vy += dy * fa;
+        vz += dz * fa;
+        v[b] = wx - dx * fb;
+        v[b + 1] = wy - dy * fb;
+        v[b + 2] = wz - dz * fb;
       }
-      f = (f + DAMP * rate) * h;
-      const fa = f * ease[na], fb = f * ease[nb];
-      v[a] += ux * fa;
-      v[a + 1] += uy * fa;
-      v[a + 2] += uz * fa;
-      v[b] -= ux * fb;
-      v[b + 1] -= uy * fb;
-      v[b + 2] -= uz * fb;
+      v[a] = vx;
+      v[a + 1] = vy;
+      v[a + 2] = vz;
     }
     this.folding = Math.max(this.folding, most);
     const g = 9.81 * h;
