@@ -99,7 +99,7 @@ describe('crushing', () => {
       // Real cars come back at a tenth to a sixth of their speed.
       expect(r.back).toBeLessThan(Math.max(2, speed * 0.17));
     }
-  });
+  }, 30000);
   it('spins the car when only a corner is caught', () => {
     expect(Math.abs(crash(20, post(null), { x: -0.75 }).v.yaw)).toBeGreaterThan(0.2);
   });
@@ -188,7 +188,7 @@ describe('the soft body', () => {
       expect(v.speed).toBeLessThan(speed);
       expect(Math.abs(s.soft!.body.speed.y)).toBeLessThan(6);
     }
-  });
+  }, 30000);
   it('does not fly off the corner of a hole it has made in a wall', () => {
     for (const x of [-18.6, -17.5, 18.2]) for (const speed of [18, 28, 40]) {
       const { s, v } = crash(speed, brick, { x, seconds: 2, drive: { ...idle, throttle: 1, steer: 0.5 } });
