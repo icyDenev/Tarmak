@@ -70,6 +70,8 @@ export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number
 export class City {
   readonly group = new THREE.Group();
   readonly world: CollisionWorld;
+  /** Pictures shared by the walls and by the rooms behind them. */
+  readonly facade: FacadeSet;
   readonly ground: THREE.Group;
   readonly parked: ParkedCar[] = [];
   readonly coneMesh: THREE.InstancedMesh;
@@ -100,6 +102,7 @@ export class City {
     this.group.add(this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
+    this.facade = tex.facade;
     useTerrain(map.terrain);
     completeMap(map);
     applyPortraits(map, PORTRAITS[config.id] ?? []);

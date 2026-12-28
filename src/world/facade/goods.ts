@@ -9,7 +9,7 @@ export const GOODS_W = 6.4;
 export const GOODS_H = 3.2;
 
 /** Draws in metres from the lower left corner. */
-class Stage {
+export class Stage {
   readonly k: number;
   constructor(readonly g: CanvasRenderingContext2D, readonly n: number, readonly rng: Rng) {
     this.k = n / GOODS_H;
@@ -107,8 +107,15 @@ class Stage {
   }
 }
 
-const BRIGHT = ['#c43d33', '#e2a93b', '#3d7a4e', '#2f5f97', '#d9d3c4', '#7a4a86', '#d9743a', '#469aa0', '#222b38', '#efe7d3'];
-const CLOTH = ['#2d3440', '#a8412f', '#d9cfbd', '#53684e', '#79879a', '#c79a6a', '#17191d', '#8d5566', '#efece4'];
+/** What the wall looks like, then what stands in front of it (clear where nothing does). */
+export interface Scene {
+  wall: string;
+  back: (s: Stage) => void;
+  front: (s: Stage) => void;
+}
+
+export const BRIGHT = ['#c43d33', '#e2a93b', '#3d7a4e', '#2f5f97', '#d9d3c4', '#7a4a86', '#d9743a', '#469aa0', '#222b38', '#efe7d3'];
+export const CLOTH = ['#2d3440', '#a8412f', '#d9cfbd', '#53684e', '#79879a', '#c79a6a', '#17191d', '#8d5566', '#efece4'];
 
 const books = (s: Stage) => (x: number, y: number, h: number) => {
   const w = 0.03 + s.rng() * 0.035, t = h * (0.62 + s.rng() * 0.3);
@@ -133,7 +140,7 @@ const bottles = (s: Stage) => (x: number, y: number, h: number) => {
 };
 
 /** Back wall (3 m behind the glass) and window display (half a metre behind it; clear where nothing stands). */
-const SCENES: Record<Trade, { wall: string; back: (s: Stage) => void; front: (s: Stage) => void }> = {
+export const SHOP_SCENES: Record<Trade, Scene> = {
   cafe: {
     wall: '#6e5138',
     back: (s) => {
@@ -277,16 +284,15 @@ const SCENES: Record<Trade, { wall: string; back: (s: Stage) => void; front: (s:
   },
 };
 
-/** Pictures of every trade, twice as wide as high: back wall, then window display. */
-export function drawGoods(n: number): Uint8Array<ArrayBuffer> {
+/** Two pictures of every scene, twice as wide as high: back, then front. */
+export function drawScenes(scenes: readonly Scene[], n: number): Uint8Array<ArrayBuffer> {
   const w = n * 2;
-  const out = new Uint8Array(w * n * 4 * TRADES.length * 2);
+  const out = new Uint8Array(w * n * 4 * scenes.length * 2);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = n;
   const g = c.getContext('2d', { willReadFrequently: true })!;
-  TRADES.forEach((t, i) => {
-    const scene = SCENES[t];
+  scenes.forEach((scene, i) => {
     for (const half of [0, 1]) {
       g.clearRect(0, 0, w, n);
       const s = new Stage(g, n, makeRng(i * 53 + half * 7 + 3));
