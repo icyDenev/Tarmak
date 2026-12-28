@@ -194,6 +194,7 @@ export class Game {
   update(dt: number, real: number, input: DriveInput) {
     const { session, fleet, city, car } = this;
     const v = session.player;
+    session.view = this.rig.heading;
     session.update(dt, input);
     cityUniforms.uTime.value += dt;
     const time = cityUniforms.uTime.value;
@@ -256,14 +257,14 @@ export class Game {
     const h = this.pipeline.renderer.domElement.height;
     this.particles.update(dt, v, track, rear + 0.2, dry, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
 
-    // The sun follows the car; snapping to texels keeps shadow edges still.
+    // The sun follows the car and the view; snapping to texels keeps shadow edges still.
     const range = 95;
     const texel = (range * 2) / Math.max(1, this.shadowSize);
     // The steps run along the shadow map's own axes, as seen from the sun.
     const sunDir = cityUniforms.uSunDir.value;
     const right = this.v.set(0, 1, 0).cross(sunDir).normalize();
     const up = this.d.crossVectors(sunDir, right);
-    const at = this.sun.target.position.set(v.x + Math.sin(v.yaw) * 45, groundAt(v.x, v.z), v.z + Math.cos(v.yaw) * 45);
+    const at = this.sun.target.position.set(v.x + Math.sin(this.rig.heading) * 45, groundAt(v.x, v.z), v.z + Math.cos(this.rig.heading) * 45);
     const [r, u] = [at.dot(right), at.dot(up)];
     at.addScaledVector(right, Math.round(r / texel) * texel - r).addScaledVector(up, Math.round(u / texel) * texel - u);
     this.sun.position.copy(at).addScaledVector(sunDir, 420);
@@ -301,7 +302,7 @@ export class Game {
   private drawTraces(dt: number) {
     const { player: v } = this.session;
     const r = this.pipeline.renderer;
-    const look = this.rig.mode ? v.yaw : this.rig.heading;
+    const look = this.rig.heading;
     const s = Math.sin(look), c = Math.cos(look);
     // The window reaches further ahead of the camera than behind it.
     this.traces.forEach((t, i) => t.update(r, v.x + s * (i ? 30 : 9), v.z + c * (i ? 30 : 9), dt, this.work.clock, this.work.fading));

@@ -23,10 +23,14 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | --- | --- |
 | `W A S D` or arrows | Drive |
 | `Space` | Handbrake |
+| Drag, or `Q` and `E` | Look around; double-click to look ahead again |
+| Mouse wheel | Camera closer or further |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
+
+On a phone, drag any free part of the screen to look around, pinch to move the camera, and tap twice to look ahead again. Touches on or right beside the driving controls never turn the view. The view returns behind the car a moment after you let go, but only while the car is moving (`src/engine/lookAround.ts`).
 
 ### Water, snow and sand
 

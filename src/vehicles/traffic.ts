@@ -59,6 +59,12 @@ export class TrafficCar implements Body {
 
 const LIMIT = { m: 20, p: 15, s: 13.5, t: 11, r: 8, w: 4 };
 
+/** Whether something at (dx, dz) from the player lies towards where they are heading or looking. `min` is the cosine of the widest angle. */
+export function inSight(dx: number, dz: number, yaw: number, view: number, min: number) {
+  const d = Math.hypot(dx, dz) || 1;
+  return Math.max(dx * Math.sin(yaw) + dz * Math.cos(yaw), dx * Math.sin(view) + dz * Math.cos(view)) / d > min;
+}
+
 /** Civilian cars that follow lanes, stop at red lights, keep their distance and react to crashes. */
 export class Traffic {
   readonly cars: TrafficCar[] = [];
@@ -77,10 +83,10 @@ export class Traffic {
 
   /** Fill the streets around a point at the start of a run. */
   populate(px: number, pz: number) {
-    for (let i = 0; i < this.count * 6 && this.cars.length < this.count; i++) this.trySpawn(px, pz, 0, 0, 28);
+    for (let i = 0; i < this.count * 6 && this.cars.length < this.count; i++) this.trySpawn(px, pz, null, 28);
   }
 
-  private trySpawn(px: number, pz: number, hx: number, hz: number, minDist: number) {
+  private trySpawn(px: number, pz: number, sight: { yaw: number; view: number } | null, minDist: number) {
     if (!this.drivable.length) return;
     const e = pick(this.rng, this.drivable);
     const s = 8 + this.rng() * (e.len - 16);
@@ -89,7 +95,7 @@ export class Traffic {
     const d = Math.hypot(dx, dz);
     if (d < minDist || d > 280) return;
     // Never pop up in front of the player.
-    if (d < 170 && (dx * hx + dz * hz) / d > 0.2) return;
+    if (sight && d < 170 && inSight(dx, dz, sight.yaw, sight.view, 0.2)) return;
     if (this.cars.some((c) => Math.hypot(c.x - this.at.x, c.z - this.at.z) < 14)) return;
     const taxi = this.rng() < this.config.taxiShare;
     const r = this.rng();
@@ -151,14 +157,13 @@ export class Traffic {
     return { edge, dir: (edge.a === node ? 1 : -1) as 1 | -1 };
   }
 
-  update(dt: number, time: number, player: Body, others: readonly Obb[], sirens: readonly { x: number; z: number }[]) {
+  update(dt: number, time: number, player: Body, others: readonly Obb[], sirens: readonly { x: number; z: number }[], view = player.yaw) {
     const { cars } = this;
-    const hx = Math.sin(player.yaw), hz = Math.cos(player.yaw);
     for (let i = cars.length - 1; i >= 0; i--) {
       const c = cars[i];
       const d = Math.hypot(c.x - player.x, c.z - player.z);
-      // Cars are cleared away behind the player's back.
-      const ahead = d < 170 && ((c.x - player.x) * hx + (c.z - player.z) * hz) / d > 0.2;
+      // Cars are cleared away where the player is neither heading nor looking.
+      const ahead = d < 170 && inSight(c.x - player.x, c.z - player.z, player.yaw, view, 0.2);
       if (d > 320 || (!ahead && ((c.crashed > 9 && d > 60) || (c.waiting > 25 && d > 90)))) {
         cars.splice(i, 1);
         continue;
@@ -174,7 +179,7 @@ export class Traffic {
     this.spawnTimer -= dt;
     if (cars.reduce((n, c) => n + (c.crashed < 0 ? 1 : 0), 0) < this.count && this.spawnTimer <= 0) {
       this.spawnTimer = 0.08;
-      this.trySpawn(player.x, player.z, hx, hz, 90);
+      this.trySpawn(player.x, player.z, { yaw: player.yaw, view }, 90);
     }
   }
 

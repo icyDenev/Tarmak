@@ -5,8 +5,9 @@ import { TiltController } from './tilt';
 
 export type Action = 'camera' | 'pause' | 'reset' | 'time' | 'units';
 
-const KEYS: Record<string, 'left' | 'right' | 'up' | 'down' | 'hand'> = {
+const KEYS: Record<string, 'left' | 'right' | 'up' | 'down' | 'hand' | 'lookLeft' | 'lookRight'> = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', Space: 'hand',
+  KeyQ: 'lookLeft', KeyE: 'lookRight',
 };
 const ACTIONS: Record<string, Action> = { KeyC: 'camera', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyT: 'time', KeyU: 'units' };
 
@@ -41,6 +42,11 @@ export class InputManager {
   release() {
     this.keys.clear();
     Object.assign(this.touch, { left: false, right: false, throttle: false, brake: false, handbrake: false, wheel: 0 });
+  }
+
+  /** -1 while the keyboard turns the view left, 1 for right. */
+  get lookTurn() {
+    return (this.keys.has('lookRight') ? 1 : 0) - (this.keys.has('lookLeft') ? 1 : 0);
   }
 
   update(dt: number): DriveInput {
