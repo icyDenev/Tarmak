@@ -14,6 +14,7 @@ import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
 import { separateOverlaps } from './overlaps';
+import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { signMaterial, type Board, type SignAtlas } from './shops';
 import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
@@ -101,6 +102,7 @@ export class City {
     const tex = getTextures(q);
     useTerrain(map.terrain);
     completeMap(map);
+    applyPortraits(map, PORTRAITS[config.id] ?? []);
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);

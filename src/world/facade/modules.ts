@@ -19,6 +19,8 @@ export class ModulePainter {
   recess: [number, number, number, number] = [0, 0, 0, 0];
   depth = 0;
   grain = 0.05;
+  /** Mouldings and surrounds stay white whatever colour the wall is painted. */
+  white = false;
   readonly rng: Rng;
 
   constructor(readonly g: CanvasRenderingContext2D, readonly d: CanvasRenderingContext2D, readonly n: number, seed: number, readonly h = FLOOR) {
@@ -28,6 +30,7 @@ export class ModulePainter {
     return `rgb(${Math.round(128 + z * 420)},${Math.round(r * 255)},${Math.round(k * 255)})`;
   }
   private both(color: string, f: Finish, draw: (g: CanvasRenderingContext2D) => void) {
+    if (this.white && f.k === undefined && (f.z ?? 0) > 0) f = { ...f, k: OWN };
     this.g.fillStyle = color;
     draw(this.g);
     this.d.fillStyle = this.data(f);
@@ -225,29 +228,53 @@ const base = (p: ModulePainter) => {
   p.streaks(0, 3.3, BAY, 1.2, 0.1);
 };
 
-export const MODULES: ModuleSpec[] = [
-  { name: 'plain', draw: (p) => { p.wall(); p.streaks(0, FLOOR, BAY, FLOOR, 0.06); } },
-  // ---- around 1900: stucco, tall casements, cornices
-  { name: 'oldWindow', draw: (p) => {
+/** Drawings that are used twice: painted all over, and with white stucco. */
+const DRAWN = {
+  oldWindow: (p: ModulePainter) => {
     p.wall('#e9e4d9'); p.rect(0, 0, BAY, 0.12, '#f1eee6', { z: 0.07 }); p.shade(0, -0.02, BAY, 0.06, -0.2, 0);
     surround(p, 0.98, 0.72, 1.24, 2.08); moulding(p, 0.9, 1.4, 2.98);
     p.rect(0.9, 0.3, 1.4, 0.34, '#efeae0', { z: 0.03 });
     p.window(0.98, 0.72, 1.24, 2.08, '#e4dfd2', 2, 0.28, 0.2); p.sill(0.9, 0.72, 1.4, '#ddd7ca');
-  } },
-  { name: 'oldArch', draw: (p) => {
+  },
+  oldArch: (p: ModulePainter) => {
     p.wall('#e9e4d9'); p.rect(0, 0, BAY, 0.12, '#f1eee6', { z: 0.07 });
     surround(p, 0.98, 0.72, 1.24, 1.95);
     p.poly(Array.from({ length: 13 }, (_, i): [number, number] => [1.6 - Math.cos((i / 12) * Math.PI) * 0.86, 2.62 + Math.sin((i / 12) * Math.PI) * 0.46]), '#f3f0e8', { z: 0.13 });
     p.poly(Array.from({ length: 13 }, (_, i): [number, number] => [1.6 - Math.cos((i / 12) * Math.PI) * 0.6, 2.7 + Math.sin((i / 12) * Math.PI) * 0.26]), '#d9d2c3', { z: 0.03 });
     p.disc(1.6, 2.86, 0.1, '#f6f3ec', { z: 0.14 });
     p.window(0.98, 0.72, 1.24, 1.92, '#6b4a33', 2, 0.26, 0.2); p.sill(0.9, 0.72, 1.4, '#ddd7ca');
-  } },
-  { name: 'oldDoor', draw: (p) => { // opens onto a balcony
+  },
+  oldDoor: (p: ModulePainter) => { // opens onto a balcony
     p.wall('#e9e4d9'); p.rect(0, 0, BAY, 0.12, '#f1eee6', { z: 0.07 });
     surround(p, 0.92, 0.05, 1.36, 2.78); moulding(p, 0.84, 1.52, 3.0);
     p.window(0.92, 0.05, 1.36, 2.78, '#e4dfd2', 2, 0.24, 0.22);
     for (const x of [0.99, 1.65]) p.rect(x, 0.12, 0.56, 0.5, '#d8d2c4', { r: 0.6, k: OWN });
-  } },
+  },
+  loggia: (p: ModulePainter) => {
+    p.wall(); p.rect(0.08, 0.02, 3.04, 0.14, '#c9c5bb', { z: 0.08 }); loggia(p, '#d9d5cb');
+    p.rect(0.14, 0.16, 2.92, 0.82, '#2a2d2f', { z: -0.1, r: 0.9, k: OWN }); p.bars(0.18, 0.16, 2.84, 0.82, 0.11, '#6d777b', 0.03); p.rect(0.12, 0.93, 2.96, 0.05, '#5b6468', { z: 0.12, r: 0.5, k: OWN });
+  },
+  decoWindow: (p: ModulePainter) => {
+    p.wall('#f2efe8', 0.9); p.rect(0, 2.78, BAY, 0.2, '#fdfbf6', { z: 0.2 }); p.shade(0, 2.5, BAY, 0.28, -0.4, 0);
+    p.window(0.5, 0.95, 2.2, 1.55, '#f3f3f1', 3, 0, 0.14); p.sill(0.5, 0.95, 2.2, '#fbf8f2'); p.rect(0, 0.5, BAY, 0.06, '#d9d2c8', { z: 0.03 });
+  },
+};
+/** Dark, weathered boards. */
+const boards = (p: ModulePainter) => {
+  p.rect(0, 0, BAY, FLOOR, '#3d3128', { r: 0.9, k: OWN });
+  for (let y = 0; y < FLOOR; y += 0.22) {
+    p.shade(0, y, BAY, 0.2, 0.05, -0.12);
+    p.rect(0, y, BAY, 0.018, '#1d1612', { z: -0.04, k: OWN });
+  }
+  p.streaks(0, FLOOR, BAY, 1.5, 0.15);
+};
+
+export const MODULES: ModuleSpec[] = [
+  { name: 'plain', draw: (p) => { p.wall(); p.streaks(0, FLOOR, BAY, FLOOR, 0.06); } },
+  // ---- around 1900: stucco, tall casements, cornices
+  { name: 'oldWindow', draw: DRAWN.oldWindow },
+  { name: 'oldArch', draw: DRAWN.oldArch },
+  { name: 'oldDoor', draw: DRAWN.oldDoor },
   // ---- 1930s and 40s: grey pebble render, wide windows, plain edges
   { name: 'interWide', draw: (p) => {
     p.wall('#dcd7cc', 0.97); p.grain = 0.13;
@@ -275,10 +302,7 @@ export const MODULES: ModuleSpec[] = [
     p.wall(); p.rect(0.8, 0, 1.6, FLOOR, '#c3bfb5', { z: 0.02 });
     for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) p.pane(0.88 + c * 0.49, 0.1 + r * 0.8, 0.44, 0.72);
   } },
-  { name: 'loggia', alts: 5, draw: (p) => { // still open: railing of flat bars
-    p.wall(); p.rect(0.08, 0.02, 3.04, 0.14, '#c9c5bb', { z: 0.08 }); loggia(p, '#d9d5cb');
-    p.rect(0.14, 0.16, 2.92, 0.82, '#2a2d2f', { z: -0.1, r: 0.9, k: OWN }); p.bars(0.18, 0.16, 2.84, 0.82, 0.11, '#6d777b', 0.03); p.rect(0.12, 0.93, 2.96, 0.05, '#5b6468', { z: 0.12, r: 0.5, k: OWN });
-  } },
+  { name: 'loggia', alts: 5, draw: DRAWN.loggia }, // still open: railing of flat bars
   { name: 'loggiaSolid', draw: (p) => { p.wall(); loggia(p, '#cfcabf'); p.rect(0.08, 0.02, 3.04, 0.96, '#d6d2c8', { z: 0.08 }); p.shade(0.08, 0.02, 3.04, 0.96, 0.04, -0.12); p.streaks(0.1, 0.96, 3, 0.9, 0.22); } },
   { name: 'glazedAlu', draw: (p) => { p.wall(); glazed(p, '#a5a9a9', 4, 0); p.rect(0.08, 0.02, 3.04, 0.94, '#d6d2c8', { z: 0.08 }); p.streaks(0.1, 0.94, 3, 0.9, 0.25); } },
   { name: 'glazedPvc', draw: (p) => { p.wall(); glazed(p, '#f5f6f6', 3, 0.28); p.rect(0.08, 0.02, 3.04, 0.94, '#f1f1ee', { z: 0.08, r: 0.6, k: OWN }); p.streaks(0.1, 0.94, 3, 0.6, 0.12); } },
@@ -323,11 +347,32 @@ export const MODULES: ModuleSpec[] = [
     p.rect(0, 0, BAY, FLOOR, '#40464c', { z: 0.02, r: 0.35, k: OWN }); p.rect(0, 0, BAY, 0.62, '#2f3c46', { r: 0.18, k: OWN });
     for (const x of [0.04, 1.63]) p.pane(x, 0.68, 1.53, 2.58);
   } },
-  { name: 'decoWindow', draw: (p) => {
-    p.wall('#f2efe8', 0.9); p.rect(0, 2.78, BAY, 0.2, '#fdfbf6', { z: 0.2 }); p.shade(0, 2.5, BAY, 0.28, -0.4, 0);
-    p.window(0.5, 0.95, 2.2, 1.55, '#f3f3f1', 3, 0, 0.14); p.sill(0.5, 0.95, 2.2, '#fbf8f2'); p.rect(0, 0.5, BAY, 0.06, '#d9d2c8', { z: 0.03 });
-  } },
+  { name: 'decoWindow', draw: DRAWN.decoWindow },
   { name: 'decoFin', draw: (p) => { p.wall('#f2efe8', 0.9); p.rect(0, 2.78, BAY, 0.2, '#fdfbf6', { z: 0.2 }); for (const x of [0.9, 1.45, 2]) { p.rect(x, 0, 0.3, FLOOR, '#fbf9f4', { z: 0.14 }); p.shade(x + 0.3, 0, 0.14, FLOOR, -0.25, 0, true); } } },
+  // ---- painted walls with white stucco
+  ...(['oldWindow', 'oldArch', 'oldDoor', 'decoWindow'] as const).map((name): ModuleSpec => ({
+    name: `${name}White`, draw: (p) => { p.white = true; DRAWN[name](p); },
+  })),
+  { name: 'loggiaOpen', draw: DRAWN.loggia },
+  { name: 'columnWhite', draw: (p) => { // a tall window between two columns
+    p.wall('#e9e4d9'); p.white = true;
+    p.window(0.75, 0.3, 1.7, 2.75, '#f1efe8', 3, 0.3, 0.3);
+    for (const x of [0.22, 2.68]) { p.rect(x, 0, 0.3, FLOOR, '#f1eee6', { z: 0.2 }); p.shade(x, 0, 0.1, FLOOR, 0.2, 0, true); p.shade(x + 0.18, 0, 0.18, FLOOR, 0, -0.35, true); }
+    p.rect(0.75, 0.05, 1.7, 0.2, '#efeae0', { z: 0.08 });
+  } },
+  // ---- timber houses of the 1800s
+  { name: 'timberWindow', draw: (p) => { boards(p); p.rect(0.88, 0.7, 1.44, 1.95, '#241d18', { z: 0.06, k: OWN }); p.window(1, 0.82, 1.2, 1.7, '#3a2e26', 2, 0.3, 0.1); } },
+  { name: 'timberBlank', draw: (p) => boards(p) },
+  // ---- office tower of the 1970s: concrete ribs, dark glass and pinkish panels
+  { name: 'ribs', draw: (p) => {
+    p.wall('#d6d3cc', 0.95); p.grain = 0.14;
+    for (const x of [0.28, 1.72]) {
+      p.rect(x, 0, 1.2, FLOOR, '#25272b', { z: -0.12, r: 0.5, k: OWN }); p.pane(x + 0.04, 1.1, 1.12, 1.75);
+      p.rect(x, 1.0, 1.2, 0.06, '#5a5652', { z: -0.08, r: 0.5, k: OWN }); p.shade(x, 0, 0.14, FLOOR, -0.4, 0, true);
+    }
+    p.streaks(0, FLOOR, BAY, 1.6, 0.14);
+  } },
+  { name: 'concrete', draw: (p) => { p.wall('#d6d3cc', 0.95); p.grain = 0.14; for (let x = 0.1; x < BAY; x += 0.2) p.rect(x, 0, 0.05, FLOOR, '#c3c0b8', { z: -0.03 }); p.streaks(0, FLOOR, BAY, 2.4, 0.16); } },
   // ---- ground floors
   { name: 'groundWindow', alts: 2, draw: (p) => { // the ground floor flat keeps its bars
     base(p); p.window(0.82, 1.25, 1.56, 1.4, '#dedbd2', 2, 0, 0.16); p.sill(0.82, 1.25, 1.56, '#a8abaa', 0.04);
@@ -384,7 +429,7 @@ export const MODULES: ModuleSpec[] = [
 ];
 
 export type ModuleName = 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
-  | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin'
+  | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin' | 'oldWindowWhite' | 'oldArchWhite' | 'oldDoorWhite' | 'decoWindowWhite' | 'columnWhite' | 'loggiaOpen' | 'loggiaSolid' | 'timberWindow' | 'timberBlank' | 'ribs' | 'concrete'
   | 'groundWindow' | 'groundBlank' | 'groundOld' | 'cellar' | 'entryAlu' | 'entryNew' | 'entryOld' | 'garage' | 'shopDoor' | 'shopPane' | 'shopDoorDark' | 'shopPaneDark' | 'shopDoorWood' | 'shopPaneWood';
 const index = new Map(MODULES.map((m, i) => [m.name, i]));
 export const layerOf = (name: ModuleName) => index.get(name)!;
