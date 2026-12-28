@@ -366,7 +366,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   for (const e of graph.edges) {
     const hw = e.road.width / 2;
     if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
-    else if (paving && (e.road.cobble || e.road.width >= 6)) {
+    else if (paving && (e.road.cobble || e.road.width >= 5)) {
       // Slabs from wall to wall, with the red strip in the middle.
       b.ribbon(e, hw + APRON, [GROUND.pavers + 8 * RANK.apron, 0, 0, 0], 0, 0);
       b.ribbon(e, hw, [GROUND.pavers + 8 * RANK.walk, hw * 0.62, paving.red.includes(e.road.localName) ? 1 : 0, 0], 0, 0);

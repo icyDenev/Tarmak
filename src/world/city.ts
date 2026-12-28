@@ -249,7 +249,7 @@ export class City {
     const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
     /** Free spot: not on a road, in a wall or in water. */
     const free = (x: number, z: number, room: number, roadGap: number) =>
-      Math.abs(x) < lim && Math.abs(z) < lim && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
+      Math.abs(x) < lim && Math.abs(z) < lim && !isOpen(config.id, x, z) && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
     const at = { x: 0, z: 0, dx: 0, dz: 0 };
     /** A tree with a trunk of its own, which decides whether a car can break it. */
     const trunks = makeRng(515);
@@ -308,7 +308,7 @@ export class City {
           graph.at(e, cutA + (i + 0.5) * ((e.len - cutA - cutB) / n), at);
           const [rx, rz] = [-at.dz * s, at.dx * s];
           const x = at.x + rx * off, z = at.z + rz * off;
-          if (isOpen(config.id, x, z) || !free(x, z, 0.35, walk ? -99 : 0.3)) continue;
+          if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
           lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: world.addPost(x, z, 0.13, POST_RULES.lamp) });
         }
       // Trees and small props share the kerb line, between the lamps.
@@ -319,7 +319,6 @@ export class City {
           const w = walk ? hw - 1 : hw + 1.15;
           const x = at.x + rx * w, z = at.z + rz * w;
           const roll = rng();
-          if (isOpen(config.id, x, z)) continue;
           const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
           if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
             if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
