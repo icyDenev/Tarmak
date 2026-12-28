@@ -116,6 +116,7 @@ export function applyTime(t: TimePreset, city: CityConfig | null) {
   cityUniforms.uLampColor.value.copy(lamp);
   cityUniforms.uHaze.value.copy(t.haze).add(skyUniforms.uGlow.value.clone().multiplyScalar(0.6));
   cityUniforms.uSunHaze.value.copy(t.sunHaze);
+  cityUniforms.uSunLight.value.copy(t.sun).multiplyScalar(t.sunPower * (1 - t.night));
   cityUniforms.uHazeDensity.value = t.hazeDensity;
   cityUniforms.uSunDir.value.copy(t.sunDir);
 }

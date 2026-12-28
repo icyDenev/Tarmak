@@ -28,6 +28,10 @@ export const cityUniforms = {
   uHazeDensity: { value: 0.001 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uSunHaze: { value: new THREE.Color() },
+  /** Direct sunlight, for what floats in the air. */
+  uSunLight: { value: new THREE.Color() },
+  /** The player's tail lamps: position and brightness. */
+  uTail: { value: new THREE.Vector4(0, -99, 0, 0) },
   uNoise: { value: null as THREE.Texture | null },
   ...terrainUniforms,
 };

@@ -6,6 +6,8 @@ import { smoothstep } from '../util';
  * looks as if it is in the water is.
  */
 export const PUDDLE = { broad: 61, fine: 17, lo: 0.53, hi: 0.68, kerb: 0.16, kerbWidth: 1.6, steep: 0.955, flat: 0.995 };
+/** Metres of water in the middle of a full puddle. */
+export const PUDDLE_DEPTH = 0.024;
 
 /** One channel of a repeating noise texture, filtered as the GPU does. */
 export function sampleNoise(tex: THREE.DataTexture, u: number, v: number, channel: number) {

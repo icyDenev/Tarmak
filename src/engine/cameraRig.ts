@@ -21,6 +21,11 @@ export class CameraRig {
 
   constructor(private cam: THREE.PerspectiveCamera) {}
 
+  /** Direction the chase camera looks in. */
+  get heading() {
+    return this.yaw;
+  }
+
   snap(v: Vehicle) {
     this.yaw = v.yaw;
     this.orbit = 0;

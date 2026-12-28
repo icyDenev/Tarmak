@@ -63,8 +63,10 @@ export class Vehicle implements Body {
   heave = 0;
   /** What crash damage does to the driving: a steady pull (steering, -1..1) and a share of the power. */
   handicap = { pull: 0, power: 1 };
-  /** Grip of the road compared with dry asphalt. */
+  /** Grip of the road in this weather compared with dry asphalt. */
   road = 1;
+  /** What the wheels stand in: grip on top of `road`, extra deceleration (m/s2), turning pull from uneven drag (rad/s2), and how deep they have sunk (m). */
+  readonly ground = { grip: 1, drag: 0, tug: 0, sink: 0 };
   /** Dents of cars drawn by the fleet; the player's own damage is kept in detail elsewhere. */
   readonly bruises = unhurt();
   private pitchV = 0;
@@ -94,7 +96,8 @@ export class Vehicle implements Body {
   }
 
   step(input: DriveInput, dt: number) {
-    const { spec } = this;
+    const { spec, ground } = this;
+    const road = this.road * ground.grip;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     let vf = this.vx * sin + this.vz * cos;
@@ -118,10 +121,11 @@ export class Vehicle implements Body {
       const k = clamp(vf / top, 0, 1);
       drive = vf < 0 ? spec.accel * 1.2 : spec.accel * (1 - k ** 1.7) * (0.82 + 0.18 * Math.min(1, abs / 8));
       if (this.shift > 0) drive *= 0.25;
-      drive = Math.min(drive * throttle * this.handicap.power, spec.grip * this.road * G);
+      drive = Math.min(drive * throttle * this.handicap.power, spec.grip * road * G);
     }
     let decel = 0.12 + 0.0009 * vf * vf * 0.35 + (throttle < 0.05 && !this.reversing ? 1.9 : 0);
-    if (this.braking) decel += spec.brake * this.road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    if (this.braking) decel += spec.brake * road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
+    decel += ground.drag;
     if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
     const hill = groundSlope(this.x, this.z);
     const pull = -G * (hill.x * sin + hill.z * cos);
@@ -134,14 +138,14 @@ export class Vehicle implements Body {
     this.steerAngle = damp(this.steerAngle, clamp(input.steer + this.handicap.pull * Math.min(1, abs / 6), -1, 1) * lock, 13, dt);
     const slide = input.handbrake && abs > 4 ? 1 : 0;
     const power = clamp((throttle - 0.6) / 0.4, 0, 1) * spec.drift * clamp(Math.abs(input.steer) * 1.4 - 0.4, 0, 1) * clamp(abs / 12, 0, 1);
-    const grip = spec.grip * this.road * G;
+    const grip = spec.grip * road * G;
 
     // Turning right lowers the yaw angle.
     let want = (-vf * Math.tan(this.steerAngle)) / spec.wheelbase;
     const limit = (grip * (1 + slide * (0.55 + spec.drift * 0.5) + power * 0.25)) / Math.max(abs, 3);
     const over = Math.max(0, Math.abs(want) - limit);
     want = clamp(want, -limit, limit);
-    this.yawRate = damp(this.yawRate, want, slide ? 4.2 : 8.5, dt);
+    this.yawRate = damp(this.yawRate, want, slide ? 4.2 : 8.5, dt) + ground.tug * dt;
 
     // Sideways grip pulls the slip back to zero, but only as hard as the tyres can.
     const rear = grip * (1 - slide * (0.58 + spec.drift * 0.18) - power * 0.38);
