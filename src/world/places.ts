@@ -48,6 +48,25 @@ export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details'>, id: Cit
   map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)));
 }
 
+/** Along the beach stand low bars and restaurants, whatever height the map data guesses. Runs once the portraits are given out. */
+export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: CityId): number {
+  if (id !== 'varna') return 0;
+  let n = 0;
+  for (const b of map.buildings) {
+    const r = b.rings[0];
+    if (b.base > 1 || b.portrait || b.height > 22) continue;
+    const near = (x: number, z: number) => map.beaches.some((a) => pointInArea(x, z, a));
+    let sand = 0;
+    for (let i = 0; i < r.length; i += 2) if ([[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9], [22, 0], [15, 15]].some(([x, z]) => near(r[i] + x, r[i + 1] + z))) sand++;
+    if (sand * 4 < r.length) continue;
+    n++;
+    b.height = 4.4;
+    b.roof = undefined;
+    b.portrait = { at: [r[0], r[1]], style: n % 3 ? 'new' : 'timber', wall: ['#ece8dd', '#e3d9c4', '#d5c3a5'][n % 3], ground: ['groundWindow', 'glass', 'glass'], shops: true, balcony: null, roof: '#d8d2c4' };
+  }
+  return n;
+}
+
 export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings'>, world: CollisionWorld): Places {
   const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [] } };
   if (id === 'varna') {

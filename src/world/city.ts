@@ -14,7 +14,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
-import { buildPlaces, clearPlaces, GROVES, isOpen, placeProps, type PlaceProp } from './places';
+import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
 import { separateOverlaps } from './overlaps';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { signMaterial, type Board, type SignAtlas } from './shops';
@@ -106,6 +106,7 @@ export class City {
     completeMap(map);
     clearPlaces(map, config.id);
     applyPortraits(map, PORTRAITS[config.id] ?? []);
+    lowerBeachBars(map, config.id);
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);

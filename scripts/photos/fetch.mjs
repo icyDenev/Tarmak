@@ -7,13 +7,13 @@ await mkdir(`${out}/img`, { recursive: true });
 const seen = new Set(JSON.parse(await readFile(new URL('./seen.json', import.meta.url), 'utf8')).map((t) => `File:${t}`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     try {
       const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(25000) });
       if (r.ok) return r;
       console.log(r.status, url.slice(0, 140));
       if (r.status !== 429 && r.status < 500) return null;
-      await sleep((Number(r.headers.get('retry-after')) || 5 * (i + 1)) * 1000);
+      await sleep(Math.min(20, Number(r.headers.get('retry-after')) || 5 * (i + 1)) * 1000);
     } catch (e) { console.log(String(e)); await sleep(3000); }
   }
   return null;
@@ -57,7 +57,7 @@ const BAD = /\bship|vessel|museum|necropolis|gold|coat of arms|map|football|voll
 const all = [...found.entries()], usable = [];
 for (let i = 0; i < all.length; i += 40) {
   const part = all.slice(i, i + 40);
-  const d = await query(`prop=imageinfo|coordinates&colimit=max&iiprop=url|size|extmetadata&iiurlwidth=800&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal&titles=${encodeURIComponent(part.map(([t]) => t).join('|'))}`);
+  const d = await query(`prop=imageinfo|coordinates&colimit=max&iiprop=url|size|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal&titles=${encodeURIComponent(part.map(([t]) => t).join('|'))}`);
   for (const p of d.query?.pages ?? []) {
     const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
     const licence = txt('LicenseShortName'), c = p.coordinates?.[0];
@@ -73,8 +73,9 @@ for (let i = 0; i < all.length; i += 40) {
 }
 usable.sort((a, b) => a.rank - b.rank);
 console.log('usable', usable.length, 'without ships, exhibits and animals', usable.filter((u) => u.rank < 4).length);
-const credits = [];
+const credits = [], t0 = Date.now();
 for (const { url, rank, ...u } of usable.slice(0, LIMIT)) {
+  if (Date.now() - t0 > 24 * 60000) break;
   const r = await get(url);
   if (!r) continue;
   const file = `${String(credits.length).padStart(3, '0')}.jpg`;
