@@ -565,6 +565,16 @@ export class CollisionWorld {
     return open;
   }
 
+  /** Distance to the nearest wall of a building, capped at `r`. */
+  distanceToBuilding(x: number, z: number, r: number) {
+    let best = r;
+    this.each(x, z, r, (i) => {
+      const S = this.segs;
+      if (this.tags[i / 4] < 0) best = Math.min(best, pointSeg(x, z, S[i], S[i + 1], S[i + 2], S[i + 3]));
+    });
+    return best;
+  }
+
   /** Distance to the nearest solid thing, capped at `r`. */
   distance(x: number, z: number, r: number) {
     let best = r;

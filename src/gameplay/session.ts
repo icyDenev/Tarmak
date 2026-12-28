@@ -47,6 +47,8 @@ export class Session {
   nearestPolice = Infinity;
   time = Math.random() * 100;
   events: GameEvent[] = [];
+  /** Heading the player looks in, so that nothing appears or vanishes there. */
+  view = 0;
   private rest = 0;
 
   constructor(readonly city: City, cfg: CityConfig, readonly car: CarConfig, model: CarModel, readonly mode: ModeId, q: QualityConfig) {
@@ -114,14 +116,14 @@ export class Session {
     player.step(stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input, dt);
     const wanted = this.mode === 'wanted';
     if (wanted && !stopped) {
-      police.update(dt, player, HEAT_RULES[this.heat.level]);
+      police.update(dt, player, HEAT_RULES[this.heat.level], this.view);
       if (this.heat.update(dt, player.speedKmh, police.lostFor > 2)) {
         this.stats.peakHeat = this.heat.level;
         this.events.push({ type: 'heat', level: this.heat.level });
       }
     }
     const cops = police.units.map((u) => u.car);
-    traffic.update(dt, this.time, player, cops, wanted ? cops : []);
+    traffic.update(dt, this.time, player, cops, wanted ? cops : [], this.view);
     for (const h of traffic.honks) this.events.push({ type: 'honk', ...h });
     traffic.honks.length = 0;
     this.collide(dt, cops);

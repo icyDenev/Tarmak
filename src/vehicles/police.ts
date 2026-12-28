@@ -5,6 +5,7 @@ import type { Body } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
 import { MODEL_BODY, type ModelId } from './fleet';
 import { Vehicle, type DriveInput } from './physics';
+import { inSight } from './traffic';
 
 type Role = 'chase' | 'flank' | 'pit' | 'box' | 'ram' | 'block';
 
@@ -68,8 +69,8 @@ export class Police {
     return this.units.filter((u) => u.role !== 'block');
   }
 
-  update(dt: number, player: Body, rules: HeatRules) {
-    this.manage(dt, player, rules);
+  update(dt: number, player: Body, rules: HeatRules, view = player.yaw) {
+    this.manage(dt, player, rules, view);
     let seen = false;
     for (const u of this.units) {
       u.age += dt;
@@ -93,22 +94,24 @@ export class Police {
 
   // ---- unit management -------------------------------------------------------------------------
 
-  private manage(dt: number, player: Body, rules: HeatRules) {
+  private manage(dt: number, player: Body, rules: HeatRules, view: number) {
     const hx = Math.sin(player.yaw), hz = Math.cos(player.yaw);
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       const dx = u.car.x - player.x, dz = u.car.z - player.z;
       const d = Math.hypot(dx, dz);
+      // Nothing vanishes from a street the player has turned round to look at.
+      const watched = Math.cos(view - player.yaw) < 0.5 && d < 170 && inSight(dx, dz, view, view, 0.2);
       if (u.role === 'block') {
         const passed = dx * hx + dz * hz < 0 && d > 30;
-        if (d > 330 || (passed && d > 90)) this.units.splice(i, 1);
+        if (d > 330 || (passed && d > 90 && !watched)) this.units.splice(i, 1);
         else if (passed && rules.aggressive && this.chasers.length < rules.pursuers) u.role = 'chase';
-      } else if (d > 420 || (u.stuck > 4 && d > 55)) this.units.splice(i, 1);
+      } else if (d > 420 || (u.stuck > 4 && d > 55 && !watched)) this.units.splice(i, 1);
     }
     this.spawnTimer -= dt;
     if (this.chasers.length < rules.pursuers && this.spawnTimer <= 0) {
       this.spawnTimer = 0.5;
-      if (this.spawnChaser(player, rules)) this.spawnTimer = 1.6;
+      if (this.spawnChaser(player, rules, view)) this.spawnTimer = 1.6;
     }
     if (rules.roadblockEvery > 0) {
       this.blockTimer -= dt;
@@ -116,8 +119,7 @@ export class Police {
     }
   }
 
-  private spawnChaser(player: Body, rules: HeatRules): boolean {
-    const hx = Math.sin(player.yaw), hz = Math.cos(player.yaw);
+  private spawnChaser(player: Body, rules: HeatRules, view: number): boolean {
     for (let k = 0; k < 14; k++) {
       const a = this.rng() * Math.PI * 2;
       const r = 110 + this.rng() * 110;
@@ -126,7 +128,7 @@ export class Police {
       const dx = p.x - player.x, dz = p.z - player.z;
       const d = Math.hypot(dx, dz);
       if (d < 80) continue;
-      const ahead = (dx * hx + dz * hz) / d > 0.35;
+      const ahead = inSight(dx, dz, player.yaw, view, 0.35);
       if (ahead && this.city.world.clear(p.x, p.z, player.x, player.z)) continue;
       if (this.units.some((u) => Math.hypot(u.car.x - p.x, u.car.z - p.z) < 12)) continue;
       const suvs = this.chasers.filter((u) => u.suv).length;

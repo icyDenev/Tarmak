@@ -8,6 +8,7 @@ import { cityUniforms } from './engine/cityMaterial';
 import { Pipeline } from './engine/pipeline';
 import { Game } from './game';
 import { InputManager } from './input/input';
+import { LookPad } from './input/lookPad';
 import { TILT_MESSAGES } from './input/tilt';
 import { isTouch, loadSettings, saveSettings, type Settings } from './settings';
 import { h, icon, toast } from './ui/dom';
@@ -127,6 +128,7 @@ function enterGarage() {
   garageUI.refresh();
 }
 function leaveGame() {
+  lookPad.clear();
   input.enabled = false;
   input.release();
   audio.setActive(false);
@@ -150,6 +152,8 @@ window.addEventListener('pointerup', () => {
   dragX = null;
   studio.release();
 });
+
+const lookPad = new LookPad(canvas, () => (state === 'driving' && game ? game.rig.look : null));
 
 // ---- driving ------------------------------------------------------------------------------------
 
@@ -204,7 +208,7 @@ async function drive() {
   input.enabled = true;
   state = 'driving';
   if (settings.mode === 'wanted') hud.flash('Heat 1: get moving', true, 2.6);
-  else if (!isTouch()) hud.flash('W A S D to drive, Space to drift', false, 3.5);
+  else hud.flash(isTouch() ? 'Drag the screen to look around' : 'W A S D to drive, drag to look around', false, 3.5);
 }
 
 function rotateHint() {
@@ -226,6 +230,7 @@ const FAULTS: Record<Fault, string> = {
 function nextCamera() {
   if (!game) return;
   settings.camera = game.rig.mode = (game.rig.mode + 1) % CAMERA_NAMES.length;
+  game.rig.look.recenter();
   hud?.showCamera(game.rig.mode);
   saveSettings(settings);
 }
@@ -258,6 +263,7 @@ function openModal(el: HTMLElement, tick?: () => void) {
 function pause() {
   if (state === 'paused') return resume();
   if (state !== 'driving') return;
+  lookPad.clear();
   state = 'paused';
   input.enabled = false;
   input.release();
@@ -344,6 +350,7 @@ function frame(real: number) {
   const { session } = game;
   slow = state === 'busted' ? Math.max(0.12, slow - real * 1.6) : 1;
   const dt = real * slow;
+  if (input.lookTurn) game.rig.look.turn(input.lookTurn * 2.4 * real, 0);
   game.update(dt, real, input.update(real));
   for (const e of session.events) {
     if (e.type === 'impact') audio.crash(e.strength);
@@ -356,6 +363,7 @@ function frame(real: number) {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);
     } else {
+      lookPad.clear();
       state = 'busted';
       bustedAt = performance.now();
       input.enabled = false;
