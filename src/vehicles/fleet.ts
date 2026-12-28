@@ -2,16 +2,26 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import { groundPose } from '../world/terrain';
 import { GROUND_LIFT } from '../world/ground';
-import { fleetGeometry, SURF, TRAFFIC_BODIES } from './carBuilder';
+import { type CarBody, carById } from '../config';
+import type { StreetModels } from './carFormat';
+import { fleetGeometry, SURF } from './carBuilder';
 import { type Bruises, unhurt } from './bruises';
 
 const NONE = unhurt();
-export type ModelId = 'sedan' | 'suv' | 'van' | 'taxi' | 'police' | 'policeSuv';
-export const MODEL_BODY = {
-  sedan: TRAFFIC_BODIES.sedan, suv: TRAFFIC_BODIES.suv, van: TRAFFIC_BODIES.van, taxi: TRAFFIC_BODIES.sedan,
-  police: TRAFFIC_BODIES.interceptor, policeSuv: TRAFFIC_BODIES.suv,
+export type ModelId = 'hatch' | 'classic' | 'coupe' | 'muscle' | 'suv' | 'camper' | 'taxi' | 'police' | 'policeSuv';
+const [norda, bulwark, pip, massif] = ['norda', 'bulwark', 'pip', 'massif'].map((id) => carById(id).body);
+export const MODEL_BODY: Record<ModelId, CarBody> = {
+  hatch: pip, coupe: norda, muscle: bulwark, suv: massif, taxi: massif, police: bulwark, policeSuv: massif,
+  classic: { length: 4.48, width: 1.7, height: 1.37, wheelbase: 2.63, wheelRadius: 0.326, cowl: { z: 0.75, y: 0.95 }, roof: -0.3 },
+  camper: { length: 6.13, width: 2.0, height: 2.1, wheelbase: 3.1, wheelRadius: 0.29, cowl: { z: 2.4, y: 1.1 }, roof: 0 },
 };
-const CAPACITY: Record<ModelId, number> = { sedan: 90, suv: 60, van: 24, taxi: 30, police: 14, policeSuv: 8 };
+const CAPACITY: Record<ModelId, number> = { hatch: 75, classic: 40, coupe: 45, muscle: 30, suv: 70, camper: 8, taxi: 40, police: 14, policeSuv: 8 };
+const MODEL: Record<ModelId, keyof StreetModels> = { hatch: 'pip', classic: 'classic', coupe: 'norda', muscle: 'bulwark', suv: 'massif', camper: 'camper', taxi: 'massif', police: 'bulwark', policeSuv: 'massif' };
+
+/** What other people drive. Campers do not fit the parking bays. */
+export function randomModel(r: number, parked = false): ModelId {
+  return r < 0.3 ? 'hatch' : r < 0.44 ? 'classic' : r < 0.59 ? 'coupe' : r < 0.69 ? 'muscle' : r < 0.95 || parked ? 'suv' : 'camper';
+}
 
 /** Draws every car that is not the player's: one InstancedMesh per body shape. */
 export class Fleet {
@@ -28,7 +38,7 @@ export class Fleet {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
 
-  constructor() {
+  constructor(models: StreetModels) {
     this.material = cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1 }), {
       key: 'fleet',
       vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; varying float vDent; flat varying vec2 vLampOut; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
@@ -94,7 +104,7 @@ export class Fleet {
         }`,
     });
     for (const id of Object.keys(CAPACITY) as ModelId[]) {
-      const geo = fleetGeometry(MODEL_BODY[id], id === 'police' || id === 'policeSuv', id === 'taxi');
+      const geo = fleetGeometry(MODEL_BODY[id], id === 'police' || id === 'policeSuv', id === 'taxi', models[MODEL[id]]);
       const n = CAPACITY[id];
       const mesh = new THREE.InstancedMesh(geo, this.material, n);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
