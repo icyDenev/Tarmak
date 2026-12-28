@@ -100,7 +100,7 @@ export class Breaches {
             // Shelves with goods along the walls of a shop.
             float row = fract(vIn.y / 0.42), at = floor((vIn.x + vIn.z * 0.9) * 7.0);
             float item = fract(sin(at * 12.99 + floor(vIn.y / 0.42) * 78.2) * 43758.5);
-            wall = row < 0.09 ? vec3(0.2, 0.14, 0.1) : row < 0.25 + 0.55 * item ? 0.08 + 0.4 * (0.5 + 0.5 * cos(6.283 * (item * 5.0 + vec3(0.0, 0.33, 0.67)))) : vec3(0.05);
+            wall = row < 0.09 ? vec3(0.2, 0.14, 0.1) : row < 0.25 + 0.55 * item ? mix(vec3(0.34, 0.31, 0.27), 0.1 + 0.36 * (0.5 + 0.5 * cos(6.283 * (item * 5.0 + vec3(0.0, 0.33, 0.67)))), 0.4) * (0.5 + 0.8 * fract(item * 17.0)) : vec3(0.05);
           }
           diffuseColor.rgb = wall * mix(0.75, 0.22, deep);
         }`,

@@ -50,6 +50,8 @@ const BUMPER_Y = 0.52;
 const SIDE = 0.62;
 /** Newtons per metre that a masonry wall and a shop window take before they give way. */
 const MASONRY = 330e3, SHOPFRONT = 9e3;
+/** Slower than this, in m/s, a car only leans on them. */
+const MASONRY_FROM = 5, SHOPFRONT_FROM = 2.5;
 
 /**
  * Collides the player's car, in the shape it has now, with walls, posts and other cars. Whatever it
@@ -307,7 +309,8 @@ export class CrashSolver {
       let force = reach >= limit ? Infinity : crushForce(reach) * k.width * strong;
       const wanted = Math.max(0, (vn * 1.04) / ease);
       // Something weaker than the car gives way first.
-      const hold = k.hold === Infinity ? Infinity : k.post >= 0 ? k.hold : k.hold * k.width;
+      const leaning = k.kind === 'wall' && !k.hole && vn < (k.hold < MASONRY ? SHOPFRONT_FROM : MASONRY_FROM);
+      const hold = k.hold === Infinity || leaning ? Infinity : k.post >= 0 ? k.hold : k.hold * k.width;
       let gave = false;
       if (wanted > hold * dt && force > hold) {
         force = hold;

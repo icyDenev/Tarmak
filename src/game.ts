@@ -393,7 +393,7 @@ export class Game {
     const along = () => (Math.random() - 0.5) * 2 * h.half;
     const at = (o: number, lift: number, kind: ScrapKind, size: number, out: number) => scrap.add(kind, h.x + h.nz * o + h.nx * 0.25, y + lift, h.z - h.nx * o + h.nz * 0.25, h.nx * out + (Math.random() - 0.5) * 2, Math.random() * 1.2, h.nz * out + (Math.random() - 0.5) * 2, size);
     if (h.shop) {
-      for (let n = 0; n < 20; n++) at(along(), 0.5 + Math.random() * h.height, 'pane', 0.5 + Math.random(), 1 + Math.random() * 2.5);
+      for (let n = 0; n < 20; n++) at(along(), 0.5 + Math.random() * h.height, 'pane', 0.3 + Math.random() * 0.55, 1 + Math.random() * 2.5);
       for (let n = 0; n < 3; n++) this.shards.burst(h.x + h.nz * along(), y + 0.6 + n * 0.6, h.z - h.nx * along(), h.nx * 2, h.nz * 2, 40, 'glass');
     } else {
       for (let n = 0; n < Math.min(32, 12 + speed); n++) at(along(), 0.3 + Math.random() * h.height, 'brick', 0.8 + Math.random() * 0.5, 0.6 + Math.random() * 3);

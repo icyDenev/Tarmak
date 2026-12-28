@@ -27,7 +27,7 @@ function branch() {
   const rng = makeRng(31);
   const parts = [part(new THREE.CylinderGeometry(0.012, 0.035, 1.5, 5).rotateZ(Math.PI / 2), '#5a4a3a')];
   const leaf = (x: number, y: number, z: number) => {
-    const s = 0.06 + rng() * 0.05;
+    const s = 0.045 + rng() * 0.035;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -s, s * 0.45, 0.01, 0, 0, 0, s, 0, 0, -s, 0, 0, s, -s * 0.45, 0.01, 0], 3));
     g.computeVertexNormals();
@@ -39,7 +39,7 @@ function branch() {
     const dir = new THREE.Vector3(-0.7, Math.sin(a) * 0.5, Math.cos(a) * 0.6).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
     parts.push(part(new THREE.CylinderGeometry(0.005, 0.012, len, 4).translate(0, len / 2, 0).applyQuaternion(q).translate(x, 0, 0), '#5a4a3a'));
-    for (let k = 0; k < 9; k++) {
+    for (let k = 0; k < 13; k++) {
       const t = len * (0.3 + rng() * 0.8);
       parts.push(leaf(x + dir.x * t + (rng() - 0.5) * 0.12, dir.y * t + (rng() - 0.5) * 0.12, dir.z * t + (rng() - 0.5) * 0.12));
     }

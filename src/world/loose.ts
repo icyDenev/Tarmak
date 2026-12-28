@@ -69,6 +69,7 @@ export class RigidBody {
   readonly reach: number;
   private readonly inv: THREE.Vector3;
   private still = 0;
+  private way = 0;
   private age = 0;
   /** How often it has been tipped off an edge since it was last moved. */
   private tips = 0;
@@ -159,7 +160,12 @@ export class RigidBody {
     this.q.set(this.q.x + dq.x, this.q.y + dq.y, this.q.z + dq.z, this.q.w + dq.w).normalize();
     this.turnPoints();
 
-    if (world && this.v.x * this.v.x + this.v.z * this.v.z > 0.04) this.meetWalls(world);
+    // Walls are looked for after every few centimetres of travel, not in every step.
+    this.way += Math.hypot(this.v.x, this.v.z) * dt;
+    if (world && this.way > 0.06) {
+      this.way = 0;
+      this.meetWalls(world);
+    }
 
     // What is under each point: the ground, or the top of a car.
     let near = false;

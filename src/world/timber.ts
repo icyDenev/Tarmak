@@ -204,7 +204,7 @@ export class Leaves {
       const a = Math.random() * 6.283, u = Math.random() * 2 - 1, d = r * Math.cbrt(Math.random()), h = Math.sqrt(1 - u * u);
       this.pos.set([x + Math.cos(a) * h * d, y + u * d * 0.8, z + Math.sin(a) * h * d], i * 3);
       this.vel.set([vx * Math.random() + Math.cos(a) * 1.5, Math.random() * 1.5 - 0.5, vz * Math.random() + Math.sin(a) * 1.5], i * 3);
-      this.info.set([Math.random() * 6.283, 2.5 + Math.random() * 3, 0.035 + Math.random() * 0.035, 45 + Math.random() * 25], i * 4);
+      this.info.set([Math.random() * 6.283, 2.5 + Math.random() * 3, 0.025 + Math.random() * 0.028, 45 + Math.random() * 25], i * 4);
       this.down[i] = 0;
       this.c.setHSL(0.21 + Math.random() * 0.08, 0.35 + Math.random() * 0.25, 0.16 + Math.random() * 0.14);
       if (Math.random() < 0.12) this.c.setHSL(0.11, 0.5, 0.25);
