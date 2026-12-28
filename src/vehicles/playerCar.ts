@@ -6,7 +6,7 @@ import { groundPose } from '../world/terrain';
 import { hullPoints, type LooseThings, RigidBody } from '../world/loose';
 import { PARTS, ZONES, type CarModel } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
-import type { CarDamage } from './damage';
+import { type CarDamage, softness } from './damage';
 import type { Vehicle } from './physics';
 import type { Weathering } from './weathering';
 
@@ -88,7 +88,7 @@ export class PlayerCar {
       if (hurt && damage) {
         // The hub goes where the metal around it went, and the wheel folds under the arch when its arm breaks.
         damage.crumple.moved(h, this.v);
-        this.v.y = h.y - (hurt.flat ? 0.035 : 0);
+        this.v.y = h.y - softness(hurt) * 0.035;
         if (hurt.broken) this.v.x -= Math.sign(h.x) * 0.06;
       } else this.v.copy(h);
       const lock = damage && i < 2 && damage.wheels[i].broken ? 0.3 : 1;

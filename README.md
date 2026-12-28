@@ -23,10 +23,15 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | --- | --- |
 | `W A S D` or arrows | Drive |
 | `Space` | Handbrake |
+| Drag, or `Q` and `E` | Look around; double-click to look ahead again |
+| Mouse wheel | Camera closer or further |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
+| `V` | Car condition: open or close the list of parts |
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
+
+On a phone, drag any free part of the screen to look around, pinch to move the camera, and tap twice to look ahead again. Touches on or right beside the driving controls never turn the view. The view returns behind the car a moment after you let go, but only while the car is moving (`src/engine/lookAround.ts`).
 
 ### Water, snow and sand
 
@@ -37,6 +42,10 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 ### Your own car models
 
 **Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
+
+### Car condition
+
+The panel at the top right shows the engine temperature, the coolant, the pressure in each tyre and the car from above, dented where the real one is. Tap it for the engine, radiator, gearbox, battery, steering and suspension. `src/vehicles/condition.ts` turns the damage model into what is shown and holds the colour scale; `src/ui/conditionView.ts` draws it.
 
 ## Put it online
 

@@ -158,6 +158,19 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: c
 .hud.over .note { font-size: clamp(70px, 17vw, 180px); top: 32%; line-height: 0.9; }
 .hud.over > :not(.note) { opacity: 0; pointer-events: none; }
 
+.condition { position: absolute; top: calc(66px + var(--t)); right: calc(14px + var(--r)); display: flex; align-items: stretch; gap: 8px; padding: 6px 4px 6px 10px; border-radius: 12px; background: rgb(11 12 14 / 0.6); text-align: left; text-shadow: none; line-height: 1.1; }
+.condition canvas { width: 112px; height: 124px; }
+.condition small { display: block; font-size: 11px; color: #c3c5c0; }
+.condition b { display: block; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.condition u { display: block; height: 4px; border-radius: 2px; background: rgb(243 241 234 / 0.16); overflow: hidden; margin-top: 3px; }
+.condition u i { display: block; height: 100%; border-radius: 2px; transform-origin: 0 0; }
+.gauges { display: flex; flex-direction: column; justify-content: space-evenly; width: 50px; }
+.parts { display: none; width: 122px; align-content: space-between; }
+.condition.open .parts { display: grid; }
+.parts > span { display: grid; grid-template-columns: 1fr auto; font-size: 12px; }
+.parts em { font-style: normal; font-weight: 700; }
+.parts u { grid-column: 1 / -1; height: 3px; margin-top: 1px; }
+
 .busted { position: absolute; left: 50%; bottom: calc(10px + var(--b)); width: min(340px, 62vw); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 6px; background: rgb(11 12 14 / 0.78); opacity: 0; transition: opacity 0.35s; }
 .busted.on { opacity: 1; transition-duration: 0.08s; }
 .busted span { font-weight: 900; font-size: 14px; padding-top: 2px; }
@@ -215,19 +228,21 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: c
   .street { top: 130px; left: 0; max-width: 60vw; }
   .corner, .minimap { width: 104px; }
   .minimap { height: 104px; }
-  .street { top: 112px; }
+  .street { top: 112px; max-width: calc(100vw - 226px - var(--l) - var(--r)); }
+  .hud:has(.condition.open) .street { opacity: 0; }
   .heat { top: calc(68px + var(--t)); left: auto; right: calc(14px + var(--r)); transform: none; justify-items: end; }
   .steer, .pedals, .wheel { bottom: calc(66px + var(--b)); }
   .arrow { width: 76px; }
   .speed, body:has(.touch:not([hidden])) .speed { right: auto; left: calc(12px + var(--l)); bottom: calc(176px + var(--b)); }
   body:has(.touch:not([hidden]) .wheel:not([hidden])) .speed { bottom: calc(242px + var(--b)); }
+  .condition { top: calc(118px + var(--t)); }
   .note { top: 40%; }
   .tow { top: calc(40% + 52px); }
   .toast { bottom: auto; top: 30%; }
   .garage::before { background: linear-gradient(0deg, rgb(11 12 14 / 0.94) 40%, transparent 60%); }
   .garage[data-tab='controls']::before { background: linear-gradient(0deg, rgb(11 12 14 / 0.96) 60%, transparent 76%); }
   .busted { width: min(420px, 90vw); bottom: calc(14px + var(--b)); }
-  .rotate { position: absolute; left: 14px; right: 14px; top: 21%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgb(11 12 14 / 0.8); border-radius: 6px; padding: 6px 6px 6px 14px; }
+  .rotate { position: absolute; left: 14px; right: 14px; top: calc(268px + var(--t)); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgb(11 12 14 / 0.8); border-radius: 6px; padding: 6px 6px 6px 14px; }
   .rotate button { width: 44px; height: 44px; display: grid; place-items: center; }
   .summary dl { grid-template-columns: 1fr 1fr; }
 }
@@ -246,6 +261,11 @@ body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: c
   .corner, .minimap { width: 100px; }
   .minimap { height: 100px; }
   .street { left: 110px; }
+  .condition { top: calc(64px + var(--t)); padding-block: 4px; }
+  .condition canvas { width: 103px; height: 114px; }
+  /* Messages and the repair button keep clear of the open list. */
+  .hud:not(.over) .condition.open ~ .note { left: 37%; }
+  .tow { top: calc(196px + var(--t)); }
   .box { padding: 14px 18px; }
   .toast { bottom: auto; top: 40%; }
   .hud.over .note { top: 5%; font-size: 100px; }

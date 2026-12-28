@@ -8,6 +8,7 @@ import { cityUniforms } from './engine/cityMaterial';
 import { Pipeline } from './engine/pipeline';
 import { Game } from './game';
 import { InputManager } from './input/input';
+import { LookPad } from './input/lookPad';
 import { TILT_MESSAGES } from './input/tilt';
 import { isTouch, loadSettings, saveSettings, type Settings } from './settings';
 import { h, icon, toast } from './ui/dom';
@@ -136,6 +137,7 @@ function enterGarage() {
   garageUI.refresh();
 }
 function leaveGame() {
+  lookPad.clear();
   input.enabled = false;
   input.release();
   audio.setActive(false);
@@ -159,6 +161,8 @@ window.addEventListener('pointerup', () => {
   dragX = null;
   studio.release();
 });
+
+const lookPad = new LookPad(canvas, () => (state === 'driving' && game ? game.rig.look : null));
 
 // ---- driving ------------------------------------------------------------------------------------
 
@@ -201,7 +205,7 @@ async function drive() {
     return;
   }
   game.rig.mode = settings.camera;
-  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair }, settings.mode === 'wanted');
+  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
   hud.setSteering(settings.steering);
   ui.replaceChildren(hud.el);
   if (isTouch()) ui.append(rotateHint());
@@ -213,7 +217,7 @@ async function drive() {
   input.enabled = true;
   state = 'driving';
   if (settings.mode === 'wanted') hud.flash('Heat 1: get moving', true, 2.6);
-  else if (!isTouch()) hud.flash('W A S D to drive, Space to drift', false, 3.5);
+  else hud.flash(isTouch() ? 'Drag the screen to look around' : 'W A S D to drive, drag to look around', false, 3.5);
 }
 
 function rotateHint() {
@@ -228,13 +232,14 @@ function repair() {
   hud?.offerTow(false);
 }
 const FAULTS: Record<Fault, string> = {
-  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', tyre: 'Tyre burst',
+  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
   wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead',
 };
 
 function nextCamera() {
   if (!game) return;
   settings.camera = game.rig.mode = (game.rig.mode + 1) % CAMERA_NAMES.length;
+  game.rig.look.recenter();
   hud?.showCamera(game.rig.mode);
   saveSettings(settings);
 }
@@ -244,6 +249,10 @@ function nextTime() {
   settings.time = order[(order.indexOf(game.time) + 1) % 3];
   game.setTime(settings.time);
   hud?.showTime(settings.time);
+  saveSettings(settings);
+}
+function showCondition(open: boolean) {
+  settings.condition = open;
   saveSettings(settings);
 }
 function switchUnits() {
@@ -267,6 +276,7 @@ function openModal(el: HTMLElement, tick?: () => void) {
 function pause() {
   if (state === 'paused') return resume();
   if (state !== 'driving') return;
+  lookPad.clear();
   state = 'paused';
   input.enabled = false;
   input.release();
@@ -317,6 +327,7 @@ input.onAction = (a) => {
   else if (a === 'camera') nextCamera();
   else if (a === 'time') nextTime();
   else if (a === 'units') switchUnits();
+  else if (a === 'condition') hud?.toggleCondition();
   else if (a === 'reset') repair();
 };
 document.addEventListener('visibilitychange', () => {
@@ -353,6 +364,7 @@ function frame(real: number) {
   const { session } = game;
   slow = state === 'busted' ? Math.max(0.12, slow - real * 1.6) : 1;
   const dt = real * slow;
+  if (input.lookTurn) game.rig.look.turn(input.lookTurn * 2.4 * real, 0);
   game.update(dt, real, input.update(real));
   for (const e of session.events) {
     if (e.type === 'impact') audio.crash(e.strength);
@@ -365,6 +377,7 @@ function frame(real: number) {
       audio.cue('heat');
       hud.flash(`Heat ${e.level}`, true, 2.4);
     } else {
+      lookPad.clear();
       state = 'busted';
       bustedAt = performance.now();
       input.enabled = false;

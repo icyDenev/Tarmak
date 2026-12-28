@@ -4,7 +4,9 @@ import type { InputManager } from '../input/input';
 import { CAMERA_NAMES } from '../engine/cameraRig';
 import { isTouch } from '../settings';
 import { clamp } from '../util';
+import type { CarDamage } from '../vehicles/damage';
 import type { CityMap } from '../world/osmLoader';
+import { ConditionView } from './conditionView';
 import { h, icon } from './dom';
 import { drawCityMap } from './mapDrawing';
 
@@ -15,6 +17,7 @@ export interface HudHooks {
   onTime: () => void;
   onUnits: () => void;
   onTow: () => void;
+  onCondition: (open: boolean) => void;
 }
 const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', night: 'Night, wet roads' };
 
@@ -36,13 +39,15 @@ export class Hud {
   private pads: HTMLElement;
   private left: HTMLElement;
   private wheel: HTMLElement;
+  private condition: ConditionView;
   private sheet: HTMLCanvasElement;
   private lastStreet = '';
   private streetTimer = 0;
   private noteTimer = 0;
   private wheelTurn = 0;
 
-  constructor(private map2: CityMap, city: CityConfig, private o: HudHooks, wanted: boolean) {
+  constructor(private map2: CityMap, city: CityConfig, private o: HudHooks, wanted: boolean, damage: CarDamage, open: boolean) {
+    this.condition = new ConditionView(damage, open, o.onCondition);
     this.sheet = drawCityMap(map2, 1600, { land: '#15181b', water: '#17456b', park: '#1d3324', building: '#22262a', casing: '#0c0e10', road: '#a9aaa3', walk: '#5d5a68', minWidth: 3 });
     this.pips = [1, 2, 3, 4, 5].map(() => h('i'));
     this.heat = h('div.heat', { hidden: !wanted, role: 'img', ariaLabel: 'Heat level 1' }, h('span', {}, 'Heat'), h('div', {}, ...this.pips), this.clock);
@@ -75,7 +80,7 @@ export class Hud {
       h('div.corner', {}, this.map, this.street),
       this.heat,
       h('div.tools', {}, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
-      this.note, this.tow,
+      this.condition.el, this.note, this.tow,
       h('button.speed', { type: 'button', ariaLabel: 'Switch speed units', onclick: o.onUnits }, this.speed, h('div', {}, this.unit, this.gear)),
       this.pads, this.busted);
   }
@@ -129,6 +134,11 @@ export class Hud {
     this.noteTimer = seconds;
   }
 
+  /** Open or close the list of the car's parts. */
+  toggleCondition() {
+    this.condition.el.click();
+  }
+
   /** Shown once the car can no longer drive. */
   offerTow(on: boolean) {
     this.tow.hidden = !on;
@@ -175,6 +185,7 @@ export class Hud {
     this.busted.setAttribute('aria-valuenow', String(Math.round(p * 100)));
     // The pulse quickens as the bar fills.
     this.busted.style.setProperty('--beat', `${(0.62 - clamp((p - 0.65) / 0.35, 0, 1) * 0.4).toFixed(2)}s`);
+    this.condition.update(dt, units);
     this.drawMap(s);
   }
 

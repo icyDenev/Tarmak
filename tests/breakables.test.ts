@@ -4,6 +4,7 @@ import { InstanceField, type Placement } from '../src/engine/instancing';
 import { Vehicle } from '../src/vehicles/physics';
 import { Breakables, POST_RULES } from '../src/world/breakables';
 import { CollisionWorld, type PostKind, speedToSnap } from '../src/world/collision';
+import { housePlan, pictureOf, shopOpen } from '../src/world/facade/interiors';
 import { hullPoints, LooseThings, RigidBody } from '../src/world/loose';
 import { cutTree, treeRule } from '../src/world/timber';
 
@@ -218,5 +219,51 @@ describe('building walls', () => {
     expect(w.holeAt(h.x, 10, 0, -1)).toBe(h);
     expect(w.holeAt(h.x + 3, 10, 0, -1)).toBeNull();
     expect(w.breach(16, 3, 10, 0, -1, 9)!.half).toBeLessThan(5);
+  });
+});
+
+describe('rooms behind broken walls', () => {
+  const shopfront = () => {
+    const w = new CollisionWorld(300);
+    w.tag = -2;
+    w.interior = { rooms: [pictureOf('cafe'), pictureOf('cafe'), pictureOf('clothes')], slide: 3.2 };
+    w.addSegment(9, 10, 0, 10);
+    w.tag = 0;
+    return w;
+  };
+  it('are the ones that stand at that place', () => {
+    const cafe = shopfront().breach(16, 6, 10, 0, -1, 1)!.room!;
+    expect(cafe.picture).toBe(pictureOf('cafe'));
+    // Three metres from the wall's start, in a room of two bays.
+    expect(cafe.left).toBeCloseTo(3);
+    expect(cafe.right).toBeCloseTo(3);
+    expect(cafe.at).toBeCloseTo(3.2 + (3 * 3.2) / 3);
+    expect(shopfront().breach(16, 1.5, 10, 0, -1, 1)!.room!.picture).toBe(pictureOf('clothes'));
+  });
+  it('stay on their wall when the hit comes from beyond its corner', () => {
+    for (const x of [-4, 13]) {
+      const h = shopfront().breach(16, x, 10.8, 0, -1, 1.2)!;
+      expect(h.z).toBeCloseTo(10);
+      expect(h.x - h.half).toBeGreaterThan(0);
+      expect(h.x + h.half).toBeLessThan(9);
+    }
+  });
+  it('do not open towards a car that is already indoors', () => {
+    expect(shopfront().breach(16, 5, 10, 0, 1, 1)).toBeNull();
+  });
+  it('suit the building', () => {
+    const wall = Array.from({ length: 9 }, () => 'groundWindow' as const);
+    const flat = housePlan('flats', [...wall, 'entryAlu', ...wall], 7);
+    expect(flat).toHaveLength(19);
+    expect(flat[9]).toBe(pictureOf('hall'));
+    expect(new Set(flat).size).toBeGreaterThan(2);
+    expect(flat.every((r) => r < 0)).toBe(true);
+    expect(new Set(housePlan('church', wall, 7))).toEqual(new Set([pictureOf('church')]));
+    expect(housePlan('garage', [], 1)).toEqual([pictureOf('workshop')]);
+  });
+  it('leave some shops closed at night', () => {
+    const open = Array.from({ length: 400 }, (_, i) => shopOpen(i)).filter(Boolean).length / 400;
+    expect(open).toBeGreaterThan(0.65);
+    expect(open).toBeLessThan(0.9);
   });
 });
