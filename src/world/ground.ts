@@ -66,10 +66,17 @@ const FLAG_STEPS = 8;
  * fraction of its distance towards the camera, which settles the depth test without moving it on screen.
  */
 const LIFT = 0.0004;
+/**
+ * The same again in pixels: far away, where one row of pixels spans metres of road, the GPU's own
+ * rounding of corners is larger than LIFT, and the pavement would flicker through the asphalt.
+ */
+const PIXEL_LIFT = 0.15;
 /** Drawing order of the surfaces, bottom first. */
 const RANK = { land: 0, green: 1, plaza: 2, path: 3, sidewalk: 4, corner: 5, asphalt: 6 } as const;
 /** For marks and shadows that lie on top of every surface. */
 export const GROUND_LIFT = (1 - LIFT * 9).toFixed(5);
+/** Polygon offset factor that goes with GROUND_LIFT. */
+export const GROUND_OFFSET = -PIXEL_LIFT * 9;
 /** Surfaces up to this rank stop where the water begins. */
 const DRY_RANK = 2;
 
@@ -291,6 +298,13 @@ function slice(p: Corner[], f: (v: Corner) => number): Corner[][] {
   return out;
 }
 
+/** Sort triangles by the rank of their surface. */
+function byRank(idx: number[], g: number[]): number[][] {
+  const out: number[][] = Object.values(RANK).map(() => []);
+  for (let i = 0; i < idx.length; i += 3) out[Math.floor(g[idx[i] * 4] / 8)].push(idx[i], idx[i + 1], idx[i + 2]);
+  return out;
+}
+
 /**
  * Every surface of a city's ground, draped over its terrain. The meshes share one set of corners
  * and one material; each covers a square of the city.
@@ -367,7 +381,8 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   const aG = new THREE.Float32BufferAttribute(b.g, 4);
   const aR = new THREE.Float32BufferAttribute(b.r, 4);
 
-  const mat = cityMaterial(new THREE.MeshStandardMaterial(), {
+  // The surfaces differ only in how far they are pulled forward, so they share one shader program.
+  const surface = (rank: number) => cityMaterial(new THREE.MeshStandardMaterial({ polygonOffset: rank > 0, polygonOffsetFactor: -PIXEL_LIFT * rank }), {
     key: `ground-${american}`,
     uniforms: {
       ...reflection.uniforms,
@@ -534,9 +549,11 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   });
   const group = new THREE.Group();
   group.name = 'ground';
-  const disposables: { dispose(): void }[] = [mat];
+  const mats = Object.values(RANK).map(surface);
+  const disposables: { dispose(): void }[] = [...mats];
   const v = new THREE.Vector3();
-  for (const [key, idx] of b.chunks) {
+  for (const [key, all] of b.chunks) for (const [rank, idx] of byRank(all, b.g).entries()) {
+    if (!idx.length) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', position);
     geo.setAttribute('normal', normal);
@@ -547,12 +564,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     for (const i of idx) box.expandByPoint(v.fromBufferAttribute(position, i));
     geo.boundingBox = box;
     geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, mats[rank]);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.frustumCulled = !key.startsWith('2000,');
-    // After buildings and cars, so that hidden road is never shaded.
-    mesh.renderOrder = 1;
+    // After buildings and cars, so that hidden road is never shaded. Top surfaces first, for the same reason.
+    mesh.renderOrder = 1 + (mats.length - rank) * 0.01;
     group.add(mesh);
     disposables.push(geo);
   }

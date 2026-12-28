@@ -157,7 +157,9 @@ export class Traffic {
     for (let i = cars.length - 1; i >= 0; i--) {
       const c = cars[i];
       const d = Math.hypot(c.x - player.x, c.z - player.z);
-      if (d > 320 || (c.crashed > 9 && d > 60) || (c.waiting > 25 && d > 90)) {
+      // Cars are cleared away behind the player's back.
+      const ahead = d < 170 && ((c.x - player.x) * hx + (c.z - player.z) * hz) / d > 0.2;
+      if (d > 320 || (!ahead && ((c.crashed > 9 && d > 60) || (c.waiting > 25 && d > 90)))) {
         cars.splice(i, 1);
         continue;
       }

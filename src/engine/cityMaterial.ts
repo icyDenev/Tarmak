@@ -124,6 +124,11 @@ const SNOW = (cover: string) => /* glsl */ `
   }`;
 const SNOW_LIES = 'smoothstep(0.35, 0.72, snowUp + (texture2D(uNoise, vCityPos.xz * 0.31 + vCityPos.y * 0.17).g - 0.5) * 0.7)';
 
+/** The shadow map covers a square round the car. Shadows fade out towards its border, which would otherwise sweep over the walls as the car turns. */
+const SHADOW_PARS = THREE.ShaderChunk.shadowmap_pars_fragment.replace('return mix( 1.0, shadow, shadowIntensity );', `
+  vec2 rim = abs(shadowCoord.xy - 0.5);
+  return mix(1.0, shadow, shadowIntensity * (1.0 - smoothstep(0.4, 0.49, max(rim.x, rim.y))));`);
+
 export interface PatchOptions {
   vertexPars?: string;
   /** Runs before the position is projected; may change `transformed`. */
@@ -162,6 +167,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
     if (o.beginNormal) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', o.beginNormal);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)
+      .replace('#include <shadowmap_pars_fragment>', SHADOW_PARS)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.roughness ?? ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)

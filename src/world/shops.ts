@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REACH_GLSL } from '../engine/instancing';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { Building, CityMap, Shop } from './osmLoader';
 import { pointInArea } from './osmLoader';
@@ -175,9 +176,9 @@ export function signMaterial(atlas: SignAtlas) {
   return cityMaterial(new THREE.MeshStandardMaterial({ roughness: 0.45 }), {
     key: 'shop-sign',
     uniforms: { uSigns: { value: atlas.texture } },
-    vertexPars: 'attribute vec4 iRect; attribute vec3 iBack; attribute vec3 iInk; varying vec3 vSign; varying vec3 vBack; varying vec3 vInk; varying vec2 vEdge;',
+    vertexPars: `attribute float iReach; ${REACH_GLSL} attribute vec4 iRect; attribute vec3 iBack; attribute vec3 iInk; varying vec3 vSign; varying vec3 vBack; varying vec3 vInk; varying vec2 vEdge;`,
     // Both faces read from left to right. A negative height marks a sign that has fallen and gone dark.
-    vertexMain: 'vSign = vec3(iRect.xy + vec2(uv.x, 1.0 - uv.y) * vec2(iRect.z, abs(iRect.w)), abs(normal.z) * (iRect.w < 0.0 ? 0.8 : 1.0)); vBack = iBack; vInk = iInk; vEdge = uv;',
+    vertexMain: 'vSign = vec3(iRect.xy + vec2(uv.x, 1.0 - uv.y) * vec2(iRect.z, abs(iRect.w)), abs(normal.z) * (iRect.w < 0.0 ? 0.8 : 1.0)); vBack = iBack; vInk = iInk; vEdge = uv; transformed *= reachFade();',
     fragmentPars: 'varying vec3 vSign; varying vec3 vBack; varying vec3 vInk; varying vec2 vEdge; uniform sampler2D uSigns; float ink;',
     color: 'ink = vSign.z > 0.5 ? smoothstep(0.25, 0.75, texture2D(uSigns, vSign.xy).r) : 0.0; diffuseColor.rgb = mix(vBack, vInk, ink);',
     // Letters are lit from behind at night and the panel glows a little.
