@@ -139,8 +139,8 @@ export class GarageUI {
     switch (tab) {
       case 'car':
         this.body.replaceChildren(
-          h('button.card.add', { type: 'button', onclick: () => this.bench.pick() }, h('strong', {}, icon('plus'), 'Add your own'), h('small', {}, 'GLB, FBX, OBJ or ZIP')),
-          ...[...OWN_CARS, ...CARS].map((c) => card(s.car === c.id, () => { s.car = c.id; this.o.onCar(); this.refreshCar(); }, h('strong', {}, c.name), h('small', {}, c.kind))));
+          ...[...OWN_CARS, ...CARS].map((c) => card(s.car === c.id, () => { s.car = c.id; this.o.onCar(); this.refreshCar(); }, h('strong', {}, c.name), h('small', {}, c.kind))),
+          h('button.card.add', { type: 'button', onclick: () => this.bench.pick() }, h('strong', {}, icon('plus'), 'Add your own'), h('small', {}, 'GLB, FBX, OBJ or ZIP')));
         break;
       case 'city':
         this.body.replaceChildren(...CITIES.map((c) => card(s.city === c.id, () => { s.city = c.id; this.o.onCity(); }, this.thumbs.get(c.id) ?? h('i.nothumb'), h('div', {}, h('strong', {}, c.name), h('small', {}, c.district)))));

@@ -41,7 +41,8 @@ export function workshop(o: WorkshopHooks) {
 
   const intro = () => {
     show();
-    page('Add your own car', 'Pick a GLB, FBX or OBJ file, or a ZIP with the model and its textures. It stays on this device: nothing is uploaded and nobody else sees it.',
+    page('Add your own car', 'Pick a GLB, FBX or OBJ file, or a ZIP with the model and its textures.',
+      h('p.hint', {}, 'Only add models you have the right to use. They stay on this device.'),
       h('div.row', {}, button('Choose a file', () => input.click(), true), button('Cancel', () => close())));
   };
 
