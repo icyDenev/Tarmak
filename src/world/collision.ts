@@ -161,6 +161,8 @@ export interface PostRule {
   /** Kilograms that have to be set moving when it does. */
   mass: number;
   radius: number;
+  /** Metres it stands tall, where a car could go over it. */
+  height?: number;
 }
 export interface BrokenPost {
   id: number;
@@ -285,7 +287,7 @@ export class CollisionWorld {
   readonly woken: number[] = [];
   private segGrid = new Map<number, number[]>();
   private postGrid = new Map<number, number[]>();
-  private stamp = new Map<number, number>();
+  private stamp: number[] = [];
   private tick = 0;
   /** Holes in walls, oldest replaced first. */
   readonly holes: Hole[] = [];
@@ -309,6 +311,7 @@ export class CollisionWorld {
     const id = this.segs.length / 4;
     this.segs.push(x0, z0, x1, z1);
     this.tags.push(this.tag);
+    this.stamp.push(0);
     this.interiors.push(this.tag < 0 ? this.interior : null);
     const len = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.max(1, Math.ceil(len / (CELL / 3)));
@@ -355,8 +358,8 @@ export class CollisionWorld {
       for (let cz = Math.floor((z - m) / CELL); cz <= Math.floor((z + m) / CELL); cz++) {
         const c = this.cell(cx, cz);
         for (const i of this.segGrid.get(c) ?? []) {
-          if (this.stamp.get(i) === this.tick) continue;
-          this.stamp.set(i, this.tick);
+          if (this.stamp[i] === this.tick) continue;
+          this.stamp[i] = this.tick;
           seg(i * 4);
         }
         if (post) for (const i of this.postGrid.get(c) ?? []) post(i * 3);

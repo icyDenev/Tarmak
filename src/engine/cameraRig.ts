@@ -8,6 +8,8 @@ import { LookAround } from './lookAround';
 
 export const CAMERA_NAMES = ['Chase', 'Hood', 'Bumper'];
 
+const TURN = new THREE.Quaternion(), EULER = new THREE.Euler();
+
 /** Chase, hood and bumper views, plus the slow orbit used when the player is busted. */
 export class CameraRig {
   mode = 0;
@@ -108,6 +110,12 @@ export class CameraRig {
       const rise = hill.x * Math.sin(this.heading) + hill.z * Math.cos(this.heading);
       this.face(this.heading, Math.atan2(rise * 40 - climb * f - v.heave - 1.2 - v.pitch * 20 * along, 40 - f) + look.pitch);
       cam.rotateZ(v.roll * -0.5 * along);
+      if (v.free) {
+        // Thrown about in a crash, the driver goes with the car.
+        cam.position.set(0, y, f).applyQuaternion(v.free.quaternion).add(v.free.position);
+        cam.position.y = Math.max(cam.position.y, groundAt(cam.position.x, cam.position.z) + 0.25);
+        cam.quaternion.copy(v.free.quaternion).multiply(TURN.setFromEuler(EULER.set(look.pitch, Math.PI + look.yaw, 0, 'YXZ')));
+      }
       fov = (portrait ? 78 : 64) + clamp(speed / 70, 0, 1) * 14;
     }
     const k = this.shake * 0.12 + clamp((speed - 45) / 60, 0, 1) * 0.008;

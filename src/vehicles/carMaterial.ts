@@ -242,7 +242,7 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
         // Paint flakes off along the creases: primer first, then bare metal, with scratches around.
         float grain = texture2D(uNoise, vObj.zy * 7.7 + vObj.x * 3.1).g * 0.45 + texture2D(uNoise, vObj.xz * 21.0 + vObj.y * 15.0).g * 0.55;
         float lost = vWear * 0.6 + grain - 0.55;
-        float scratch = step(0.86, texture2D(uNoise, vec2(vObj.y * 7.0 + vObj.x * 0.4, vObj.z * 0.22)).b + vWear * 0.28);
+        float scratch = step(0.86, texture2D(uNoise, vec2(vObj.y * 7.0 + vObj.x * 0.4, vObj.z * 0.22)).b + vWear * 0.28) * smoothstep(0.12, 0.45, vWear);
         float primer = smoothstep(0.44, 0.47, lost), bare = smoothstep(0.62, 0.66, lost);
         cc = mix(cc, vec3(0.2, 0.19, 0.18), max(primer, scratch * 0.6));
         cc = mix(cc, vec3(0.42, 0.41, 0.4), bare);

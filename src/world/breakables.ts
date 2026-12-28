@@ -8,10 +8,10 @@ import { BrokenTrees, SNAP_AT } from './timber';
 export const POST_RULES: Record<Exclude<PostKind, 'tree'>, PostRule> = {
   lamp: { strength: 145e3, mass: 110, radius: 0.13 },
   signal: { strength: 175e3, mass: 150, radius: 0.16 },
-  bollard: { strength: 105e3, mass: 22, radius: 0.09 },
-  hydrant: { strength: 80e3, mass: 70, radius: 0.16 },
-  bin: { strength: 3e3, mass: 24, radius: 0.27 },
-  bench: { strength: 11e3, mass: 48, radius: 0.35 },
+  bollard: { strength: 105e3, mass: 22, radius: 0.09, height: 0.94 },
+  hydrant: { strength: 80e3, mass: 70, radius: 0.16, height: 0.76 },
+  bin: { strength: 3e3, mass: 24, radius: 0.27, height: 1 },
+  bench: { strength: 11e3, mass: 48, radius: 0.35, height: 0.88 },
 };
 
 /** Half extents of the box that stands in for each prop once it is loose. */

@@ -5,7 +5,7 @@ import { type LooseThings, RigidBody } from '../world/loose';
 import { cyl, part } from '../world/propModels';
 import { cityMaterial } from './cityMaterial';
 
-export type ScrapKind = 'lamp' | 'taillamp' | 'trim' | 'metal' | 'brick' | 'masonry' | 'pane' | 'branch' | 'splinter';
+export type ScrapKind = 'trim' | 'metal' | 'brick' | 'masonry' | 'pane' | 'branch' | 'splinter';
 
 /** Dent a box so that no two sides stay parallel. */
 function rough(g: THREE.BufferGeometry, by: number, seed: number) {
@@ -49,12 +49,6 @@ function branch() {
 
 /** Geometry, how many are kept, mass in kg, air drag and friction. */
 const KINDS: Record<ScrapKind, { make: () => THREE.BufferGeometry; keep: number; mass: number; air: number; grip: number; bounce: number }> = {
-  // A headlight unit: black housing, bright reflector, clear lens and a stub of its loom.
-  lamp: {
-    make: () => mergeGeometries([part(rough(new THREE.BoxGeometry(0.34, 0.15, 0.2), 0.03, 3), '#0f1012'), part(new THREE.BoxGeometry(0.31, 0.12, 0.02).translate(0, 0, 0.1), '#c7d2d8', 0, 1), part(new THREE.SphereGeometry(0.045, 8, 6).translate(-0.06, 0, 0.11), '#e8f1f5', 0, 1), part(new THREE.SphereGeometry(0.045, 8, 6).translate(0.07, 0, 0.11), '#e8f1f5', 0, 1), part(new THREE.CylinderGeometry(0.008, 0.008, 0.22, 4).rotateX(1.2).translate(0.05, 0, -0.18), '#141414')]),
-    keep: 8, mass: 2.6, air: 0.02, grip: 0.45, bounce: 0.35,
-  },
-  taillamp: { make: () => mergeGeometries([part(rough(new THREE.BoxGeometry(0.3, 0.12, 0.1), 0.03, 4), '#101010'), part(new THREE.BoxGeometry(0.28, 0.1, 0.02).translate(0, 0, 0.055), '#7d0d0d', 0, 0.6)]), keep: 8, mass: 1.2, air: 0.03, grip: 0.45, bounce: 0.35 },
   trim: { make: () => part(rough(new THREE.BoxGeometry(0.5, 0.05, 0.16, 4, 1, 1), 0.06, 5), '#141518'), keep: 26, mass: 0.5, air: 0.09, grip: 0.4, bounce: 0.3 },
   metal: { make: () => mergeGeometries([part(rough(new THREE.BoxGeometry(0.24, 0.05, 0.1, 2, 1, 1), 0.05, 6), '#6d7175', 0, 1), part(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 6).rotateX(1.4).translate(0.06, 0.02, 0.06), '#4a4d50', 0, 1)]), keep: 16, mass: 1.6, air: 0.01, grip: 0.4, bounce: 0.35 },
   brick: { make: () => part(rough(new THREE.BoxGeometry(0.25, 0.075, 0.12), 0.02, 7), '#8a4632'), keep: 44, mass: 3.4, air: 0.004, grip: 0.75, bounce: 0.12 },

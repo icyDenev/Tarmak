@@ -6,6 +6,8 @@ import type { CarModel } from '../vehicles/carFormat';
 import { CrashSolver, type HitKind, type Impact } from '../vehicles/crash';
 import { CarDamage, type Fault } from '../vehicles/damage';
 import { STEP, Vehicle, type DriveInput } from '../vehicles/physics';
+import { SoftBody } from '../vehicles/softbody';
+import { SoftCrash } from '../vehicles/softcrash';
 import { bruise, type Bruises } from '../vehicles/bruises';
 import { Traffic, type TrafficCar } from '../vehicles/traffic';
 import type { City } from '../world/city';
@@ -38,6 +40,7 @@ export class Session {
   readonly player: Vehicle;
   readonly damage: CarDamage;
   private readonly crash: CrashSolver;
+  readonly soft: SoftCrash;
   readonly traffic: Traffic;
   readonly police: Police;
   readonly heat = new HeatMeter();
@@ -56,7 +59,8 @@ export class Session {
     this.damage = new CarDamage(model, car.body.length / 2, car.body.width / 2);
     this.player.top = car.body.height;
     this.player.bonnet = car.body.cowl.y;
-    this.crash = new CrashSolver(this.player, this.damage.crumple, city.world);
+    this.soft = new SoftCrash(this.player, new SoftBody(model, this.damage.crumple, car.mass), city.world, car.body.wheelRadius, (i) => this.damage.sunk(i), (i) => this.damage.wheels[i].gone);
+    this.crash = new CrashSolver(this.player, this.damage.crumple, city.world, this.soft);
     this.traffic = new Traffic(city, cfg, q.traffic);
     this.police = new Police(city);
     this.placePlayer();
@@ -86,6 +90,7 @@ export class Session {
 
   /** Put the car back on the nearest road, repaired, for a player who is wedged somewhere. */
   resetToRoad() {
+    this.soft.stop();
     this.damage.repair();
     this.player.handicap = this.damage.handling();
     const g = this.city.map.graph;
@@ -113,7 +118,9 @@ export class Session {
     player.road = this.grip;
     for (const u of police.units) u.car.road = this.grip;
     const stopped = this.busted.busted;
-    player.step(stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input, dt);
+    const pedals = stopped ? { steer: 0, throttle: 0, brake: player.speed > 0.4 ? 1 : 0, handbrake: true } : input;
+    // A crash moves the car itself.
+    if (!this.soft.active) player.step(pedals, dt);
     const wanted = this.mode === 'wanted';
     if (wanted && !stopped) {
       police.update(dt, player, HEAT_RULES[this.heat.level], this.view);
@@ -126,7 +133,7 @@ export class Session {
     traffic.update(dt, this.time, player, cops, wanted ? cops : [], this.view);
     for (const h of traffic.honks) this.events.push({ type: 'honk', ...h });
     traffic.honks.length = 0;
-    this.collide(dt, cops);
+    this.collide(dt, cops, pedals);
     this.meetLoose(dt, cops);
 
     if (wanted) {
@@ -145,16 +152,21 @@ export class Session {
     }
   }
 
-  private collide(dt: number, cops: Vehicle[]) {
-    const { player, city } = this;
+  private collide(dt: number, cops: Vehicle[], input: DriveInput) {
+    const { player, city, soft } = this;
     const cars = this.traffic.cars;
-    this.crash.step(dt, [...cops, ...cars]);
+    this.crash.step(dt, [...cops, ...cars], input);
     const { impact, jerk, breaches, struck } = this.crash;
     if (impact.strength > 1.2) {
       this.report(impact);
       this.damage.assess(impact.strength, jerk);
       player.handicap = this.damage.handling();
+    } else if (soft.active && soft.body.folding > 0.3) {
+      // Metal goes on folding for a while after the blow.
+      this.damage.assess(impact.strength, jerk);
+      player.handicap = this.damage.handling();
     }
+    this.damage.capsize(soft.overturned > 2);
     this.quiet = Math.max(0, this.quiet - dt);
     for (const hole of breaches) this.events.push({ type: 'breach', hole, speed: Math.hypot(...player.before) });
     if (this.damage.run(dt, player.throttle, player.speed)) player.handicap = this.damage.handling();
