@@ -1,11 +1,12 @@
-import { CARS, CITIES, carById, cityById, type CityId, type ModeId, type TimeId, type WeatherId } from '../config';
+import { CARS, CITIES, OWN_CARS, carById, cityById, type CityId, type ModeId, type TimeId, type WeatherId } from '../config';
 import { hasCity, loadCity } from '../world/osmLoader';
 import { h, icon } from './dom';
 import { drawCityMap } from './mapDrawing';
 import type { SettingsHooks } from './settingsPanel';
 import { settingsPanel } from './settingsPanel';
+import { workshop, type WorkshopHooks } from './workshop';
 
-export interface GarageHooks extends SettingsHooks {
+export interface GarageHooks extends SettingsHooks, Pick<WorkshopHooks, 'onPreview'> {
   onCar: () => void;
   onCity: () => void;
   onDrive: () => void;
@@ -38,10 +39,24 @@ export class GarageUI {
   private thumbs = new Map<CityId, HTMLCanvasElement>();
   private panel: ReturnType<typeof settingsPanel>;
   private offline: HTMLElement;
+  private bench: ReturnType<typeof workshop>;
 
   constructor(private o: GarageHooks) {
     this.panel = settingsPanel({ ...o, changed: (k) => { o.changed(k); this.refreshValues(); } });
     this.offline = h('p.offline', { hidden: true }, icon('check'), 'Ready for Offline Play');
+    this.bench = workshop({
+      onPreview: o.onPreview,
+      onOpen: () => this.el.classList.add('fitting'),
+      onDone: (id) => {
+        this.el.classList.remove('fitting');
+        if (id) o.settings.car = id;
+        // A car that was just taken apart may have been the chosen one.
+        else o.settings.car = carById(o.settings.car).id;
+        o.onCar();
+        this.refreshCar();
+        this.show('car');
+      },
+    });
     this.info = h('section.carinfo');
     this.body = h('div.options');
     const tab = (id: Tab, label: string) => {
@@ -54,6 +69,7 @@ export class GarageUI {
     this.el = h('main.garage', {},
       h('header', {}, h('h1', {}, 'Tarmak'), this.offline),
       this.info,
+      this.bench.el,
       h('div.sheet', {},
         h('nav.tabs', { role: 'tablist' }, tab('car', 'Car'), tab('city', 'City'), tab('time', 'Time'), tab('weather', 'Weather'), tab('mode', 'Mode'), tab('controls', 'Settings')),
         this.body,
@@ -72,6 +88,11 @@ export class GarageUI {
 
   setOffline() {
     this.offline.hidden = false;
+  }
+
+  /** Files dropped on the page. */
+  drop(files: File[]) {
+    void this.bench.open(files);
   }
 
   /** Draw the small street plans once the page is idle. */
@@ -117,7 +138,9 @@ export class GarageUI {
     this.el.dataset.tab = tab;
     switch (tab) {
       case 'car':
-        this.body.replaceChildren(...CARS.map((c) => card(s.car === c.id, () => { s.car = c.id; this.o.onCar(); this.refreshCar(); }, h('strong', {}, c.name), h('small', {}, c.kind))));
+        this.body.replaceChildren(
+          h('button.card.add', { type: 'button', onclick: () => this.bench.pick() }, h('strong', {}, icon('plus'), 'Add your own'), h('small', {}, 'GLB, FBX, OBJ or ZIP')),
+          ...[...OWN_CARS, ...CARS].map((c) => card(s.car === c.id, () => { s.car = c.id; this.o.onCar(); this.refreshCar(); }, h('strong', {}, c.name), h('small', {}, c.kind))));
         break;
       case 'city':
         this.body.replaceChildren(...CITIES.map((c) => card(s.city === c.id, () => { s.city = c.id; this.o.onCity(); }, this.thumbs.get(c.id) ?? h('i.nothumb'), h('div', {}, h('strong', {}, c.name), h('small', {}, c.district)))));
@@ -144,6 +167,7 @@ export class GarageUI {
     const c = carById(s.car);
     const color = s.colors[c.id] ?? c.colors[0];
     const bar = (label: string, value: string, f: number) => h('div.stat', {}, h('span', {}, label), h('b', {}, value), h('i', {}, h('u', { style: { width: `${Math.round(f * 100)}%` } })));
+    const mine = !!c.load;
     this.info.replaceChildren(
       h('h2', {}, c.name), h('p', {}, c.blurb),
       h('div.stats', {},
@@ -152,6 +176,10 @@ export class GarageUI {
         bar('Grip', `${c.grip.toFixed(2)} g`, c.grip / 1.36),
         bar('Mass', `${c.mass} kg`, c.mass / 2240)),
       h('div.paints', { role: 'radiogroup', ariaLabel: 'Paint colour' }, ...c.colors.map((k, i) => h('button', { type: 'button', role: 'radio', 'aria-checked': k === color, ariaLabel: `Paint ${i + 1}`, style: { background: k }, onclick: () => { s.colors[c.id] = k; this.o.onCar(); this.refreshCar(); } }))),
+      ...(mine ? [
+        h('div.row', {}, h('button.small', { type: 'button', onclick: () => void this.bench.adjust(c.id) }, 'Adjust'), h('button.small', { type: 'button', onclick: () => this.bench.remove(c.id, c.name) }, 'Remove')),
+        ...(c.credit ? [h('p.credit', {}, `Model by ${c.credit.author}${c.credit.licence ? `, ${c.credit.licence}` : ''}`)] : []),
+      ] : []),
     );
   }
 }

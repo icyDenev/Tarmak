@@ -6,13 +6,9 @@ import nordaUrl from './models/norda.glb?url';
 import pipUrl from './models/pip.glb?url';
 import trafficUrl from './models/traffic.glb?url';
 import ventoUrl from './models/vento.glb?url';
+import { PARTS, ZONES, type PartId, type ZoneId } from './surfaces';
 
-/** Panels that can come off. Keep these lists in step with scripts/cars/carlib.py. */
-export const PARTS = ['body', 'hood', 'bumperF', 'fenderFL', 'fenderFR', 'doorL', 'doorR', 'quarterL', 'quarterR', 'hatch', 'bumperR', 'mirrorL', 'mirrorR', 'roof'] as const;
-export type PartId = (typeof PARTS)[number];
-/** Panes and lamps that can break. */
-export const ZONES = ['none', 'windshield', 'winL', 'winR', 'sideL', 'sideR', 'rear', 'headL', 'headR', 'tailL', 'tailR', 'screen'] as const;
-export type ZoneId = (typeof ZONES)[number];
+export { PARTS, ZONES, type PartId, type ZoneId };
 
 export interface PartBox {
   center: THREE.Vector3;
@@ -35,6 +31,10 @@ export interface CarModel {
   headlights: THREE.Vector3[];
   parts: PartBox[];
   zones: PartBox[];
+  /** Pictures on a player's own car, one per layer. */
+  skin?: THREE.DataArrayTexture;
+  /** Size of each wheel compared with `wheel`, where they differ. */
+  wheelScale?: THREE.Vector3[];
 }
 
 function boxes(geos: THREE.BufferGeometry[], channel: 'x' | 'z', count: number): PartBox[] {
@@ -53,13 +53,14 @@ function boxes(geos: THREE.BufferGeometry[], channel: 'x' | 'z', count: number):
   return lo.map((a, i) => (a.x > hi[i].x ? { center: new THREE.Vector3(), half: new THREE.Vector3() } : { center: a.clone().add(hi[i]).multiplyScalar(0.5), half: hi[i].clone().sub(a).multiplyScalar(0.5) }));
 }
 
-function finish(m: Omit<CarModel, 'parts' | 'zones' | 'headlights'>): CarModel {
+/** `lamps` says where the light comes from on a car without lamps of its own. */
+export function finish(m: Omit<CarModel, 'parts' | 'zones' | 'headlights'>, lamps?: THREE.Vector3[]): CarModel {
   const zones = boxes([m.body, m.glass], 'z', ZONES.length);
   const lamp = (id: ZoneId) => {
     const b = zones[ZONES.indexOf(id)];
     return new THREE.Vector3(b.center.x, b.center.y, b.center.z + b.half.z);
   };
-  return { ...m, zones, parts: boxes([m.body, m.glass], 'x', PARTS.length), headlights: [lamp('headL'), lamp('headR')] };
+  return { ...m, zones, parts: boxes([m.body, m.glass], 'x', PARTS.length), headlights: lamps ?? [lamp('headL'), lamp('headR')] };
 }
 
 // ---- modelled cars ------------------------------------------------------------------------------
@@ -104,11 +105,16 @@ export function modelFromScene(scene: THREE.Object3D): CarModel {
 const FILES: Record<string, string> = { norda: nordaUrl, bulwark: bulwarkUrl, vento: ventoUrl, pip: pipUrl, massif: massifUrl };
 const cache = new Map<string, Promise<CarModel>>();
 
+/** Forget a model, because its car was changed or thrown away. */
+export function dropCarModel(id: string) {
+  cache.delete(id);
+}
+
 /** Models are kept for the whole visit; players and the garage copy what they change. */
 export function getCarModel(cfg: CarConfig): Promise<CarModel> {
   let m = cache.get(cfg.id);
   if (!m) {
-    m = openGlb(FILES[cfg.id]).then(modelFromScene);
+    m = cfg.load ? cfg.load() : openGlb(FILES[cfg.id]).then(modelFromScene);
     m.catch(() => cache.delete(cfg.id));
     cache.set(cfg.id, m);
   }
