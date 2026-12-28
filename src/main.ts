@@ -327,6 +327,7 @@ function frame(real: number) {
   if (!game || !hud || state === 'loading') return;
   if (state === 'paused') {
     modal?.tick?.();
+    if (pipeline.stale) game.render(0);
     return;
   }
   const { session } = game;

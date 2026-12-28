@@ -191,8 +191,10 @@ export function buildingMaterial(tex: SurfaceSet, interiors: boolean): THREE.Mes
           vec3 vd = normalize(vCityPos - cameraPosition);
           vec3 wt = vec3(wn.z, 0.0, -wn.x);
           vec3 rd = vec3(dot(vd, wt), vd.y, max(-dot(vd, wn), 0.02));
+          // Keep level rays off zero without changing their side; the wrong side gives a blinding streak at eye height.
+          rd.xy = mix(vec2(-1.0), vec2(1.0), step(0.0, rd.xy)) * max(abs(rd.xy), 0.001);
           vec2 st = fract(cellUv);
-          vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / (abs(rd.x) < 0.001 ? 0.001 : rd.x), ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / (abs(rd.y) < 0.001 ? 0.001 : rd.y), 4.5 / rd.z);
+          vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / rd.x, ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / rd.y, 4.5 / rd.z);
           float t = min(lim.x, min(lim.y, lim.z));
           float depth = t * rd.z / 4.5;
           room = t == lim.y ? (rd.y > 0.0 ? 1.5 : 0.35) : t == lim.x ? 0.62 : 0.85;

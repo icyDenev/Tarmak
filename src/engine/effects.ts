@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { groundAt } from '../world/terrain';
-import { GROUND_LIFT } from '../world/ground';
+import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { makeSoftDot } from '../world/textures';
 import { cityUniforms, HAZE_GLSL } from './cityMaterial';
 import type { Vehicle } from '../vehicles/physics';
@@ -23,7 +23,7 @@ export class TyreMarks {
     for (let i = 0; i < MARKS; i++) idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3);
     g.setIndex(idx);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: GROUND_OFFSET, polygonOffsetUnits: -4,
       vertexShader: `attribute float aA; varying float vA; void main() { vA = aA; vec4 v = modelViewMatrix * vec4(position, 1.0); v.xyz *= ${GROUND_LIFT}; gl_Position = projectionMatrix * v; }`,
       fragmentShader: 'varying float vA; void main() { gl_FragColor = vec4(vec3(0.006), vA); }',
     }));

@@ -202,7 +202,9 @@ export class Game {
     city.parked.forEach((p) => {
       if (p.gone) return;
       const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
-      if (dx * dx + dz * dz < 150 * 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0);
+      const d = Math.hypot(dx, dz);
+      // Far cars grow into place, so that none pops up.
+      if (d < 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0, 0, 0, undefined, Math.min(1, (150 - d) / 20));
     });
     for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
     for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
@@ -218,11 +220,14 @@ export class Game {
     // The sun follows the car; snapping to texels keeps shadow edges still.
     const range = 95;
     const texel = (range * 2) / Math.max(1, this.shadowSize);
-    const sx = Math.round((v.x + Math.sin(v.yaw) * 45) / texel) * texel, sz = Math.round((v.z + Math.cos(v.yaw) * 45) / texel) * texel;
-    // Heights snap as well, in steps coarse enough not to shimmer.
-    const sy = Math.round(groundAt(v.x, v.z) / 4) * 4;
-    this.sun.target.position.set(sx, sy, sz);
-    this.sun.position.set(sx, sy, sz).addScaledVector(cityUniforms.uSunDir.value, 420);
+    // The steps run along the shadow map's own axes, as seen from the sun.
+    const sunDir = cityUniforms.uSunDir.value;
+    const right = this.v.set(0, 1, 0).cross(sunDir).normalize();
+    const up = this.d.crossVectors(sunDir, right);
+    const at = this.sun.target.position.set(v.x + Math.sin(v.yaw) * 45, groundAt(v.x, v.z), v.z + Math.cos(v.yaw) * 45);
+    const [r, u] = [at.dot(right), at.dot(up)];
+    at.addScaledVector(right, Math.round(r / texel) * texel - r).addScaledVector(up, Math.round(u / texel) * texel - u);
+    this.sun.position.copy(at).addScaledVector(sunDir, 420);
     const sc = this.sun.shadow.camera;
     if (sc.right !== range) {
       sc.left = sc.bottom = -range;
