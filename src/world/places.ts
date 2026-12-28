@@ -33,6 +33,9 @@ const GATE_SQUARE: Spot = [298, 14];
 
 const ALLEY = [309, 26, 322, 36, 335, 45.5, 352, 57, 372, 71];
 
+/** The paved ground before the department store, which the map leaves blank. */
+const STORE_SQUARE = [-437, 96, -454, 89, -402, 74, -387, 90, -371, 89, -354, 87, -343, 86, -329, 107, -340, 113, -366, 111, -371, 121, -390, 129];
+
 /** Open squares, where no trees or lamps are made up. */
 const OPEN: [x: number, z: number, r: number][] = [[298, 14, 27]];
 export const isOpen = (id: CityId, x: number, z: number) => id === 'varna' && OPEN.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
@@ -44,12 +47,13 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
 };
 
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
-export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details'>, id: CityId) {
+export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas'>, id: CityId) {
   if (id !== 'varna') return;
   const hotel = map.details.shops.find((s) => s.trade === 'hotel' && Math.hypot(s.x - 116, s.z + 94) < 40);
   if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: 'ХОТЕЛ ЧЕРНО МОРЦЕ', back: '#23303f', letters: '#f0d58a' });
   // The broad way behind the gate, which the map draws as a footpath.
   if (!map.details.paths.some((p) => p.pts === ALLEY)) map.details.paths.push({ pts: ALLEY, width: 17, steps: false });
+  if (!map.plazas.some((p) => p.rings[0] === STORE_SQUARE)) map.plazas.push({ rings: [STORE_SQUARE] });
   const walls = COLONNADES.map((c) => c[2]);
   map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)));
 }
@@ -78,11 +82,11 @@ export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beache
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
     const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && pointInArea(x, z, b));
-    const base = at(130, -90), tower = at(95, -110), hall = at(297, -60), stores = [at(-110, 88), at(-125, 88)];
+    const base = at(130, -90), tower = at(95, -110), hall = at(297, -60), store = at(-405, 122);
     if (base) hotelBase(base, out, world);
     if (tower) hotelCrown(tower, out);
     if (hall) festivalHall(hall, out);
-    for (const b of stores) if (b) storeFront(b, out);
+    if (store) storeFront(store, out);
     flowerBed(out, world);
     fisherman(out, world);
     beach(map, out);
@@ -289,25 +293,29 @@ function festivalHall(b: Building, out: Places) {
   out.parts.push(part(roof.scale(rx + lean - 0.4, 2.6, rz + lean - 0.4).translate(cx, b.y + high - 0.2, cz), '#8a9a86'));
 }
 
-/** Department store of the 1970s: a grey wall of raised concrete tiles with a strip of small red-framed windows. */
+/** Department store of the 1970s: round concrete tiles above a dark band, with a strip of small red-framed windows. */
 function storeFront(b: Building, out: Places) {
-  const top = b.y + b.height, from = b.y + 5.2;
+  const top = b.y + b.height, from = b.y + 6.4;
   for (const { len, put } of fronts(b, out, 5)) {
-    put(box(len + 0.2, 0.55, 0.5, 0, from - 0.3, 0.3), '#b5302a');
-    put(box(len + 0.3, 0.35, 0.7, 0, top + 0.1, 0.2), '#8d8d8a');
-    const nx = Math.round(len / 1.5), ny = Math.round((top - from) / 1.05);
+    put(box(len + 0.4, 0.4, 0.7, 0, b.y + 4.35, 0.35), '#c22f28');
+    put(box(len + 0.2, 1.7, 0.3, 0, b.y + 5.45, 0.16), '#2b2a29');
+    put(box(len + 0.3, 0.3, 0.6, 0, top + 0.1, 0.2), '#55585a');
+    const nx = Math.round(len / 1.05), ny = 6;
     const w = len / nx, h = (top - from) / ny;
+    // Swirls of raised concrete on the dark band.
+    for (let i = 1; i < nx; i += 3) put(new THREE.TorusGeometry(0.5, 0.09, 4, 12, 4.7).rotateZ(i * 1.3).translate((i + 0.5) * w - len / 2, b.y + 5.45, 0.33), '#383634');
+    const strip = (i: number) => i >= nx * 0.18 && i < nx * 0.94 && len > 9;
     for (let i = 0; i < nx; i++)
       for (let k = 0; k < ny; k++) {
         const x = (i + 0.5) * w - len / 2, y = from + (k + 0.5) * h;
-        if (k === ny - 2 && i > 0 && i < nx - 1) {
-          put(box(w * 0.86, h * 1.02, 0.3, x, y, 0.2), '#b5302a');
-          put(box(w * 0.58, h * 0.74, 0.1, x, y, 0.34), '#1f2325', 0, 2);
+        if (k === ny - 2 && strip(i)) {
+          put(box(w * 0.92, h * 1.25, 0.34, x, y, 0.2), '#c22f28');
+          put(box(w * 0.62, h * 0.95, 0.06, x, y, 0.4), '#1f2325', 0, 2);
           continue;
         }
-        const tile = new THREE.CylinderGeometry(0.5, 0.72, 0.2, 6).rotateX(Math.PI / 2).toNonIndexed();
+        const tile = new THREE.CylinderGeometry(0.62, 0.95, 0.24, 8).rotateX(Math.PI / 2).toNonIndexed();
         tile.computeVertexNormals();
-        put(tile.scale(w * 0.72, h * 0.68, 1).translate(x, y, 0.16), (i + k) % 2 ? '#a9aaa8' : '#b5b6b3');
+        put(tile.scale(w * 0.52, h * 0.52, 1).translate(x, y, 0.18), (i + k) % 2 ? '#c3c6c7' : '#cfd1d1');
       }
   }
 }
