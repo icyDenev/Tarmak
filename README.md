@@ -39,6 +39,14 @@ On a phone, drag any free part of the screen to look around, pinch to move the c
 - `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
 - `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
 
+### Tyre smoke
+
+The smoke is a gas that the graphics chip moves through cells of air. Around the rear wheels these are 3.5 cm wide; two bigger boxes with cells of 14 and 56 cm take over what drifts away. Tyres and cars drag the air along, hot smoke rises, and clouds shade themselves and glow in lamps. When nothing smokes, none of it runs.
+
+- `src/vehicles/tyreHeat.ts`: how sliding warms a tyre until it smokes. `src/engine/smokeGrid.ts`: the boxes. `src/engine/tyreSmoke.ts` and `smokeShaders.ts`: moving, lighting and drawing the smoke.
+- The size of the boxes and the work per step for each quality are in `QUALITY` in `src/config.ts`. At Medium and Low the smoke still has 3.5 cm cells near the car, but the air there moves in 7 cm cells. If the frame rate drops below 42 while there is smoke, it takes fewer and simpler steps.
+- Smoke does not stop at walls; it drifts into them. Phones that cannot draw to half-float pictures get simple puffs instead.
+
 ### Your own car models
 
 **Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
@@ -92,6 +100,15 @@ Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://ww
 
 Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
 
+## Camera effects
+
+Depth of field, motion blur and film grain, in `src/engine/lens.ts`. They can be switched off together under Settings, Graphics.
+
+- Blur along the streak and over the lens is gathered in one pass at half resolution and laid over the sharp picture in the last pass. Streaks follow a shutter time (`SHUTTER`), so they are the same length at any frame rate.
+- Streaks come from the depth of each point and the way the camera moved. Whatever moves by itself needs a box, passed to `LensPass.mover` every frame, or it is blurred as if it stood still. The player's car, traffic and police have one.
+- Under way only the far distance is soft. When the car stops, the focus closes in on it, less so while police are about.
+- Low quality has grain only. When the frame rate drops, the blur goes before the resolution does.
+
 ## Crash damage
 
 Gentle knocks dent the bodywork where they land. From about 9 km/h into something solid, the player's car becomes a soft body until it is back on its wheels and calm: 336 weighted points joined by 2270 struts that spring back a little and then bend for good, worked out 960 times a second. Those sums are written in C (`scripts/crash/crash.c`) and compiled to WebAssembly, four struts at a time; `src/vehicles/softbody.ts` sets them up. Walls, posts, trees, other cars and the road push on those points, and four springs with tyres carry them (`src/vehicles/softcrash.ts`), so the car can fold in any direction, spin, climb and roll over. Only the player's car does this; traffic and police cars dent. After a change to `crash.c`, run `npm run crash:build` (needs clang and lld 16 or newer) and commit the new `src/vehicles/crashCode.ts`; a test fails if you forget.
@@ -105,7 +122,18 @@ Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and 
 Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
 
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
+- The sun has four shadow maps in one, from about 2 cm per texel by the car to 23 cm at the edge (`src/engine/sunShadow.ts`). The two far ones are drawn in turn. Things that move their vertices in a shader need a depth material with the same movement (`movedDepth`).
+- Ambient occlusion (`src/engine/occlusion.ts`) works at half the resolution. City materials write into alpha how much of their light it must leave alone, so it never dims sunlight, lamps or haze. Medium and High have both effects; Low has neither.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
+
+## Reflections on the car
+
+Paint, glass and chrome on the player's car mirror what is really around it: trees, houses, street lamps, police lights, other cars, the road and the sky. Phones have no ray tracing hardware that a web page can use, so the rays run in the car's own shader, through a simplified city.
+
+- `src/engine/rayField.ts` keeps a map of the 380 m around the car. Every point knows how far it is to the next wall, tree crown and lamp, so a ray can jump over empty space. The map is worked out in small pieces as the car moves, and again where a tree or lamp falls.
+- `src/engine/rays.ts` follows the rays. Trees are leafy balls on trunks, houses have their real outline, height and colour with a simple pattern of windows, cars are boxes. Shop signs, balconies, people and shadows do not show in the paint.
+- On High and Medium every pixel of smooth paint sends its own ray. Tight curves, rough metal and the Low setting use a small panorama, drawn from the car with the same rays in every frame. `rays` and `panorama` in `QUALITY` set how much is spent.
+- If trees change shape in `propModels.ts`, change `CROWNS` in `rayField.ts` too.
 
 ## Surfaces
 

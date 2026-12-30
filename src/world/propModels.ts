@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { cityMaterial } from '../engine/cityMaterial';
 import { BREACH_GLSL, breachUniforms } from '../engine/breach';
 import { REACH_GLSL } from '../engine/instancing';
+import { movedDepth } from '../engine/sunShadow';
 import { makeRng } from '../util';
 
 /** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it. */
@@ -225,15 +226,20 @@ function leafTexture(): THREE.CanvasTexture {
   t.anisotropy = 4;
   return t;
 }
+/** GLSL that gives a tree the shape it has at this moment, for the tree and for its shadow. */
+const GROWTH = /* glsl */ `
+        // Trunk thickness of this one tree; higher up it blends into the branches.
+        if (length(position.xz) < 0.45) transformed.xz *= mix(iState, 1.0, smoothstep(1.8, 4.5, position.y));
+        float sway = sin(uTimeV * 1.3 + instanceMatrix[3].x * 0.7 + position.y) * 0.012 * max(position.y - 2.0, 0.0);
+        transformed.xz += sway;`;
+
+/** Its shadow is thrown by `userData.depth`, which every mesh made of it needs as `customDepthMaterial`. */
 export function makeLeafMaterial(): THREE.MeshStandardMaterial {
   const mat = cityMaterial(new THREE.MeshStandardMaterial({ map: leafTexture(), vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.85 }), {
     key: 'leaf',
     vertexMain: /* glsl */ `
       #ifdef USE_INSTANCING
-        // Trunk thickness of this one tree; higher up it blends into the branches.
-        if (length(position.xz) < 0.45) transformed.xz *= mix(iState, 1.0, smoothstep(1.8, 4.5, position.y));
-        float sway = sin(uTimeV * 1.3 + instanceMatrix[3].x * 0.7 + position.y) * 0.012 * max(position.y - 2.0, 0.0);
-        transformed.xz += sway;
+        ${GROWTH}
         transformed *= reachFade();
       #endif`,
     vertexPars: `uniform float uTimeV; attribute float iReach, iState; ${REACH_GLSL}`,
@@ -253,6 +259,9 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
       }
       #endif`,
   });
+  const depth = movedDepth({ key: 'leaf', uniforms: leafTime, pars: 'uniform float uTimeV; attribute float iState;', main: `#ifdef USE_INSTANCING\n${GROWTH}\n#endif` }, { map: mat.map, alphaTest: mat.alphaTest, side: THREE.DoubleSide });
+  mat.userData.depth = depth;
+  mat.addEventListener('dispose', () => depth.dispose());
   return mat;
 }
 export const leafTime = { uTimeV: { value: 0 } };

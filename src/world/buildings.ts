@@ -16,7 +16,7 @@ import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
-const CHUNK = 250;
+const CHUNK = 125;
 
 class ChunkBuilder {
   /** Height added to everything: the ground floor of the building being added. */
@@ -196,6 +196,8 @@ function spareNames(map: CityMap): Shop[] {
 const HEADROOM = 2.3;
 /** Styles whose doors have no roof of their own. */
 const NO_CANOPY = new Set<string>(['nyTenement', 'nyBrownstone', 'nyLoft', 'nyPrewar', 'nyGarage']);
+/** Styles that a car mirrors as a wall of glass. */
+const GLAZED = new Set<string>(['glass', 'nyGlass']);
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
 
@@ -257,6 +259,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
   const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, style.tints ?? city.wallTints)));
   const seed = Math.floor(own() * 64);
+  b.tint = tint;
+  b.glazed = GLAZED.has(id);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
   const roofColor = new THREE.Color(seen?.roof ?? pick(own, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';

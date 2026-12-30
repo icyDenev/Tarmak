@@ -73,7 +73,7 @@ export class TyreMarks {
 }
 
 const PUFFS = 90;
-/** Tyre smoke on dry roads, sparks and dust from hard impacts. */
+/** Sparks and dust from hard impacts, and simple tyre smoke for phones that cannot run the real one (tyreSmoke.ts). */
 export class Particles {
   readonly points: THREE.Points;
   private pos = new Float32Array(PUFFS * 3);

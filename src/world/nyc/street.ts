@@ -57,10 +57,10 @@ const models: Record<StreetProp, () => THREE.BufferGeometry> = {
 };
 /** Reach in metres, copies drawn at most, how it breaks, and whether it throws a shadow. */
 export const NYC_PROPS: Record<StreetProp, { model: () => THREE.BufferGeometry; reach: number; cap: number; breaks?: Exclude<PostKind, 'tree'>; shadow: boolean }> = {
-  newsboxes: { model: models.newsboxes, reach: 95, cap: 50, breaks: 'bin', shadow: false },
+  newsboxes: { model: models.newsboxes, reach: 95, cap: 50, breaks: 'bin', shadow: true },
   cart: { model: models.cart, reach: 130, cap: 24, breaks: 'bench', shadow: true },
   steam: { model: models.steam, reach: 200, cap: 20, breaks: 'bin', shadow: true },
-  mailbox: { model: models.mailbox, reach: 95, cap: 30, breaks: 'bench', shadow: false },
+  mailbox: { model: models.mailbox, reach: 95, cap: 30, breaks: 'bench', shadow: true },
   shed: { model: models.shed, reach: 180, cap: 160, breaks: 'bin', shadow: true },
   subway: { model: models.subway, reach: 150, cap: 12, shadow: true },
   flag: { model: models.flag, reach: 220, cap: 60, breaks: 'bollard', shadow: true },

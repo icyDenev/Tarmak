@@ -47,7 +47,7 @@ describe('leaving out what cannot be seen', () => {
     const v = new View();
     // The sun is behind the camera and low.
     const sun = new THREE.Vector3(0, 0.3, -1).normalize();
-    v.update(camera(), null, { target: new THREE.Vector3(100, 0, -5), sun, range: 95 });
+    v.update(camera(), null, { sun, cascades: [{ target: new THREE.Vector3(100, 0, -5), range: 95, split: 90, texel: 0.1 }] });
     expect(see(v, -25, 0, 4, false, true)).toBe(CASTS);
     expect(see(v, -25, 0, 4, false, false)).toBe(0);
     expect(see(v, 50, 0, 4, false, true)).toBe(SEEN | CASTS);

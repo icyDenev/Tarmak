@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import { makeFlakeNormal } from '../world/textures';
+import { carRayUniforms, RAY_MIRROR_GLSL, rayLights } from '../engine/rays';
 import { SURF } from './carBuilder';
 import { PARTS, ZONES } from './carFormat';
 import { CRUMPLE_GLSL, gridTexture } from './crumple';
@@ -175,12 +176,14 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
   const own = !!skin;
   return cityMaterial(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 }), {
     key: own ? 'car-own' : 'car-solid',
-    uniforms: { ...u, uFlakes: { value: flakes }, ...(own && { uSkin: { value: skin } }) },
+    surroundings: rayLights(),
+    uniforms: { ...carRayUniforms, ...u, uFlakes: { value: flakes }, ...(own && { uSkin: { value: skin } }) },
     vertexPars: `${VERT_PARS} ${own ? OWN_VERT : ''} varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
     vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vWear = bent.w; vSurf = ivec2(aInfo.yz + 0.5); ${own ? 'vTint = aTint; vFinish = aFinish; vSkinUv = aUv;' : ''} ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
+      ${RAY_MIRROR_GLSL}
       ${own ? OWN_FRAG : ''}
       varying float vWear;
       uniform sampler2D uFlakes;
@@ -311,12 +314,14 @@ const LENS_LIGHT = /* glsl */ `
 export function makeGlassMaterial(u: CarUniforms, own = false): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ color: '#04070a', roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, envMapIntensity: 1.5 }), {
     key: own ? 'car-own-glass' : 'car-glass',
-    uniforms: u,
+    surroundings: rayLights(),
+    uniforms: { ...carRayUniforms, ...u },
     vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
     vertexMain: `vObj = position; vCarN = normal; vAo = aInfo.w / 255.0; vSurf = ivec2(aInfo.yz + 0.5); ${MOVED}`,
     fragmentPars: /* glsl */ `
       ${FRAG_PARS}
+      ${RAY_MIRROR_GLSL}
       uniform vec2 uLamps;
       float gWeb, gWet;
       // Cracks run out from the blow and are joined by rings.
