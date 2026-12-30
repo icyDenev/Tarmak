@@ -196,9 +196,6 @@ float groundHeight(vec2 p) {
 }
 /** Height of the ground, or of the bridge or tunnel floor that the player is on, for things right around the car. */
 float floorHeight(vec2 p) { return uDeck > -999.0 ? uDeck : groundHeight(p); }
-/** Height above the ground, or above the bridge that the player is on. */
-float aboveGround(vec3 p) {
-  float h = p.y - groundHeight(p.xz);
-  return uDeck > -999.0 ? min(h, abs(p.y - uDeck)) : h;
-}
+/** Height above the ground, or above the bridge that the player is on, of something at height y that is "land" above the ground. */
+float aboveGround(float land, float y) { return uDeck > -999.0 ? min(land, abs(y - uDeck)) : land; }
 `;

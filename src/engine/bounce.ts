@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { CityId, TimeId } from '../config';
-import { LEVEL_GLSL, readProbes, spreadProbes } from './lightProbes';
+import { BounceField } from './bounceField';
+import { FIELD_BLOCKS } from './bounceTiles';
+import { LEVEL_GLSL, readField, readProbes, spreadProbes } from './lightProbes';
 
 /**
  * Bounced light: how much of the sky a place sees, and what sunlit walls, streets and lamp-lit ground throw
@@ -15,8 +17,10 @@ export const bounceUniforms = {
    * One texture and not several, because phones allow only 16 in a shader and the ground needs most of them.
    */
   uBounce: { value: null as THREE.Data3DTexture | null },
-  /** Half the side of the district, levels of probes, blocks in the texture, and the block of the sun that shines. */
+  /** Half the side of the square that the texture covers, levels of probes, blocks in the texture, and the block of the sun that shines. */
   uBounceSize: { value: new THREE.Vector4(1000, 5, 5, 1) },
+  /** Middle of the square where the light is used, and how far it reaches to each side. */
+  uBounceAt: { value: new THREE.Vector3(0, 0, 1000) },
   /** What a stored brightness of 1 stands for: sky, sun, lamps. */
   uBounceScale: { value: new THREE.Vector3(1, 1, 1) },
   /** The sky's mean colour as seen by the ground, and by a wall. */
@@ -33,10 +37,10 @@ precision highp sampler3D;
 uniform float uBounceOn;
 uniform sampler3D uBounce;
 uniform vec4 uBounceSize;
-uniform vec3 uBounceScale, uSkyUp, uSkySide, uBounceSunLight, uBounceLampLight;
+uniform vec3 uBounceAt, uBounceScale, uSkyUp, uSkySide, uBounceSunLight, uBounceLampLight;
 vec4 bounceSky, bounceSun, bounceWay;
 /** How far the probes count here: all the way inside their square, not at all beyond it. */
-float bounceShare(vec3 p) { return uBounceOn * smoothstep(0.0, 80.0, uBounceSize.x - max(abs(p.x), abs(p.z))); }
+float bounceShare(vec3 p) { return uBounceOn * smoothstep(0.0, 80.0, uBounceAt.z - max(abs(p.x - uBounceAt.x), abs(p.z - uBounceAt.y))); }
 void readBounce(vec3 p, vec3 n, float agl) {
   // From a few metres in front of a wall, or the light of the yard behind it would show through.
   agl += n.y;
@@ -63,12 +67,14 @@ vec3 bounced(vec3 n) {
 `;
 
 /** The light of one district on the graphics card. */
-export interface BounceLight {
+interface DistrictLight {
   half: number;
   levels: number;
   scale: [number, number, number];
   texture: THREE.Data3DTexture;
 }
+export type BounceLight = DistrictLight | BounceField;
+
 /** Sky, day and its direction, evening and its direction. */
 const BLOCKS = 5;
 
@@ -80,8 +86,11 @@ export async function loadBounce(id: CityId): Promise<BounceLight | null> {
   if (!url) return null;
   try {
     const res = await fetch(url);
-    if (!res.ok || !res.body) throw new Error(String(res.status));
-    const p = readProbes(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    if (!res.ok) throw new Error(String(res.status));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const city = readField(bytes);
+    if (city) return new BounceField({ head: city.head, body: bytes.slice(city.start) });
+    const p = readProbes(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     const { half, n, levels, scale } = p;
     const s = spreadProbes(p);
     const size = n * n * levels * 4;
@@ -105,10 +114,18 @@ export function useBounce(b: BounceLight | null, time: TimeId = 'day') {
   u.uBounceOn.value = b ? 1 : 0;
   if (!b) return;
   u.uBounce.value = b.texture;
-  u.uBounceSize.value.set(b.half, b.levels, BLOCKS, time === 'golden' ? 3 : 1);
+  if (b instanceof BounceField) {
+    b.use(time === 'golden');
+    u.uBounceAt.value = b.at;
+    u.uBounceSize.value.set(b.half, b.levels, FIELD_BLOCKS, 1);
+  } else {
+    u.uBounceAt.value = new THREE.Vector3(0, 0, b.half);
+    u.uBounceSize.value.set(b.half, b.levels, BLOCKS, time === 'golden' ? 3 : 1);
+  }
   u.uBounceScale.value.set(...b.scale);
 }
 
 export function disposeBounce(b: BounceLight) {
-  b.texture.dispose();
+  if (b instanceof BounceField) b.dispose();
+  else b.texture.dispose();
 }

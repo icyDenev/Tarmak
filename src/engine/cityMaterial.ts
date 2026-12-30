@@ -55,6 +55,8 @@ const VERT_PARS = /* glsl */ `
 varying vec3 vCityPos;
 /** Height above the ground. */
 varying float vCityAGL;
+/** Height above the land, also on a bridge: light probes stand on the land. */
+varying float vCityLand;
 ${GROUND_GLSL}
 `;
 const VERT_MAIN = /* glsl */ `
@@ -64,7 +66,8 @@ vec4 cityPos = vec4(transformed, 1.0);
   cityPos = instanceMatrix * cityPos;
 #endif
 vCityPos = (modelMatrix * cityPos).xyz;
-vCityAGL = aboveGround(vCityPos);
+vCityLand = vCityPos.y - groundHeight(vCityPos.xz);
+vCityAGL = aboveGround(vCityLand, vCityPos.y);
 `;
 export const HAZE_GLSL = /* glsl */ `
 uniform vec3 uHaze;
@@ -89,6 +92,7 @@ const FRAG_PARS = /* glsl */ `
 precision highp sampler2DArray;
 varying vec3 vCityPos;
 varying float vCityAGL;
+varying float vCityLand;
 uniform float uTime;
 uniform float uNight;
 uniform float uWet;
@@ -192,7 +196,7 @@ const AROUND = THREE.ShaderChunk.lights_fragment_maps
     if (probed < 1.0) iblIrradiance += getIBLIrradiance(geometryNormal) * (1.0 - probed);
     if (probed > 0.0) {
       vec3 n = inverseTransformDirection(geometryNormal, viewMatrix);
-      readBounce(vCityPos, n, vCityAGL);
+      readBounce(vCityPos, n, vCityLand);
       iblIrradiance += (PI * mix(uSkySide, uSkyUp, n.y * 0.5 + 0.5) * envMapIntensity * skySeen(n) + bounced(n)) * probed;
     }`)
   // A narrow street mirrors its own walls where an open one mirrors the sky. Car paint keeps the full picture.

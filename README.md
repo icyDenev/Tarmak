@@ -106,7 +106,9 @@ Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://ww
 
 Every district has 45,835 light probes, most of them along the streets at 1, 4, 12, 28 and 60 metres above the ground. From each one 512 rays were followed for two bounces to find how much sky it sees and what sunlit walls, streets and the pools of light under the lamps throw back. That is done ahead of time, so the game only looks the answer up (`src/engine/bounce.ts`): one small 3D texture, read three times per pixel, in place of one light for the whole city. The probes fade out over the last 80 metres of the square they cover. Beyond it, and without a light file, a district looks as it would without probes.
 
-After changing a map, the buildings, the trees, the lamps or the position of the sun, run `npm run light:bake`, or `npm run light:bake -- varna` for one district (about a minute each), and commit `src/world/cities/*.light.bin`. The light is worked out from the shapes the game itself builds (`scripts/light/`). Cars, signs, balconies and awnings are left out of it, and headlights and police lights do not bounce.
+Varna as a whole has four times as many, 183,340, in tiles of 512 m like its map. Only the 36 tiles around the car are on the graphics chip; others are unpacked by a worker and swapped in while driving (`src/engine/bounceField.ts`). Tiles without a road get the light of the open country.
+
+After changing a map, the buildings, the trees, the lamps or the position of the sun, run `npm run light:bake`, or `npm run light:bake -- varna` for one city (about a minute, or ten for all of Varna), and commit `src/world/cities/*.light.bin`. The light is worked out from the shapes the game itself builds (`scripts/light/`). Cars, signs, balconies and awnings are left out of it, and headlights and police lights do not bounce.
 
 ## Weather
 

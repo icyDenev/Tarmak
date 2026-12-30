@@ -4,10 +4,12 @@
  *   npm run light:bake            all districts
  *   npm run light:bake -- varna   only one
  *
+ * A district is stored whole, a city with a .region map in tiles (see lightProbes.ts).
+ *
  * Builds the same houses, ground and trees as the game, stands light probes along the streets and follows
  * rays from each of them. Run it again after a map, the buildings or the position of the sun has changed.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { Worker } from 'node:worker_threads';
@@ -22,6 +24,11 @@ const LEVELS = 5;
 /** Light changes less the higher it is: how many columns apart probes stand at each level, and how soon they give way to lower ones. */
 const SPREAD = [1, 1, 2, 3, 4];
 const RANK = [0, 5, 5, 8, 8];
+/** A whole city has as many as this many districts. It is stored in tiles, each with this many columns along its side. */
+const DISTRICTS = 4;
+const COLUMNS = 48;
+/** Tiles along the side of the square that is worked out in one go. */
+const BLOCK = 4;
 /** Size of the squares in which the ground's colour is looked up. */
 const SPOT = 2;
 
@@ -35,7 +42,11 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, 
 
 /** Colours of the ground as light sees them, in the order of GROUND, then of a road across it. */
 const LAYER_COLOR = [[0.093, 0.093, 0.098], [0.3, 0.29, 0.27], [0.21, 0.18, 0.13], [0.035, 0.072, 0.014], [0.55, 0.44, 0.26], [0.12, 0.115, 0.105], [0.02, 0.04, 0.05], [0.25, 0.2, 0.17]].flat();
+/** The same for a whole city, whose streets are paler and grass drier (`worn` in ground.ts). */
+const WORN_COLOR = [[0.16, 0.155, 0.15], [0.32, 0.3, 0.27], [0.21, 0.18, 0.13], [0.055, 0.066, 0.025], [0.55, 0.44, 0.26], [0.135, 0.125, 0.11], [0.02, 0.04, 0.05], [0.25, 0.2, 0.17]].flat();
 const WATER = 6;
+/** Marks what is inside a tunnel (FLAG_ROOF in ground.ts), where no probe reaches. */
+const ROOFED = 256;
 
 const shared = (Type, n) => new Type(new SharedArrayBuffer(n * Type.BYTES_PER_ELEMENT));
 const share = (list, Type = Float32Array) => {
@@ -53,86 +64,137 @@ async function inParallel(data) {
   })));
 }
 
-const vite = await createServer({ configFile: false, appType: 'custom', logLevel: 'error', assetsInclude: ['**/*.geojson', '**/*.glb', '**/*.bin'], server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+const vite = await createServer({ configFile: false, appType: 'custom', logLevel: 'error', assetsInclude: ['**/*.geojson', '**/*.region', '**/*.glb', '**/*.bin'], server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
 const load = (p) => vite.ssrLoadModule(p);
-const { CITIES, QUALITY } = await load('/src/config.ts');
-const { City } = await load('/src/world/city.ts');
-const { parseCity, pointInArea } = await load('/src/world/osmLoader.ts');
-const { groundAt, parseTerrain } = await load('/src/world/terrain.ts');
+const { CITIES } = await load('/src/config.ts');
+const { buildPatch, itemCount, unpackItems } = await load('/src/world/patch.ts');
+const { makeTile } = await load('/src/world/tileMaker.ts');
+const { openRegion } = await load('/src/world/region.ts');
+const { parseCity } = await load('/src/world/osmLoader.ts');
+const { paint } = await load('/src/world/surfaces.ts');
+const { groundAt, landAt, parseTerrain, useTerrain } = await load('/src/world/terrain.ts');
 const { TIMES } = await load('/src/engine/sky.ts');
 const { BrokenTrees } = await load('/src/world/timber.ts');
-const { LAMP_HEAD } = await load('/src/world/propModels.ts');
-const { levelHeight, packProbes, PROBE_VALUES } = await load('/src/engine/lightProbes.ts');
+const { LAMP_HEAD, treeGeometry } = await load('/src/world/propModels.ts');
+const { levelHeight, packField, packProbes, PROBE_VALUES } = await load('/src/engine/lightProbes.ts');
+const { MeshBasicMaterial } = await import('three');
 
-/** Every surface that light can bounce off, as triangles with a colour. */
-function gather(city, config) {
-  const tri = [], color = [], solid = [];
-  const face = (p, c, share_ = 1) => {
-    tri.push(...p);
-    color.push(...c);
-    solid.push(share_);
-  };
-  const { map } = city;
-  city.group.updateMatrixWorld(true);
-  const built = [];
-  city.group.traverse((o) => {
-    if (o.isMesh && !o.isInstancedMesh && !insideOf(o, city.ground) && o.geometry.getAttribute('color')) built.push(o);
-  });
-  for (const m of built) {
-    const { position: p, color: c, aFac: f } = m.geometry.attributes;
-    const idx = m.geometry.index?.array ?? Array.from({ length: p.count }, (_, i) => i);
-    for (let i = 0; i < idx.length; i += 3) {
-      const q = [];
-      for (let k = 0; k < 3; k++) q.push(p.getX(idx[i + k]), p.getY(idx[i + k]), p.getZ(idx[i + k]));
-      // Walls are part glass, frames and grime, so they give back about half of what their paint would.
-      const k = f && f.getX(idx[i]) < 99 ? 0.55 : 0.8;
-      face(q, [c.getX(idx[i]) * k, c.getY(idx[i]) * k, c.getZ(idx[i]) * k]);
+/** A growing heap of triangles with a colour. A colour below 0 stands for the ground, `solid` for the share of light that is stopped. */
+class Soup {
+  n = 0;
+  tri = new Float32Array(9 << 16);
+  color = new Float32Array(3 << 16);
+  solid = new Float32Array(1 << 16);
+  room(n) {
+    for (const [k, w] of [['tri', 9], ['color', 3], ['solid', 1]]) while (this[k].length < n * w) {
+      const a = new Float32Array(this[k].length * 2);
+      a.set(this[k]);
+      this[k] = a;
     }
   }
-  const { grid, far } = map.terrain;
-  const GROUND = [-1, -1, -1];
-  for (const [g, step, skip] of [[grid, Math.max(grid.step, 8), 0], [far, far.step, map.half]])
-    for (let x = -g.half; x < g.half - 0.01; x += step) for (let z = -g.half; z < g.half - 0.01; z += step) {
-      if (skip && Math.max(Math.abs(x + step / 2), Math.abs(z + step / 2)) < skip) continue;
-      const v = (a, b) => [x + a * step, g.at(x + a * step, z + b * step), z + b * step];
-      face([...v(0, 0), ...v(1, 1), ...v(1, 0)], GROUND);
-      face([...v(0, 0), ...v(0, 1), ...v(1, 1)], GROUND);
+  add(p, c, solid = 1) {
+    this.room(this.n + 1);
+    this.tri.set(p, this.n * 9);
+    this.color.set(c, this.n * 3);
+    this.solid[this.n++] = solid;
+  }
+  addAll(o) {
+    this.room(this.n + o.n);
+    this.tri.set(o.tri.subarray(0, o.n * 9), this.n * 9);
+    this.color.set(o.color.subarray(0, o.n * 3), this.n * 3);
+    this.solid.set(o.solid.subarray(0, o.n), this.n);
+    this.n += o.n;
+  }
+  /** As the ray tracer wants it: in the order of a tree, so that neighbours are read together. */
+  scene() {
+    const { box, link, order } = buildTree(this.tri.slice(0, this.n * 9));
+    const [tri, color, solid] = [shared(Float32Array, this.n * 9), shared(Float32Array, this.n * 3), shared(Float32Array, this.n)];
+    order.forEach((from, to) => {
+      for (let k = 0; k < 9; k++) tri[to * 9 + k] = this.tri[from * 9 + k];
+      for (let k = 0; k < 3; k++) color[to * 3 + k] = this.color[from * 3 + k];
+      solid[to] = this.solid[from];
+    });
+    return { box, link, tri, color, solid };
+  }
+}
+
+const crowns = new Map();
+/** Middle, radius and height of the leaves of a kind of tree. */
+function crownOf(kind) {
+  if (!crowns.has(kind)) crowns.set(kind, new BrokenTrees(treeGeometry(kind), new MeshBasicMaterial()).crown);
+  return crowns.get(kind);
+}
+
+/** What of a patch throws light back: houses, well-known places, bridges and trees, as triangles; the ground as a drawing; and the lamps. */
+function shapesOf(patch, config) {
+  const soup = new Soup();
+  const corner = (p, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
+  const { fixed, canopy, ground } = patch;
+  const built = [...patch.walls, ...(patch.backdrop ? [patch.backdrop] : [])];
+  for (const f of fixed) if (f.color) built.push({ position: f.position.array, color: f.color.array });
+  for (const { position: p, color: c, aFac: f, index } of built) {
+    const n = index ? index.length : p.length / 3;
+    for (let i = 0; i < n; i += 3) {
+      const [u, v, w] = index ? [index[i], index[i + 1], index[i + 2]] : [i, i + 1, i + 2];
+      // Walls are part glass, frames and grime, so they give back about half of what their paint would.
+      const k = f && f[u * (f.length / (p.length / 3))] < 99 ? 0.55 : 0.8;
+      soup.add([...corner(p, u), ...corner(p, v), ...corner(p, w)], [c[u * 3] * k, c[u * 3 + 1] * k, c[u * 3 + 2] * k]);
     }
+  }
+  const LEAVES = [0.06, 0.1, 0.03];
+  if (canopy) for (let i = 0; i < canopy.index.length; i += 3) soup.add([0, 1, 2].flatMap((k) => corner(canopy.position, canopy.index[i + k])), LEAVES, 0.7);
   // Crowns as eight-sided lanterns that let part of the light through.
-  let trees = 0;
-  for (const f of city.fields) {
-    if (!f.mesh.material.alphaTest) continue;
-    const { crown } = new BrokenTrees(f.mesh.geometry, f.mesh.material);
-    for (const it of f.items) {
-      trees++;
+  for (const [kind, shape] of [['tree', config.tree], ['parkTree', 'boulevard'], ['conifer', 'conifer']]) {
+    const packed = patch.props[kind];
+    if (!packed) continue;
+    const crown = crownOf(shape);
+    for (const it of unpackItems(packed, 0, itemCount(packed), () => 0)) {
       const c = [it.x, it.y + crown.y * it.sy, it.z], r = crown.r * it.sx * 0.8, h = crown.h * it.sy;
       for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1])
-        face([c[0] + sx * r, c[1], c[2], c[0], c[1] + sy * h, c[2], c[0], c[1], c[2] + sz * r], [0.06, 0.1, 0.03], config.tree === 'palm' ? 0.25 : 0.45);
+        soup.add([c[0] + sx * r, c[1], c[2], c[0], c[1] + sy * h, c[2], c[0], c[1], c[2] + sz * r], LEAVES, shape === 'palm' ? 0.25 : 0.45);
     }
   }
-  console.log(`  ${built.length} meshes, ${trees} trees, ${solid.length} triangles`);
-  const flat = new Float32Array(tri);
-  const { box, link, order } = buildTree(flat);
-  // Lie in the order of the tree, so that neighbours are read together.
-  const [t, c, s] = [shared(Float32Array, flat.length), shared(Float32Array, color.length), shared(Float32Array, solid.length)];
-  order.forEach((from, to) => {
-    for (let k = 0; k < 9; k++) t[to * 9 + k] = flat[from * 9 + k];
-    for (let k = 0; k < 3; k++) c[to * 3 + k] = color[from * 3 + k];
-    s[to] = solid[from];
+  // Whatever of the ground stands above the land is a bridge or a barrier; the rest is drawn flat, in the order it is stacked.
+  const flat = [];
+  for (const { rank, index } of ground.parts) {
+    const list = [];
+    for (let i = 0; i < index.length; i += 3) {
+      if (ground.aG[index[i] * 4 + 3] >= ROOFED) continue;
+      const q = [index[i], index[i + 1], index[i + 2]].map((v) => corner(ground.position, v));
+      const id = ground.aG[index[i] * 4] % 8;
+      if (Math.max(...q.map(([x, y, z]) => y - landAt(x, z))) > 0.6) soup.add(q.flat(), (patch.surface || !patch.solids ? WORN_COLOR : LAYER_COLOR).slice(id * 3, id * 3 + 3));
+      else list.push(q[0][0], q[0][2], q[1][0], q[1][2], q[2][0], q[2][2], id);
+    }
+    if (list.length) flat.push({ rank, list: new Float32Array(list) });
+  }
+  const lamps = [['lamp', config.american ? 'american' : 'european'], ['mast', 'mast']].flatMap(([kind, head]) => {
+    const packed = patch.props[kind], { reach } = LAMP_HEAD[head];
+    return packed ? unpackItems(packed, 0, itemCount(packed), () => 0).flatMap((l) => [l.x + Math.cos(l.yaw) * reach, l.y, l.z - Math.sin(l.yaw) * reach]) : [];
   });
-  return { box, link, tri: t, color: c, solid: s };
+  return { soup, flat, lamps };
 }
-const insideOf = (o, group) => {
-  for (let p = o; p; p = p.parent) if (p === group) return true;
-  return false;
-};
 
-/** Which kind of ground lies where, drawn from the game's own surfaces in the order they are stacked. */
-function paint(city) {
-  const { map, ground } = city;
-  const n = Math.round((2 * map.half) / SPOT);
+/** The land of a square [x0, z0, side], then a coarser one all around it. */
+function addLand(soup, { grid, far }, [x0, z0, side], margin) {
+  const GROUND = [-1, -1, -1];
+  const out = [x0 - margin, z0 - margin, x0 + side + margin, z0 + side + margin];
+  const lay = (g, step, from, to, skip) => {
+    for (let x = from[0]; x < to[0] - 0.01; x += step) for (let z = from[1]; z < to[1] - 0.01; z += step) {
+      if (skip && x + step / 2 > x0 && x + step / 2 < x0 + side && z + step / 2 > z0 && z + step / 2 < z0 + side) continue;
+      const v = (a, b) => [x + a * step, g.at(x + a * step, z + b * step), z + b * step];
+      soup.add([...v(0, 0), ...v(1, 1), ...v(1, 0)], GROUND);
+      soup.add([...v(0, 0), ...v(0, 1), ...v(1, 1)], GROUND);
+    }
+  };
+  lay(grid, Math.max(grid.step, 8), [x0, z0], [x0 + side, z0 + side], false);
+  const cut = (v, o, n) => Math.max(o, Math.min(o + (n - 1) * far.step, o + Math.round((v - o) / far.step) * far.step));
+  lay(far, far.step, [cut(out[0], far.x0, far.n), cut(out[1], far.z0, far.rows)], [cut(out[2], far.x0, far.n), cut(out[3], far.z0, far.rows)], true);
+}
+
+/** Which kind of ground lies where in a square, drawn from the game's own surfaces in the order they are stacked. */
+function draw(shapes, water, [x0, z0, side]) {
+  const n = Math.round(side / SPOT);
   const layer = shared(Uint8Array, n * n).fill(5);
-  const cell = (v) => ((v + map.half) / SPOT) - 0.5;
   const fill = (ax, az, bx, bz, cx, cz, id) => {
     const d = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
     if (Math.abs(d) < 1e-9) return;
@@ -142,38 +204,159 @@ function paint(city) {
         if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) layer[j * n + i] = id;
       }
   };
-  const ranks = new Map();
-  for (const m of ground.children) {
-    const rank = Math.floor(m.geometry.getAttribute('aG').getX(m.geometry.index.array[0]) / 8);
-    ranks.set(rank, [...(ranks.get(rank) ?? []), m]);
-  }
-  const water = () => {
-    for (const w of map.water) {
-      const r = w.rings[0];
-      let [x0, x1, z0, z1] = [n, 0, n, 0];
-      for (let i = 0; i < r.length; i += 2) {
-        x0 = Math.min(x0, cell(r[i])); x1 = Math.max(x1, cell(r[i])); z0 = Math.min(z0, cell(r[i + 1])); z1 = Math.max(z1, cell(r[i + 1]));
-      }
-      for (let j = Math.max(0, Math.ceil(z0)); j <= Math.min(n - 1, z1); j++) for (let i = Math.max(0, Math.ceil(x0)); i <= Math.min(n - 1, x1); i++)
-        if (pointInArea((i + 0.5) * SPOT - map.half, (j + 0.5) * SPOT - map.half, w)) layer[j * n + i] = WATER;
-    }
+  const flood = () => {
+    for (const w of water) paint(w.rings, x0 + SPOT / 2, z0 + SPOT / 2, SPOT, n, n, (k) => (layer[k] = WATER));
   };
+  const flat = shapes.flatMap((s) => s.flat).sort((a, b) => a.rank - b.rank);
   let wet = false;
-  for (const rank of [...ranks.keys()].sort((a, b) => a - b)) {
+  for (const { rank, list } of flat) {
     if (rank > 3 && !wet) {
-      water();
+      flood();
       wet = true;
     }
-    for (const m of ranks.get(rank)) {
-      const p = m.geometry.getAttribute('position').array, g = m.geometry.getAttribute('aG').array, idx = m.geometry.index.array;
-      for (let i = 0; i < idx.length; i += 3) {
-        const [a, b, c] = [idx[i], idx[i + 1], idx[i + 2]];
-        fill(cell(p[a * 3]), cell(p[a * 3 + 2]), cell(p[b * 3]), cell(p[b * 3 + 2]), cell(p[c * 3]), cell(p[c * 3 + 2]), g[a * 4] % 8);
-      }
+    const at = (i, o) => (list[i] - o) / SPOT - 0.5;
+    for (let i = 0; i < list.length; i += 7) fill(at(i, x0), at(i + 1, z0), at(i + 2, x0), at(i + 3, z0), at(i + 4, x0), at(i + 5, z0), list[i + 6]);
+  }
+  if (!wet) flood();
+  return { layer, layerSize: n };
+}
+
+/** Everything a ray can meet around a square, ready for the tracer. */
+function worldOf(shapes, map, area, margin) {
+  const soup = new Soup();
+  for (const s of shapes) soup.addAll(s.soup);
+  addLand(soup, map.terrain, area, margin);
+  return {
+    scene: soup.scene(), area, lamps: share(shapes.flatMap((s) => s.lamps)), rays: RAYS, suns: [TIMES.day, TIMES.golden].map((t) => t.sunDir.toArray()),
+    layerColor: share(map.scenery || map.region ? WORN_COLOR : LAYER_COLOR), ...draw(shapes, map.water, area),
+  };
+}
+
+/** Where a probe may stand if its place is inside a wall, in shares of the distance between two columns. */
+const STEPS = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3]];
+/** Height of a probe. The last level under a bridge stands on it instead: that is the one whose light its road is given. */
+function standing(x, z, l) {
+  const land = landAt(x, z), deck = groundAt(x, z, Infinity) - land, h = Math.max(0.8, levelHeight(l));
+  return land + (deck > 0.3 && h < deck + 0.8 && levelHeight(l + 1) > deck ? deck + 0.8 : h);
+}
+/** Find open air for every place {x, z, l}, and give those that have some their position. */
+async function settle(world, places, cell) {
+  const spots = shared(Float32Array, places.length * STEPS.length * 3);
+  places.forEach((p, i) => STEPS.forEach(([a, b], s) => {
+    const x = p.x + a * cell, z = p.z + b * cell;
+    spots.set([x, standing(x, z, p.l), z], (i * STEPS.length + s) * 3);
+  }));
+  const inside = shared(Uint8Array, spots.length / 3);
+  await inParallel({ ...world, probes: spots, out: inside, check: true });
+  return places.filter((p, i) => {
+    const step = STEPS.findIndex((_, s) => !inside[i * STEPS.length + s]);
+    if (step >= 0) p.at = spots.subarray((i * STEPS.length + step) * 3, (i * STEPS.length + step + 1) * 3);
+    return step >= 0;
+  });
+}
+async function follow(world, places) {
+  const probes = share(places.flatMap((p) => [...p.at]));
+  const out = shared(Float32Array, places.length * PROBE_VALUES);
+  await inParallel({ ...world, probes, out });
+  if (out.some((v) => !Number.isFinite(v))) throw new Error('A probe has no valid light');
+  return new Float32Array(out);
+}
+const markOf = (places, count) => {
+  const there = new Uint8Array(Math.ceil(count / 8));
+  for (const { k } of places) there[k >> 3] |= 1 << (k & 7);
+  return there;
+};
+const report = (light) => {
+  const mean = (k) => (light.reduce((s, v, i) => (i % PROBE_VALUES === k ? s + v : s), 0) / (light.length / PROBE_VALUES)).toFixed(3);
+  console.log(`  mean sky ${mean(0)}, day ${mean(4)} ${mean(5)} ${mean(6)}, evening ${mean(10)} ${mean(11)} ${mean(12)}, lamps ${mean(16)}`);
+};
+
+async function bakeDistrict(config, map) {
+  const { half } = map;
+  const area = [-half, -half, 2 * half];
+  const world = worldOf([shapesOf(buildPatch(map, config, { aspect: () => 4, spare: null }), config)], map, area, 1e5);
+  const n = Math.round((2 * half) / CELL), cell = (2 * half) / n;
+  // Close along the roads, and one column in four everywhere else.
+  const places = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = -half + (i + 0.5) * cell, z = -half + (j + 0.5) * cell;
+    const away = Math.min(150, map.graph.clearance(x, z, 150));
+    const every = (m) => i % m === 0 && j % m === 0;
+    for (let l = 0; l < LEVELS; l++) places.push({ k: (l * n + j) * n + i, x, z, l, rank: every(4) ? away * 0.05 : Math.max(0, away - 6) + (every(SPREAD[l]) ? RANK[l] : 200) });
+  }
+  const open = await settle(world, places, cell);
+  if (open.length < PROBES) throw new Error(`Only ${open.length} places for ${PROBES} probes`);
+  const chosen = open.sort((a, b) => a.rank - b.rank || a.k - b.k).slice(0, PROBES).sort((a, b) => a.k - b.k);
+  const light = await follow(world, chosen);
+  report(light);
+  return { file: gzipSync(packProbes({ half, n, levels: LEVELS, there: markOf(chosen, n * n * LEVELS) }, light), { level: 9 }), count: chosen.length };
+}
+
+async function bakeRegion(config, region) {
+  const { map, tile, cols, rows } = region;
+  const n = COLUMNS, cell = tile / n, total = DISTRICTS * PROBES;
+  // Every column of the city that lies near a road: the closer and the more built-up, the sooner it gets a probe.
+  // A few in each tile with a road always do.
+  const places = [];
+  for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+    const [x0, z0] = region.boxOf(c, r);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = x0 + (i + 0.5) * cell, z = z0 + (j + 0.5) * cell;
+      const every = (m) => i % m === 0 && j % m === 0;
+      const reach = every(16) ? 250 : 150, away = map.graph.clearance(x, z, reach);
+      if (away > reach - 1) continue;
+      const built = region.built(x, z), grid = built > 0.35 ? 4 : 8;
+      const thin = built > 0.35 ? 0 : every(2) ? 5 : 14;
+      for (let l = 0; l < LEVELS; l++) places.push({ tile: `${c},${r}`, c, r, k: (l * n + j) * n + i, x, z, l, rank: every(16) ? 0 : every(grid) ? away * 0.05 : Math.max(0, away - 6) + thin + (every(SPREAD[l]) ? RANK[l] : 200) });
     }
   }
-  if (!wet) water();
-  return { layer, layerSize: n };
+  places.sort((a, b) => a.rank - b.rank || a.x - b.x || a.z - b.z || a.l - b.l);
+  // Some places turn out to be inside a house, so a few more are tried than are wanted.
+  places.length = Math.min(places.length, Math.round(total * 1.12));
+  console.log(`  ${places.length} places in ${new Set(places.map((p) => p.tile)).size} tiles, last rank ${places.at(-1).rank.toFixed(1)}`);
+
+  const shapes = new Map();
+  const shapesAt = async (c, r, far) => {
+    const key = `${c},${r},${far}`;
+    if (!shapes.has(key)) shapes.set(key, shapesOf(await makeTile(region, config, {}, { col: c, row: r, far }), config));
+    return shapes.get(key);
+  };
+  const done = [], light = [];
+  for (let c0 = 0; c0 < cols; c0 += BLOCK) for (let r0 = 0; r0 < rows; r0 += BLOCK) {
+    const mine = places.filter((p) => p.c >= c0 && p.c < c0 + BLOCK && p.r >= r0 && p.r < r0 + BLOCK);
+    if (!mine.length) continue;
+    const began = performance.now();
+    // The houses of the next tiles stand in the way of light too, but only roughly.
+    const around = [];
+    for (let c = c0 - 1; c <= c0 + BLOCK; c++) for (let r = r0 - 1; r <= r0 + BLOCK; r++) if (c >= 0 && r >= 0 && c < cols && r < rows)
+      around.push(await shapesAt(c, r, c < c0 || r < r0 || c === c0 + BLOCK || r === r0 + BLOCK));
+    const [x0, z0] = region.boxOf(c0 - 1, r0 - 1);
+    const world = worldOf(around, map, [x0, z0, (BLOCK + 2) * tile], 6000);
+    const built = performance.now();
+    const open = await settle(world, mine, cell);
+    const found = await follow(world, open);
+    open.forEach((p, i) => {
+      done.push(p);
+      light.push(found.subarray(i * PROBE_VALUES, (i + 1) * PROBE_VALUES));
+    });
+    shapes.clear();
+    console.log(`  tiles ${c0},${r0}: ${open.length} of ${mine.length} places, ${world.scene.solid.length} triangles, ${((built - began) / 1000).toFixed(1)} + ${((performance.now() - built) / 1000).toFixed(1)} s`);
+  }
+  if (done.length < total) throw new Error(`Only ${done.length} places for ${total} probes`);
+  const last = done.map((p) => p.rank).sort((a, b) => a - b)[total - 1];
+  let spare = done.length - total;
+  const tiles = new Map();
+  done.map((p, i) => ({ ...p, light: light[i] })).sort((a, b) => b.rank - a.rank).forEach((p) => {
+    if (p.rank >= last && spare > 0) return void spare--;
+    if (!tiles.has(p.tile)) tiles.set(p.tile, []);
+    tiles.get(p.tile).push(p);
+  });
+  const parts = [...tiles].map(([key, list]) => {
+    list.sort((a, b) => a.k - b.k);
+    return { key, there: markOf(list, n * n * LEVELS), light: Float32Array.from(list.flatMap((p) => [...p.light])), built: region.built(list[0].x, list[0].z) };
+  });
+  report(Float32Array.from(light.flatMap((l) => [...l])));
+  return { file: packField({ box: map.bounds, tile, n, levels: LEVELS }, parts, (b) => gzipSync(b, { level: 9 })), count: [...tiles.values()].reduce((s, l) => s + l.length, 0) };
 }
 
 const wanted = process.argv.slice(2);
@@ -181,54 +364,19 @@ for (const config of CITIES) {
   if (wanted.length && !wanted.includes(config.id)) continue;
   const began = performance.now();
   console.log(config.id);
-  const read = (ext) => JSON.parse(readFileSync(new URL(`../../src/world/cities/${config.id}.${ext}`, import.meta.url), 'utf8'));
-  const map = parseCity(read('geojson'), parseTerrain(read('terrain.json')));
-  const city = new City(map, config, { ...QUALITY.low, propScale: 1, facade: 8, lampMap: 8 }, { uniforms: {} });
-  const scene = gather(city, config);
-  const { half } = map;
-  const reach = LAMP_HEAD[config.american ? 'american' : 'european'].reach;
-  const lamps = share(city.lamps.items.flatMap((l) => [l.x + Math.cos(l.yaw) * reach, l.y, l.z - Math.sin(l.yaw) * reach]));
-  const world = { scene, half, lamps, rays: RAYS, suns: [TIMES.day, TIMES.golden].map((t) => t.sunDir.toArray()), layerColor: share(LAYER_COLOR), ...paint(city) };
-
-  // Every place a probe could stand, moved out of the wall where that takes only a step.
-  const n = Math.round((2 * half) / CELL), cell = (2 * half) / n;
-  const steps = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3]];
-  const spots = shared(Float32Array, n * n * LEVELS * steps.length * 3);
-  let o = 0;
-  for (let l = 0; l < LEVELS; l++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (const [a, b] of steps) {
-    const x = -half + (i + 0.5 + a) * cell, z = -half + (j + 0.5 + b) * cell;
-    spots.set([x, groundAt(x, z) + Math.max(0.8, levelHeight(l)), z], o);
-    o += 3;
+  const at = (ext) => new URL(`../../src/world/cities/${config.id}.${ext}`, import.meta.url);
+  const read = (ext) => JSON.parse(readFileSync(at(ext), 'utf8'));
+  let baked;
+  if (existsSync(at('region'))) {
+    const region = await openRegion(new Uint8Array(readFileSync(at('region'))), config.id);
+    useTerrain(region.map.terrain);
+    baked = await bakeRegion(config, region);
+  } else {
+    const map = parseCity(read('geojson'), parseTerrain(read('terrain.json')));
+    useTerrain(map.terrain);
+    baked = await bakeDistrict(config, map);
   }
-  const inside = shared(Uint8Array, spots.length / 3);
-  await inParallel({ ...world, probes: spots, out: inside, check: true });
-
-  // Close along the roads, and one column in four everywhere else.
-  const away = new Float32Array(n * n).map((_, k) => Math.min(150, map.graph.clearance(-half + ((k % n) + 0.5) * cell, -half + (Math.floor(k / n) + 0.5) * cell, 150)));
-  const places = [];
-  for (let k = 0; k < n * n * LEVELS; k++) {
-    const step = steps.findIndex((_, s) => !inside[k * steps.length + s]);
-    if (step < 0) continue;
-    const l = Math.floor(k / (n * n)), c = k % (n * n);
-    const every = (m) => (c % n) % m === 0 && Math.floor(c / n) % m === 0;
-    places.push({ k, at: (k * steps.length + step) * 3, rank: every(4) ? away[c] * 0.05 : Math.max(0, away[c] - 6) + (every(SPREAD[l]) ? RANK[l] : 200) });
-  }
-  if (places.length < PROBES) throw new Error(`Only ${places.length} places for ${PROBES} probes`);
-  const chosen = places.sort((a, b) => a.rank - b.rank || a.k - b.k).slice(0, PROBES);
-  const last = chosen[PROBES - 1].rank;
-  chosen.sort((a, b) => a.k - b.k);
-  const probes = share(chosen.flatMap((p) => [...spots.subarray(p.at, p.at + 3)]));
-  const there = new Uint8Array(Math.ceil((n * n * LEVELS) / 8));
-  for (const { k } of chosen) there[k >> 3] |= 1 << (k & 7);
-  const out = shared(Float32Array, PROBES * PROBE_VALUES);
-  await inParallel({ ...world, probes, out });
-  if (out.some((v) => !Number.isFinite(v))) throw new Error('A probe has no valid light');
-
-  const file = gzipSync(packProbes({ half, n, levels: LEVELS, there }, new Float32Array(out)), { level: 9 });
-  writeFileSync(new URL(`../../src/world/cities/${config.id}.light.bin`, import.meta.url), file);
-  const byLevel = Array.from({ length: LEVELS }, (_, l) => chosen.filter((p) => Math.floor(p.k / (n * n)) === l).length);
-  const mean = (k) => (out.reduce((s, v, i) => (i % PROBE_VALUES === k ? s + v : s), 0) / PROBES).toFixed(3);
-  console.log(`  ${PROBES} probes (${byLevel.join(', ')} by level, of ${places.length} places, last rank ${last.toFixed(0)}), ${RAYS} rays each, ${(file.length / 1024).toFixed(0)} KB, ${((performance.now() - began) / 1000).toFixed(0)} s`);
-  console.log(`  mean sky ${mean(0)}, day ${mean(4)} ${mean(5)} ${mean(6)}, evening ${mean(10)} ${mean(11)} ${mean(12)}, lamps ${mean(16)}`);
+  writeFileSync(at('light.bin'), baked.file);
+  console.log(`  ${baked.count} probes, ${RAYS} rays each, ${(baked.file.length / 1024).toFixed(0)} KB, ${((performance.now() - began) / 1000).toFixed(0)} s`);
 }
 await vite.close();
