@@ -1,3 +1,4 @@
+import { MICRO, MICRO_SIZE } from './micro';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityMaterial } from '../engine/cityMaterial';
@@ -55,6 +56,18 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.085, 0.035) * (0.6 + 0.8 * spot.g), pRust * 0.85);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.175, 0.14), low * 0.42 * spot.g);
       }`,
+    // Uneven paint, cast stone and rust; laid on from whichever side the surface faces most.
+    normal: /* glsl */ `
+      #if BUMPS > 0
+      if (vGlow.x < 0.5 && vGlow.y < 1.5) {
+        float near = smoothstep(30.0, 8.0, length(vViewPosition));
+        vec3 wn = inverseTransformDirection(normal, viewMatrix), f = abs(wn);
+        vec2 at = f.y > max(f.x, f.z) ? vCityPos.xz : f.x > f.z ? vCityPos.zy : vCityPos.xy;
+        vec4 g = micro(at, mix(${MICRO.concrete}.0, ${MICRO.metal}.0, step(0.2, vGlow.y) * step(pRust, 0.3)), ${MICRO_SIZE.concrete.toFixed(2)});
+        vec3 tilt = f.y > max(f.x, f.z) ? vec3(g.x, 0.0, g.y) : f.x > f.z ? vec3(0.0, g.y, g.x) : vec3(g.x, g.y, 0.0);
+        normal = normalize((viewMatrix * vec4(normalize(wn + tilt * near), 0.0)).xyz);
+      }
+      #endif`,
     // A metal value of 2 stands for glass.
     roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); roughnessFactor *= 1.0 - 0.35 * uWet;',
     metalness: 'metalnessFactor = vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
@@ -230,7 +243,19 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
     vertexPars: `uniform float uTimeV; attribute float iReach, iState; ${REACH_GLSL}`,
     uniforms: leafTime,
     // Leaves scatter light: soften the terminator by pulling the normal upwards.
-    normal: 'normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0) + (viewMatrix * vec4(0.0, 0.5, 0.0, 0.0)).xyz);',
+    normal: /* glsl */ `
+      normal = normalize(normal * (gl_FrontFacing ? 1.0 : -1.0) + (viewMatrix * vec4(0.0, 0.5, 0.0, 0.0)).xyz);
+      #if BUMPS > 0
+      if (vMapUv.x > ${BARK_U[0].toFixed(4)} && vMapUv.x < ${BARK_U[1].toFixed(4)}) {
+        // Furrows in the bark are the dark parts of its picture.
+        float near = smoothstep(35.0, 10.0, length(vViewPosition));
+        vec2 e = vec2(1.5 / 1024.0, 1.5 / 512.0);
+        float h = textureLod(map, vMapUv, 0.0).g;
+        vec2 g = vec2(textureLod(map, vMapUv + vec2(e.x, 0.0), 0.0).g - h, textureLod(map, vMapUv + vec2(0.0, e.y), 0.0).g - h) * near;
+        vec3 round_ = normalize(cross((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, normal) + 0.0001);
+        normal = normalize(normal - round_ * g.x * 0.8 - (viewMatrix * vec4(0.0, g.y, 0.0, 0.0)).xyz * 0.4);
+      }
+      #endif`,
   });
   const depth = movedDepth({ key: 'leaf', uniforms: leafTime, pars: 'uniform float uTimeV; attribute float iState;', main: `#ifdef USE_INSTANCING\n${GROWTH}\n#endif` }, { map: mat.map, alphaTest: mat.alphaTest, side: THREE.DoubleSide });
   mat.userData.depth = depth;

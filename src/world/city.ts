@@ -24,6 +24,7 @@ import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
 import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind } from './facade/furniture';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
+import { makeMicroTexture } from './micro';
 import { makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
 export interface ParkedCar {
@@ -45,7 +46,8 @@ interface SharedTextures {
 let shared: SharedTextures | null = null;
 /** Textures are made once and reused by every city. */
 export function getTextures(q: QualityConfig): SharedTextures {
-  if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
+  cityUniforms.uNoise.value ??= makeNoiseTexture();
+  cityUniforms.uMicro.value ??= makeMicroTexture(q.bumps ? 2 : 1);
   if (!shared || shared.facadeSize !== q.facade) {
     shared?.facade.dispose();
     shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
