@@ -88,6 +88,12 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program) (public domain). Sofia and Varna are adapted from [GEDTM30](https://doi.org/10.5281/zenodo.18887460) by OpenGeoHub, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); that credit must stay visible too.
 
+## Bounced light
+
+Every district has 45,835 light probes, most of them along the streets at 1, 4, 12, 28 and 60 metres above the ground. From each one 512 rays were followed for two bounces to find how much sky it sees and what sunlit walls, streets and the pools of light under the lamps throw back. That is done ahead of time, so the game only looks the answer up (`src/engine/bounce.ts`): three small 3D textures, read once per pixel, in place of one light for the whole city. Without a light file a district looks as it would have without probes.
+
+After changing a map, the buildings, the trees, the lamps or the position of the sun, run `npm run light:bake`, or `npm run light:bake -- varna` for one district (about a minute each), and commit `src/world/cities/*.light.bin`. The light is worked out from the shapes the game itself builds (`scripts/light/`). Cars, signs, balconies and awnings are left out of it, and headlights and police lights do not bounce.
+
 ## Weather
 
 Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.

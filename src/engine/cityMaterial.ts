@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BOUNCE_GLSL, bounceUniforms } from './bounce';
 import { GROUND_GLSL, terrainUniforms } from '../world/terrain';
 
 /**
@@ -34,6 +35,7 @@ export const cityUniforms = {
   uTail: { value: new THREE.Vector4(0, -99, 0, 0) },
   uNoise: { value: null as THREE.Texture | null },
   ...terrainUniforms,
+  ...bounceUniforms,
 };
 
 const VERT_PARS = /* glsl */ `
@@ -84,6 +86,7 @@ uniform vec4 uPolice[${POLICE_LIGHTS}];
 uniform vec3 uPoliceColor[${POLICE_LIGHTS}];
 uniform vec4 uSpot;
 ${HAZE_GLSL}
+${BOUNCE_GLSL}
 vec3 cityLight(vec3 p, vec3 n) {
   vec2 uv = (p.xz + n.xz * 2.0) / (2.0 * uMapHalf) + 0.5;
   float lamp = texture2D(uLampMap, uv).r;
@@ -108,6 +111,24 @@ vec3 cityLight(vec3 p, vec3 n) {
   return sum;
 }
 `;
+
+/** Light from all around comes from the probes where there are any, and from the blurred sky elsewhere. */
+const AROUND = THREE.ShaderChunk.lights_fragment_maps
+  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', `
+    if (uBounceOn > 0.5) {
+      vec3 n = inverseTransformDirection(geometryNormal, viewMatrix);
+      readBounce(vCityPos, n, vCityAGL);
+      iblIrradiance += PI * mix(uSkySide, uSkyUp, n.y * 0.5 + 0.5) * envMapIntensity * skySeen(n) + bounced(n);
+    } else iblIrradiance += getIBLIrradiance(geometryNormal);`)
+  // A narrow street mirrors its own walls where an open one mirrors the sky. Car paint keeps the full picture.
+  .replace('radiance += iblRadiance;', `
+    #ifndef USE_CLEARCOAT
+    if (uBounceOn > 0.5) {
+      vec3 to = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+      iblRadiance = iblRadiance * clamp(0.15 + skySeen(to), 0.0, 1.0) + bounced(to) * RECIPROCAL_PI;
+    }
+    #endif
+    radiance += iblRadiance;`);
 
 const OCCLUSION = /* glsl */ `
   float bakedAo = AO;
@@ -177,6 +198,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}\n${SNOW(o.snow ?? SNOW_LIES)}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
+      .replace('#include <lights_fragment_maps>', AROUND)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.directDiffuse += ${o.occlusion ? 'material.diffuseColor' : 'diffuseColor.rgb'} * cityLight(vCityPos, inverseTransformDirection(normal, viewMatrix))${o.occlusion ? ` * (${o.occlusion})` : ''};`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${o.physical ?? ''}`)

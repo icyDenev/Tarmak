@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "crash:build": "node scripts/crash/build.mjs",
+    "light:bake": "node scripts/light/bake.mjs",
     "maps:fetch": "node scripts/fetch-osm.mjs"
   },
   "dependencies": {
