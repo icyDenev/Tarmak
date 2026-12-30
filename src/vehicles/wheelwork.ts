@@ -6,7 +6,7 @@ import type { Matter, Spray, WaterSheets } from '../engine/spray';
 import { clamp, smoothstep } from '../util';
 import { floorAt } from '../world/floor';
 import { puddleAt, PUDDLE_DEPTH } from '../world/puddles';
-import type { Surface, SurfaceMap } from '../world/surfaces';
+import type { Footings, Surface } from '../world/surfaces';
 import { groundNormal } from '../world/terrain';
 import { aquaplaning, displaced, rutDrag, sinkage, SNOW, snowRut, SOIL, stand, waterDrag, type Soil, type Wheel } from './footing';
 import type { Vehicle } from './physics';
@@ -43,7 +43,7 @@ export class WheelWork {
   private stains = 0;
 
   constructor(
-    private map: SurfaceMap, private log: TraceLog, private ripples: Ripples | null, private spray: Spray, private sheets: WaterSheets,
+    private map: Footings, private log: TraceLog, private ripples: Ripples | null, private spray: Spray, private sheets: WaterSheets,
     private noise: THREE.DataTexture, private clearance: (x: number, z: number) => number, private w: WeatherConfig, private richness: number,
   ) {}
 

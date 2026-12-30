@@ -7,8 +7,11 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { CITIES } from './osm/cities.mjs';
-import { downloadElevation } from './osm/elevation.mjs';
+import { CITIES, REGIONS } from './osm/cities.mjs';
+import { downloadElevation, downloadRegion } from './osm/elevation.mjs';
+import { downloadFootprints } from './osm/footprints.mjs';
+import { degrees, regionQueries } from './osm/region.mjs';
+import { bakeRegion } from './osm/regionBake.mjs';
 import { bakeTerrain } from './osm/terrain.mjs';
 import { convertDetail } from './osm/detail.mjs';
 import { convert, overpassQueries } from './osm/convert.mjs';
@@ -31,7 +34,7 @@ async function overpass(query) {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'osm-geojson-baker/1.0' },
         body: new URLSearchParams({ data: query }),
-        signal: AbortSignal.timeout(200_000),
+        signal: AbortSignal.timeout(400_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -82,4 +85,20 @@ for (const city of CITIES.filter((c) => !only.length || only.includes(c.id))) {
   await writeFile(`${OUT}${city.id}.terrain.json`, JSON.stringify(terrain));
   console.log(`  ground ${stats.low.toFixed(1)} to ${stats.high.toFixed(1)} m, street grade 95% ${(stats.grade95 * 100).toFixed(1)}%, max ${(stats.gradeMax * 100).toFixed(1)}%`);
   console.log(`${city.id}: ${count('road')} roads, ${count('building')} buildings, ${count('water')} water areas, ${(text.length / 1e6).toFixed(2)} MB`);
+}
+
+for (const region of REGIONS.filter((c) => !only.length || only.includes(c.id))) {
+  console.log(`${region.id}: loading`);
+  const raw = {};
+  for (const [name, query] of Object.entries(regionQueries(region))) {
+    raw[name] = await cached(`${region.id}-region-${name}`, query);
+    console.log(`  ${name}: ${raw[name].elements.length}`);
+  }
+  raw.elevation = await cached(`${region.id}-region-elevation`, { box: region.box, center: region.center, v: 1 }, () => downloadRegion(degrees(region, 2900)));
+  console.log(`  elevation ${raw.elevation.ground.w} x ${raw.elevation.ground.h}`);
+  raw.footprints = await cached(`${region.id}-region-footprints`, { box: region.box, center: region.center, v: 1 }, () => downloadFootprints(degrees(region)));
+  console.log(`  footprints ${raw.footprints.length}`);
+  const { file, log } = bakeRegion(region, raw);
+  for (const l of log) console.log(`  ${l}`);
+  await writeFile(`${OUT}${region.id}.region`, file);
 }

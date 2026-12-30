@@ -82,7 +82,7 @@ export class SoftCrash {
     car.z -= car.vz * dt;
     this.solid.clear();
     const { wheelbase, width } = car.spec;
-    const y = groundPose(car.x, car.z, car.yaw, wheelbase / 2, width / 2, pose.quaternion);
+    const y = groundPose(car.x, car.z, car.yaw, wheelbase / 2, width / 2, pose.quaternion, car.h);
     // The body already leans on its springs, and sits low over a broken wheel.
     const [fl, fr, rl, rr] = [0, 1, 2, 3].map((i) => this.sunk(i));
     pose.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(car.pitch + (fl + fr - rl - rr) / 2 / wheelbase, 0, car.roll + (fr + rr - fl - rl) / 2 / (width * 0.8))));
@@ -446,9 +446,9 @@ export class SoftCrash {
     pose.position.copy(origin);
     pose.quaternion.setFromRotationMatrix(this.m.makeBasis(left, up, ahead));
     car.free = pose;
-    const lim = this.scene.half - car.hw;
-    car.x = clamp(origin.x, -lim, lim);
-    car.z = clamp(origin.z, -lim, lim);
+    car.x = origin.x;
+    car.z = origin.z;
+    this.scene.keepIn(car);
     // Standing on its nose the car has no heading of its own.
     if (Math.hypot(ahead.x, ahead.z) > 0.3) {
       const yaw = Math.atan2(ahead.x, ahead.z);

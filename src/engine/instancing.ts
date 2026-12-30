@@ -14,6 +14,8 @@ export interface Placement {
   /** Depth, where it differs from the width. */
   sz?: number;
   color?: THREE.Color;
+  /** A street lamp of the tall kind. */
+  tall?: boolean;
   /** Lies on the ground, or in pieces. */
   down?: boolean;
   /** Radians it has been bent over while still standing. */
@@ -78,8 +80,12 @@ export class InstanceField {
   private grid = new Map<number, number[]>();
   private readonly cell = 80;
 
-  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly items: Placement[], public radius: number, capacity: number, private lights = false) {
-    this.mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, Math.min(capacity, items.length)));
+  /** Rows of `items` whose copy was taken away. */
+  private spare: number[] = [];
+
+  /** `open` fields take in and lose copies later on; `coloured` says whether those have a colour each. */
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly items: Placement[], public radius: number, capacity: number, private lights = false, open?: { coloured: boolean }) {
+    this.mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, open ? capacity : Math.min(capacity, items.length)));
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     limitCasters(this.mesh, (c) => this.casters[c]);
@@ -88,14 +94,39 @@ export class InstanceField {
     this.size = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius;
     this.shown = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1);
     geometry.setAttribute('iReach', this.shown);
-    if (items.some((i) => i.color)) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3).fill(1), 3);
+    if (open ? open.coloured : items.some((i) => i.color)) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3).fill(1), 3);
     for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor]) a?.setUsage(THREE.DynamicDrawUsage);
-    items.forEach((it, i) => {
-      const k = this.key(it.x, it.z);
-      const list = this.grid.get(k);
-      if (list) list.push(i);
-      else this.grid.set(k, [i]);
+    items.forEach((it, i) => this.file(it, i));
+  }
+
+  private file(it: Placement, i: number) {
+    const k = this.key(it.x, it.z);
+    const list = this.grid.get(k);
+    if (list) list.push(i);
+    else this.grid.set(k, [i]);
+  }
+
+  /** Take in more copies. Returns their indices. */
+  add(more: Placement[]): number[] {
+    this.lastX = Infinity;
+    return more.map((it) => {
+      const i = this.spare.pop() ?? this.items.length;
+      this.items[i] = it;
+      this.file(it, i);
+      return i;
     });
+  }
+  /** Let go of copies. `near` and `live` may still name them until the next `update`. */
+  remove(indices: number[]) {
+    if (!indices.length) return;
+    this.lastX = Infinity;
+    const gone = new Set(indices);
+    for (const k of new Set(indices.map((i) => this.key(this.items[i].x, this.items[i].z)))) {
+      const list = this.grid.get(k)?.filter((i) => !gone.has(i));
+      if (list?.length) this.grid.set(k, list);
+      else this.grid.delete(k);
+    }
+    this.spare.push(...indices);
   }
 
   private get capacity() {
@@ -117,7 +148,7 @@ export class InstanceField {
 
   /** Find the copies within reach of the camera. */
   update(x: number, z: number) {
-    if (Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * STEP) return;
+    if (this.lastX !== Infinity && Math.hypot(x - this.lastX, z - this.lastZ) < this.radius * STEP) return;
     this.lastX = x;
     this.lastZ = z;
     const found: [number, number][] = [];
@@ -177,7 +208,7 @@ export class InstanceField {
     if (!n) return;
     sendFirst(mesh.instanceMatrix, n);
     if (mesh.instanceColor) sendFirst(mesh.instanceColor, n);
-    if (items[0].state !== undefined) {
+    if (items[live[0]].state !== undefined) {
       const state = mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
       for (let k = 0; k < n; k++) state.setX(k, items[live[k]].state ?? 1);
       sendFirst(state, n);

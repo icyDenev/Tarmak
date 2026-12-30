@@ -1,6 +1,6 @@
 import type { Quaternion, Vector3 } from 'three';
 import type { Body } from '../world/collision';
-import { groundSlope } from '../world/terrain';
+import { groundAt, groundSlope } from '../world/terrain';
 import { clamp, damp, lerp } from '../util';
 import { unhurt } from './bruises';
 
@@ -61,6 +61,8 @@ export class Vehicle implements Body {
   hl: number;
   hw: number;
   mass: number;
+  /** Height of the road under it, which tells a bridge from what lies below. */
+  h = 0;
   /** Signed speed along the car's nose, m/s. */
   forwardSpeed = 0;
   /** Sideways slip speed, m/s, positive to the right. */
@@ -113,9 +115,11 @@ export class Vehicle implements Body {
     return this.speed * 3.6;
   }
 
-  place(x: number, z: number, yaw: number) {
+  /** Stand it somewhere, on the bridge at height `h` if there is one, and else on the land. */
+  place(x: number, z: number, yaw: number, h = -1e4) {
     this.x = x;
     this.z = z;
+    this.h = groundAt(x, z, h);
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = this.forwardSpeed = this.slip = 0;
     this.pitch = this.roll = this.pitchV = this.rollV = this.lastForward = 0;
@@ -188,7 +192,7 @@ export class Vehicle implements Body {
     if (this.braking) decel += spec.brake * road * (input.handbrake && brake < 0.05 ? 0.42 : brake);
     decel += ground.drag;
     if (throttle > 0.05 && vf < -0.5) decel += spec.brake;
-    const hill = groundSlope(this.x, this.z);
+    const hill = groundSlope(this.x, this.z, this.h);
     const pull = -G * (hill.x * sin + hill.z * cos);
     vf += (drive + pull) * dt;
     const stop = decel * dt;

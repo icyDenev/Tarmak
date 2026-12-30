@@ -3,8 +3,9 @@ import type { CityConfig } from '../config';
 import { Horn, threatens } from '../gameplay/horn';
 import { clamp, damp, makeRng, pick, wrapAngle } from '../util';
 import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city';
-import type { Body, Obb } from '../world/collision';
+import { type Body, type Obb, sameFloor } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
+import { groundAt, landAt } from '../world/terrain';
 import { MODEL_BODY, type ModelId, randomModel } from './fleet';
 import { unhurt } from './bruises';
 
@@ -26,6 +27,8 @@ export class TrafficCar implements Body {
   hl: number;
   hw: number;
   mass: number;
+  /** Height of the road under it. */
+  h = 0;
   readonly top: number;
   readonly bonnet: number;
   speed = 0;
@@ -58,6 +61,8 @@ export class TrafficCar implements Body {
 }
 
 const LIMIT = { m: 20, p: 15, s: 13.5, t: 11, r: 8, w: 4 };
+/** Speed that drivers keep to, in m/s. The open motorway is faster than one through town. */
+const limitOf = (e: GraphEdge) => LIMIT[e.road.kind] * (e.rural && e.road.kind === 'm' ? 1.6 : 1);
 
 /** Whether something at (dx, dz) from the player lies towards where they are heading or looking. `min` is the cosine of the widest angle. */
 export function inSight(dx: number, dz: number, yaw: number, view: number, min: number) {
@@ -74,11 +79,12 @@ export class Traffic {
   private rng = makeRng(Date.now() & 0xffff);
   private at = { x: 0, z: 0, dx: 0, dz: 0 };
   private spawnTimer = 0;
-  private drivable: GraphEdge[];
+  /** Streets around the player, and where they were looked up. */
+  private drivable: GraphEdge[] = [];
+  private lookedAt = { x: Infinity, z: Infinity };
 
   constructor(private city: City, private config: CityConfig, private count: number) {
     this.graph = city.map.graph;
-    this.drivable = this.graph.edges.filter((e) => e.drivable && e.len > 24);
   }
 
   /** Fill the streets around a point at the start of a run. */
@@ -87,6 +93,13 @@ export class Traffic {
   }
 
   private trySpawn(px: number, pz: number, sight: { yaw: number; view: number } | null, minDist: number) {
+    if (Math.hypot(px - this.lookedAt.x, pz - this.lookedAt.z) > 60) {
+      this.lookedAt = { x: px, z: pz };
+      this.drivable = [];
+      this.graph.forNearby(px, pz, 340, (e) => {
+        if (e.drivable && e.len > 24) this.drivable.push(e);
+      });
+    }
     if (!this.drivable.length) return;
     const e = pick(this.rng, this.drivable);
     const s = 8 + this.rng() * (e.len - 16);
@@ -105,9 +118,10 @@ export class Traffic {
     car.dir = e.road.oneway || this.rng() < 0.5 ? 1 : -1;
     car.s = car.dir > 0 ? s : e.len - s;
     car.lane = this.laneOffset(e);
-    car.cruise = LIMIT[e.road.kind] * (0.85 + this.rng() * 0.3);
+    car.cruise = limitOf(e) * (0.85 + this.rng() * 0.3);
     car.speed = car.cruise * 0.7;
     this.pose(car);
+    car.h = this.graph.deckAt(e, s) ?? landAt(car.x, car.z);
     car.yaw = Math.atan2(this.at.dx * car.dir, this.at.dz * car.dir);
     this.cars.push(car);
   }
@@ -115,7 +129,7 @@ export class Traffic {
   /** A parked car that was hit joins as a wreck, so it can be shoved around. */
   adopt(model: ModelId, color: THREE.Color, x: number, z: number, yaw: number) {
     const car = new TrafficCar(model, color, this.rng());
-    Object.assign(car, { x, z, yaw, crashed: 0 });
+    Object.assign(car, { x, z, yaw, h: landAt(x, z), crashed: 0 });
     this.cars.push(car);
   }
 
@@ -144,6 +158,7 @@ export class Traffic {
     const o = c.lane + c.shift;
     c.x = this.at.x - dz * o;
     c.z = this.at.z + dx * o;
+    c.h = this.graph.deckAt(c.edge, c.dir > 0 ? c.s : c.edge.len - c.s) ?? groundAt(c.x, c.z, c.h);
     return Math.atan2(dx, dz);
   }
 
@@ -173,6 +188,7 @@ export class Traffic {
         this.drive(c, dt, time, player, others, sirens);
         if (threatens(player, c)) c.horn.alarm(0.12 + c.phase * 0.3);
       }
+      c.h = groundAt(c.x, c.z, c.h);
       const honk = c.horn.update(dt);
       if (honk) this.honks.push({ car: c, long: honk === 'long' });
     }
@@ -235,7 +251,7 @@ export class Traffic {
     // Keep a gap to anything ahead in the lane.
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     const watch = (o: Obb) => {
-      if (o === (c as Obb)) return;
+      if (o === (c as Obb) || !sameFloor(o, c)) return;
       const dx = o.x - c.x, dz = o.z - c.z;
       const along = dx * fx + dz * fz;
       if (along < 0 || along > 40) return;
@@ -306,7 +322,7 @@ export class Traffic {
     c.dir = n.dir;
     c.s = this.cut(n.edge, from);
     c.lane = this.laneOffset(n.edge);
-    c.cruise = LIMIT[n.edge.road.kind] * (0.85 + this.rng() * 0.3);
+    c.cruise = limitOf(n.edge) * (0.85 + this.rng() * 0.3);
     const yaw2 = this.pose(c);
     const [x2, z2] = [c.x, c.z];
     [c.x, c.z] = [x0, z0];

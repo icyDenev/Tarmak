@@ -23,7 +23,7 @@ import { NO_REFLECT } from './engine/reflection';
 import { drivingFocus, Track } from './engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from './engine/sunShadow';
 import { makeConeMesh, setCone } from './engine/volumetrics';
-import { Session } from './gameplay/session';
+import { Session, startOn } from './gameplay/session';
 import { clamp01, damp, makeRng, pick } from './util';
 import { getCarModel, getStreetModels, PARTS } from './vehicles/carFormat';
 import { Fleet, MODEL_BODY, randomModel } from './vehicles/fleet';
@@ -35,9 +35,8 @@ import type { Snapped } from './world/breakables';
 import { WheelWork } from './vehicles/wheelwork';
 import { City } from './world/city';
 import type { Hole } from './world/collision';
-import { SurfaceMap } from './world/surfaces';
 import { floorAt } from './world/floor';
-import { groundAt, groundNormal, groundPose } from './world/terrain';
+import { groundAt, groundNormal, groundPose, lightDeck, standAt } from './world/terrain';
 import { Leaves } from './world/timber';
 import type { CityMap } from './world/osmLoader';
 import { makePropMaterial, part } from './world/propModels';
@@ -128,6 +127,16 @@ export class Game {
     g.city = new City(map, cityConfig, q, pipeline.reflection);
     g.scene.add(g.city.group);
     g.breaches = new Breaches(g.city.facade);
+    const rng = makeRng(314);
+    g.city.dressParked = (p) => {
+      const taxi = rng() < cityConfig.taxiShare * 0.25;
+      const r = rng();
+      p.model = taxi ? 'taxi' : randomModel(r, true);
+      p.color = taxi ? new THREE.Color(cityConfig.taxi) : pick(rng, PARKED_COLORS);
+    };
+    g.city.parked.forEach(g.city.dressParked);
+    const start = startOn(map.graph) ?? { x: 0, z: 0 };
+    await g.city.load(start.x, start.z, (f) => progress(0.35 + 0.35 * f, 'Raising the houses'));
     progress(0.7, 'Parking the traffic');
     await nextFrame();
     const [model, street, bounce] = await Promise.all([getCarModel(car), getStreetModels(), loadBounce(cityConfig.id)]);
@@ -136,7 +145,8 @@ export class Game {
     g.fleet = new Fleet(street);
     g.playerCar = new PlayerCar(car, model, color);
     g.playerCar.setRays(q.rays);
-    g.rays = new CarRays(g.city.rayScene, cityConfig.litWindows, pipeline.hdr);
+    g.rays = new CarRays(cityConfig.litWindows, pipeline.hdr);
+    g.city.watch(g.rays);
     g.rays.setSize(q.panorama);
     g.rays.fill(pipeline.renderer, g.session.player.x, g.session.player.z);
     g.hero.meshes = g.playerCar.casters;
@@ -154,13 +164,6 @@ export class Game {
       g.scene.add(g.rain);
     }
     g.particles.points.layers.set(NO_REFLECT);
-    const rng = makeRng(314);
-    for (const p of g.city.parked) {
-      const taxi = rng() < cityConfig.taxiShare * 0.25;
-      const r = rng();
-      p.model = taxi ? 'taxi' : randomModel(r, true);
-      p.color = taxi ? new THREE.Color(cityConfig.taxi) : pick(rng, PARKED_COLORS);
-    }
     pipeline.camera.far = q.viewDistance + 400;
     pipeline.volumetrics.lights.add(g.city.coneMesh, g.playerCar.beams, g.policeCones, g.spotCone);
     g.weather = weather;
@@ -182,7 +185,7 @@ export class Game {
     // Waves go below zero, so they need a format that can.
     if (q.waves && pipeline.hdr && WEATHER[weather].rain) g.ripples = new Ripples(24, q.waves, type);
     traceUniforms.uTraceFine.value.y = q.relief;
-    g.work = new WheelWork(SurfaceMap.draw(map), log, g.ripples, g.spray, g.sheets, cityUniforms.uNoise.value as THREE.DataTexture, (x, z) => map.graph.clearance(x, z, 8), WEATHER[weather], q.spray / 1500);
+    g.work = new WheelWork(g.city, log, g.ripples, g.spray, g.sheets, cityUniforms.uNoise.value as THREE.DataTexture, (x, z) => map.graph.clearance(x, z, 8), WEATHER[weather], q.spray / 1500);
     g.setTime(time);
     pipeline.grade.set(overcastGrade(cityConfig.grade, WEATHER[weather].overcast * 0.7));
     g.rig.snap(g.session.player);
@@ -257,6 +260,8 @@ export class Game {
     if (real > 0) this.slow = dt / real;
     session.view = this.rig.heading;
     session.update(dt, input);
+    standAt(v.h);
+    lightDeck(v.x, v.z);
     cityUniforms.uTime.value += dt;
     const time = cityUniforms.uTime.value;
     const night = cityUniforms.uNight.value;
@@ -534,7 +539,7 @@ export class Game {
     for (const o of [...traffic.cars, ...police.units.map((u) => u.car)]) {
       if (o.bruises[0] < 0.55 || Math.abs(o.x - v.x) + Math.abs(o.z - v.z) > 60 || Math.random() > dt * 4) continue;
       const f = o.hl - 0.6, ox = o.x + Math.sin(o.yaw) * f, oz = o.z + Math.cos(o.yaw) * f;
-      smoke.puff(ox + r(), groundAt(ox, oz) + 0.9, oz + r(), o.vx * 0.7, 1.2, o.vz * 0.7, 2, 1.8, 0.28, 0.85);
+      smoke.puff(ox + r(), groundAt(ox, oz, o.h) + 0.9, oz + r(), o.vx * 0.7, 1.2, o.vz * 0.7, 2, 1.8, 0.28, 0.85);
     }
     smoke.update(dt, this.pipeline.renderer.domElement.height / (2 * Math.tan((this.pipeline.camera.fov * Math.PI) / 360)));
   }
@@ -554,13 +559,13 @@ export class Game {
       }
       const t = (time * 2.1 + e.u.phase) % 1;
       const quick = (t * 6) % 1 > 0.35 ? 1 : 0.25;
-      slot.set(e.u.car.x, groundAt(e.u.car.x, e.u.car.z) + 1.9, e.u.car.z, 1.9 * quick * (0.35 + 0.65 * cityUniforms.uNight.value));
+      slot.set(e.u.car.x, groundAt(e.u.car.x, e.u.car.z, e.u.car.h) + 1.9, e.u.car.z, 1.9 * quick * (0.35 + 0.65 * cityUniforms.uNight.value));
       cityUniforms.uPoliceColor.value[i].copy(t < 0.5 ? RED : BLUE);
     }
     for (const { u, d } of near.slice(0, 10)) {
       if (d > 160) break;
       const a = time * 7.5 + u.phase * 6.28;
-      const y = groundAt(u.car.x, u.car.z) + (u.suv ? 1.95 : 1.62);
+      const y = groundAt(u.car.x, u.car.z, u.car.h) + (u.suv ? 1.95 : 1.62);
       for (const k of [0, 1]) {
         const b = a + k * Math.PI;
         this.v.set(u.car.x, y, u.car.z);
@@ -600,7 +605,7 @@ export class Game {
     rays.begin();
     const v = session.player, cam = this.pipeline.camera;
     fleet.begin(this.view);
-    if (this.playerCar.root.visible) fleet.addShadow(v.x, v.z, v.yaw, car.body.length, car.body.width);
+    if (this.playerCar.root.visible) fleet.addShadow(v.x, v.z, v.yaw, car.body.length, car.body.width, v.h);
     city.parked.forEach((p) => {
       if (p.gone) return;
       if (Math.abs(p.x - v.x) + Math.abs(p.z - v.z) < 60) rays.add(p.x, p.z, p.yaw, MODEL_BODY[p.model!], p.color!, false);
@@ -609,10 +614,10 @@ export class Game {
       // Far cars grow into place, so that none pops up.
       if (d < 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0, 0, 0, undefined, Math.min(1, (150 - d) / 20));
     });
-    for (const t of session.traffic.cars) rays.add(t.x, t.z, t.yaw, MODEL_BODY[t.model], t.color, true);
-    for (const u of session.police.units) rays.add(u.car.x, u.car.z, u.car.yaw, MODEL_BODY[u.model], POLICE_PAINT, true);
-    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
-    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
+    for (const t of session.traffic.cars) rays.add(t.x, t.z, t.yaw, MODEL_BODY[t.model], t.color, true, t.h);
+    for (const u of session.police.units) rays.add(u.car.x, u.car.z, u.car.yaw, MODEL_BODY[u.model], POLICE_PAINT, true, u.car.h);
+    for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises, 1, t.h);
+    for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises, 1, u.car.h);
     fleet.end();
   }
 

@@ -79,6 +79,8 @@ export class GarageUI {
         ' · ',
         h('a', { href: 'https://doi.org/10.5281/zenodo.18887460', target: '_blank', rel: 'noopener' }, 'Terrain: GEDTM30 © OpenGeoHub, CC BY 4.0'),
         ', USGS 3DEP · ',
+        h('a', { href: 'https://github.com/microsoft/GlobalMLBuildingFootprints', target: '_blank', rel: 'noopener' }, 'Some houses: Microsoft building footprints'),
+        ' · ',
         'Cars based on models by Darmstadt Graphics Group, Martin Trafas, Karol Miklas and ItsDiyor, modified (credits in Settings)',
       ),
     );

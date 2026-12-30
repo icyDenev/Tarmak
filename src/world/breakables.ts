@@ -25,6 +25,10 @@ interface Moving {
   /** Middle of the body in the model's own units. */
   middle: THREE.Vector3;
   scale: THREE.Vector3;
+  field: InstanceField;
+  index: number;
+  /** Place among the felled trees. */
+  slot?: number;
   show(pose: THREE.Matrix4): void;
   pose: THREE.Matrix4;
   resting: boolean;
@@ -73,11 +77,30 @@ export class Breakables {
   }
 
   /** Tie the collision posts of a field to its instances. */
-  register(field: InstanceField, kind: PostKind) {
-    field.items.forEach((it, index) => {
-      if (it.post !== undefined) this.owner.set(it.post, { field, index, kind });
+  register(field: InstanceField, kind: PostKind, indices: Iterable<number> = field.items.keys()) {
+    this.kinds.set(field, kind);
+    for (const index of indices) {
+      const { post } = field.items[index];
+      if (post !== undefined) this.owner.set(post, { field, index, kind });
+    }
+  }
+  /** The part of the city that these belong to is being taken away. Call this before the field lets go of them. */
+  forget(field: InstanceField, indices: number[]) {
+    const gone = new Set(indices);
+    for (const i of indices) {
+      const { post } = field.items[i];
+      if (post !== undefined) this.owner.delete(post);
+    }
+    const lost = (o: { field: InstanceField; index: number }) => o.field === field && gone.has(o.index);
+    this.swaying = this.swaying.filter((s) => !lost(s));
+    this.moving = this.moving.filter((o) => {
+      if (!lost(o)) return true;
+      this.loose.remove(o.body);
+      if (o.slot !== undefined) this.timber.get(field)?.hide(o.slot);
+      return false;
     });
   }
+  private kinds = new Map<InstanceField, PostKind>();
 
   /** Start the fall of everything that was broken since the last call. */
   collect(): Snapped[] {
@@ -114,7 +137,7 @@ export class Breakables {
 
   /** Cut a tree of every kind now, so that the first one to be hit does not hold up the game. */
   prepare() {
-    for (const { field, kind } of this.owner.values()) if (kind === 'tree') this.trees(field);
+    for (const [field, kind] of this.kinds) if (kind === 'tree') this.trees(field);
   }
 
   private trees(field: InstanceField) {
@@ -158,14 +181,14 @@ export class Breakables {
     body.strike(new THREE.Vector3(0, foot - mid, 0), new THREE.Vector3(hit.vx * 0.75, 0.4 + speed * 0.03, hit.vz * 0.75));
     body.leafy = true;
     this.loose.add(body);
-    this.moving.push({ body, middle: new THREE.Vector3(0, mid / sy, 0), scale: new THREE.Vector3(sx, sy, sx), show: (m) => t.move(slot, m), pose: new THREE.Matrix4(), resting: false });
+    this.moving.push({ body, middle: new THREE.Vector3(0, mid / sy, 0), scale: new THREE.Vector3(sx, sy, sx), field, index, slot, show: (m) => t.move(slot, m), pose: new THREE.Matrix4(), resting: false });
     return { y: cy, r: crown.r * sx };
   }
 
   private topple(field: InstanceField, index: number, item: Placement, kind: Exclude<PostKind, 'tree'>, hit: BrokenPost) {
     const speed = Math.hypot(hit.vx, hit.vz) || 1;
     const [hx, hy, hz] = this.shape[kind];
-    const half = new THREE.Vector3(hx * item.sx, hy * item.sy, hz * item.sx);
+    const half = new THREE.Vector3(hx * item.sx, (item.tall ? 4.65 : hy) * item.sy, hz * item.sx);
     const rule = POST_RULES[kind];
     const body = new RigidBody(new THREE.Vector3(item.x, item.y + half.y + 0.03, item.z), half, new THREE.Vector3(), rule.mass, undefined, 0.01, 0.5, kind === 'bin' ? 0.35 : 0.2);
     body.q.setFromAxisAngle(UP, item.yaw);
@@ -179,7 +202,7 @@ export class Breakables {
   private follow(field: InstanceField, index: number, item: Placement, body: RigidBody, middle: THREE.Vector3) {
     item.pose = new THREE.Matrix4();
     this.loose.add(body);
-    this.moving.push({ body, middle, scale: new THREE.Vector3(item.sx, item.sy, item.sx), show: () => field.refresh(index), pose: item.pose, resting: false });
+    this.moving.push({ body, middle, scale: new THREE.Vector3(item.sx, item.sy, item.sx), field, index, show: () => field.refresh(index), pose: item.pose, resting: false });
   }
 
   /** Let something that hangs on a wall fall off it. */

@@ -161,20 +161,21 @@ export class Fleet {
     this.shadow.count = 0;
   }
 
-  addShadow(x: number, z: number, yaw: number, length: number, width: number) {
+  /** `h` is the height it was last seen at, which tells a bridge from what lies below. */
+  addShadow(x: number, z: number, yaw: number, length: number, width: number, h: number) {
     const i = this.shadow.count;
     if (i >= this.shadow.instanceMatrix.count) return;
     this.shadow.count++;
-    this.m.compose(this.p.set(x, groundPose(x, z, yaw, length * 0.3, width * 0.5, this.q) + 0.025, z), this.q, this.s.set(width * 1.35, 1, length * 1.16));
+    this.m.compose(this.p.set(x, groundPose(x, z, yaw, length * 0.3, width * 0.5, this.q, h) + 0.025, z), this.q, this.s.set(width * 1.35, 1, length * 1.16));
     this.shadow.setMatrixAt(i, this.m);
   }
 
-  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1) {
+  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1, h = -1e4) {
     const mesh = this.meshes[id];
     let i = mesh.count;
     if (i >= CAPACITY[id]) return;
     const b = MODEL_BODY[id];
-    const sees = this.view ? this.view.sees(x, groundAt(x, z), z, b.length * 0.6 + 1, true, true) : CASTS;
+    const sees = this.view ? this.view.sees(x, groundAt(x, z, h), z, b.length * 0.6 + 1, true, true) : CASTS;
     if (!sees) return;
     mesh.count++;
     if (sees & CASTS) {
@@ -186,13 +187,13 @@ export class Fleet {
         i = first;
       }
     }
-    const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
+    const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q, h);
     this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
     mesh.setMatrixAt(i, this.m);
     mesh.setColorAt(i, color);
     this.info[id].setXYZW(i, brake, lights, spin, phase);
     this.hurt[id].setXYZW(i, ...hurt);
-    this.addShadow(x, z, yaw, b.length * size, b.width * size);
+    this.addShadow(x, z, yaw, b.length * size, b.width * size, h);
   }
 
   end() {

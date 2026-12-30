@@ -4,7 +4,7 @@ import type { Placement } from '../engine/instancing';
 import { makeRng } from '../util';
 import { pointInArea, type CityMap } from './osmLoader';
 import { box, cyl, part } from './propModels';
-import { groundAt } from './terrain';
+import { landAt as groundAt } from './terrain';
 
 /**
  * Finishing touches for a few well-known places, on top of what the map data gives. They are

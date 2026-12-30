@@ -1,7 +1,10 @@
 import { clamp } from '../util';
+import type { Bounds } from './osmLoader';
 
 /** An oriented box on the ground: centre, heading (forward = (sin, cos)), half length and half width. */
 export interface Obb {
+  /** Height of the ground or bridge it stands on. Things far above or below each other never meet. */
+  h?: number;
   x: number;
   z: number;
   yaw: number;
@@ -50,6 +53,7 @@ export const contact: Contact = { nx: 0, nz: 0, depth: 0, x: 0, z: 0 };
 
 /** Separating-axis overlap test. Returns a shared Contact object, or null. */
 export function obbOverlap(a: Obb, b: Obb): Contact | null {
+  if (!sameFloor(a, b)) return null;
   const rr = Math.hypot(a.hl, a.hw) + Math.hypot(b.hl, b.hw);
   if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 > rr * rr) return null;
   corners(a, ca);
@@ -105,6 +109,7 @@ export function obbOverlap(a: Obb, b: Obb): Contact | null {
 
 /** Shortest surface-to-surface distance between two oriented boxes, in metres. 0 when they touch or overlap. */
 export function obbDistance(a: Obb, b: Obb): number {
+  if (!sameFloor(a, b)) return Infinity;
   if (obbOverlap(a, b)) return 0;
   corners(a, ca);
   corners(b, cb);
@@ -270,6 +275,28 @@ function roomAt({ rooms, slide, closed = false }: Interior, along: number, len: 
   };
 }
 
+/** Walls and posts of one tile, as plain data. */
+export interface Solids {
+  segs: Float32Array;
+  tags: number[];
+  interiors: (Interior | null)[];
+  los: number[];
+  his: number[];
+  posts: Float32Array;
+  rules: (PostRule | null)[];
+  postLo: number[];
+  postHi: number[];
+}
+/** Where they ended up in the world that took them in. */
+export interface Adopted {
+  segs: number[];
+  posts: number[];
+}
+/** Headroom that a car needs. */
+const ROOF = 2;
+/** Whether two bodies are on the same floor. */
+export const sameFloor = (a: { h?: number }, b: { h?: number }) => !(Math.abs((a.h ?? NaN) - (b.h ?? NaN)) > 3);
+
 /** Solid scenery: wall segments and round posts, in a uniform grid. */
 export class CollisionWorld {
   private segs: number[] = [];
@@ -295,12 +322,92 @@ export class CollisionWorld {
   /** Where and how `resolve` last found its strongest contact. The normal points at the body. */
   readonly last = { x: 0, z: 0, nx: 0, nz: 0, post: false, wall: null as WallHit | null };
 
-  constructor(public half: number) {
-    const h = half;
-    this.addSegment(-h, -h, h, -h);
-    this.addSegment(h, -h, h, h);
-    this.addSegment(h, h, -h, h);
-    this.addSegment(-h, h, -h, -h);
+  /** Heights between which the walls and posts added next stand. */
+  lo = -Infinity;
+  hi = Infinity;
+  private los: number[] = [];
+  private his: number[] = [];
+  private postLo: number[] = [];
+  private postHi: number[] = [];
+  /** Height that questions are asked from; whatever ends below it or starts above a car's roof is not there. */
+  level = NaN;
+  readonly bounds: Bounds;
+
+  /** Walled in by a square of this half-size, or by any other rectangle; null builds loose parts for `adopt`. */
+  constructor(around: number | Bounds | null) {
+    this.bounds = typeof around === 'number' ? [-around, -around, around, around] : around ?? [-1e6, -1e6, 1e6, 1e6];
+    if (!around) return;
+    const [x0, z0, x1, z1] = this.bounds;
+    this.addSegment(x0, z0, x1, z0);
+    this.addSegment(x1, z0, x1, z1);
+    this.addSegment(x1, z1, x0, z1);
+    this.addSegment(x0, z1, x0, z0);
+  }
+
+  /** Nobody leaves the map. */
+  keepIn(b: { x: number; z: number; hw: number }) {
+    const [x0, z0, x1, z1] = this.bounds;
+    b.x = clamp(b.x, x0 + b.hw, x1 - b.hw);
+    b.z = clamp(b.z, z0 + b.hw, z1 - b.hw);
+  }
+
+  /** Everything added so far, to be handed to another world. */
+  pack(): Solids {
+    return { segs: new Float32Array(this.segs), tags: this.tags, interiors: this.interiors, los: this.los, his: this.his, posts: new Float32Array(this.posts), rules: this.rules, postLo: this.postLo, postHi: this.postHi };
+  }
+  /** Rows of `segs` and of `posts` that are free again. */
+  private spareSegs: number[] = [];
+  private sparePosts: number[] = [];
+  /** Take in the walls and posts of a tile. `car` gives the new index of each parked car. */
+  adopt(s: Solids, car: (index: number) => number): Adopted {
+    const segs: number[] = [], posts: number[] = [];
+    for (let i = 0; i < s.tags.length; i++) {
+      this.tag = s.tags[i] > 0 ? car(s.tags[i] - 1) + 1 : s.tags[i];
+      this.interior = s.interiors[i];
+      this.lo = s.los[i];
+      this.hi = s.his[i];
+      segs.push(this.addSegment(s.segs[i * 4], s.segs[i * 4 + 1], s.segs[i * 4 + 2], s.segs[i * 4 + 3]));
+    }
+    this.tag = 0;
+    this.interior = null;
+    for (let i = 0; i < s.rules.length; i++) {
+      this.lo = s.postLo[i];
+      this.hi = s.postHi[i];
+      posts.push(this.addPost(s.posts[i * 3], s.posts[i * 3 + 1], s.posts[i * 3 + 2], s.rules[i]));
+    }
+    this.lo = -Infinity;
+    this.hi = Infinity;
+    return { segs, posts };
+  }
+  /** Take a tile out again. */
+  drop({ segs, posts }: Adopted) {
+    const gone = new Set(segs), cells = new Set<number>();
+    for (const id of segs) this.cellsOf(id, (c) => cells.add(c));
+    for (const c of cells) {
+      const list = this.segGrid.get(c)?.filter((id) => !gone.has(id));
+      if (list?.length) this.segGrid.set(c, list);
+      else this.segGrid.delete(c);
+    }
+    const lost = new Set(posts);
+    for (const c of new Set(posts.map((id) => this.postCell[id]))) {
+      const list = this.postGrid.get(c)?.filter((id) => !lost.has(id));
+      if (list?.length) this.postGrid.set(c, list);
+      else this.postGrid.delete(c);
+    }
+    for (const id of segs) this.interiors[id] = null;
+    this.spareSegs.push(...segs);
+    this.sparePosts.push(...posts);
+  }
+  private postCell: number[] = [];
+  private cellsOf(id: number, visit: (cell: number) => void) {
+    const [x0, z0, x1, z1] = this.segs.slice(id * 4, id * 4 + 4);
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / (CELL / 3)));
+    let last = NaN;
+    for (let i = 0; i <= n; i++) {
+      const c = this.cell(Math.floor((x0 + ((x1 - x0) * i) / n) / CELL), Math.floor((z0 + ((z1 - z0) * i) / n) / CELL));
+      if (c !== last) visit(c);
+      last = c;
+    }
   }
 
   private cell(cx: number, cz: number) {
@@ -308,22 +415,22 @@ export class CollisionWorld {
   }
 
   addSegment(x0: number, z0: number, x1: number, z1: number) {
-    const id = this.segs.length / 4;
-    this.segs.push(x0, z0, x1, z1);
-    this.tags.push(this.tag);
-    this.stamp.push(0);
-    this.interiors.push(this.tag < 0 ? this.interior : null);
-    const len = Math.hypot(x1 - x0, z1 - z0);
-    const n = Math.max(1, Math.ceil(len / (CELL / 3)));
-    let last = NaN;
-    for (let i = 0; i <= n; i++) {
-      const c = this.cell(Math.floor((x0 + ((x1 - x0) * i) / n) / CELL), Math.floor((z0 + ((z1 - z0) * i) / n) / CELL));
-      if (c === last) continue;
-      last = c;
+    const id = this.spareSegs.pop() ?? this.tags.length;
+    this.segs[id * 4] = x0;
+    this.segs[id * 4 + 1] = z0;
+    this.segs[id * 4 + 2] = x1;
+    this.segs[id * 4 + 3] = z1;
+    this.tags[id] = this.tag;
+    this.stamp[id] = 0;
+    this.interiors[id] = this.tag < 0 ? this.interior : null;
+    this.los[id] = this.lo;
+    this.his[id] = this.hi;
+    this.cellsOf(id, (c) => {
       const list = this.segGrid.get(c);
       if (list) list.push(id);
       else this.segGrid.set(c, [id]);
-    }
+    });
+    return id;
   }
 
   addBox(b: Obb) {
@@ -340,10 +447,14 @@ export class CollisionWorld {
 
   /** `rule` says how it breaks; without one it never does. Returns the post's id. */
   addPost(x: number, z: number, r: number, rule: PostRule | null = null) {
-    const id = this.posts.length / 3;
-    this.posts.push(x, z, r);
-    this.rules.push(rule);
-    const c = this.cell(Math.floor(x / CELL), Math.floor(z / CELL));
+    const id = this.sparePosts.pop() ?? this.rules.length;
+    this.posts[id * 3] = x;
+    this.posts[id * 3 + 1] = z;
+    this.posts[id * 3 + 2] = r;
+    this.rules[id] = rule;
+    this.postLo[id] = this.lo;
+    this.postHi[id] = this.hi;
+    const c = (this.postCell[id] = this.cell(Math.floor(x / CELL), Math.floor(z / CELL)));
     const list = this.postGrid.get(c);
     if (list) list.push(id);
     else this.postGrid.set(c, [id]);
@@ -351,6 +462,7 @@ export class CollisionWorld {
   }
 
   private each(x: number, z: number, r: number, seg: (i: number) => void, post?: (i: number) => void) {
+    const { level } = this;
     this.tick++;
     // Segments are rasterised by sampling, so look one third of a cell further than the radius.
     const m = r + CELL / 3;
@@ -360,9 +472,11 @@ export class CollisionWorld {
         for (const i of this.segGrid.get(c) ?? []) {
           if (this.stamp[i] === this.tick) continue;
           this.stamp[i] = this.tick;
+          // Comparisons with NaN are false: without a height, everything counts.
+          if (level > this.his[i] || level + ROOF < this.los[i]) continue;
           seg(i * 4);
         }
-        if (post) for (const i of this.postGrid.get(c) ?? []) post(i * 3);
+        if (post) for (const i of this.postGrid.get(c) ?? []) if (!(level > this.postHi[i] || level + ROOF < this.postLo[i])) post(i * 3);
       }
   }
 
@@ -371,6 +485,7 @@ export class CollisionWorld {
    * Returns the strongest impact speed, in m/s.
    */
   resolve(b: Body): number {
+    if (b.h !== undefined) this.level = b.h;
     const s = Math.sin(b.yaw);
     const c = Math.cos(b.yaw);
     const r = b.hw;
@@ -448,10 +563,7 @@ export class CollisionWorld {
         }
       });
     }
-    // Hard guarantee: nobody leaves the district.
-    const lim = this.half - b.hw;
-    b.x = clamp(b.x, -lim, lim);
-    b.z = clamp(b.z, -lim, lim);
+    this.keepIn(b);
     return impact;
   }
 

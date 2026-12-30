@@ -3,6 +3,7 @@ import { clamp, makeRng, wrapAngle } from '../util';
 import type { City } from '../world/city';
 import type { Body } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
+import { landAt } from '../world/terrain';
 import { MODEL_BODY, type ModelId } from './fleet';
 import { Vehicle, type DriveInput } from './physics';
 import { inSight } from './traffic';
@@ -136,7 +137,7 @@ export class Police {
       const e = this.graph.edges[p.edge];
       this.graph.at(e, p.s, this.at);
       const toward = this.at.dx * -dx + this.at.dz * -dz > 0 ? 1 : -1;
-      u.car.place(p.x, p.z, Math.atan2(this.at.dx * toward, this.at.dz * toward));
+      u.car.place(p.x, p.z, Math.atan2(this.at.dx * toward, this.at.dz * toward), this.graph.deckAt(e, p.s) ?? undefined);
       const v = Math.min(18, 6 + Math.hypot(player.vx, player.vz) * 0.6);
       u.car.vx = Math.sin(u.car.yaw) * v;
       u.car.vz = Math.cos(u.car.yaw) * v;
@@ -148,7 +149,8 @@ export class Police {
 
   /** Follow the road the player is on, always taking the straightest exit. Returns the place `ahead` metres on. */
   private lookAhead(player: Body, ahead: number): { edge: GraphEdge; s: number; dir: 1 | -1 } | null {
-    const p = this.graph.nearest(player.x, player.z, 40, (e) => e.drivable);
+    const land = landAt(player.x, player.z), h = player.h ?? land;
+    const p = this.graph.nearest(player.x, player.z, 40, (e) => e.drivable && this.graph.sameFloor(e, h, land));
     if (!p) return null;
     let edge = this.graph.edges[p.edge];
     this.graph.at(edge, p.s, this.at);
@@ -199,7 +201,7 @@ export class Police {
       const off = n === 1 ? 0 : (i - (n - 1) / 2) * (rules.roadblockGap ? Math.max(5.6, width / n) : 5.15);
       const u = new PoliceUnit(!rules.roadblockGap && i % 2 === 1, rules, this.serial++);
       u.role = 'block';
-      u.car.place(x - dz * off, z + dx * off, along + Math.PI / 2 + (i % 2 ? 0.22 : -0.22));
+      u.car.place(x - dz * off, z + dx * off, along + Math.PI / 2 + (i % 2 ? 0.22 : -0.22), this.graph.deckAt(spot.edge, spot.s) ?? undefined);
       this.units.push(u);
     }
     return true;
@@ -231,10 +233,12 @@ export class Police {
   }
 
   /** Way points along the road network from a car to a point. */
-  private findPath(car: Body, goal: { x: number; z: number }): number[] | null {
-    const ok = (e: GraphEdge) => e.drivable;
-    const a = this.graph.nearest(car.x, car.z, 90, ok);
-    const b = this.graph.nearest(goal.x, goal.z, 90, ok);
+  private findPath(car: Body, goal: { x: number; z: number; h?: number }): number[] | null {
+    const road = ({ x, z, h }: { x: number; z: number; h?: number }) => {
+      const land = landAt(x, z);
+      return this.graph.nearest(x, z, 90, (e) => e.drivable && (h === undefined || this.graph.sameFloor(e, h, land)));
+    };
+    const a = road(car), b = road(goal);
     if (!a || !b) return null;
     const out: number[] = [];
     const walk = (e: GraphEdge, s0: number, s1: number) => {

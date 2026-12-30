@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CAP, CROWNS, LAYERS, RAY_REACH, RayField, type RayScene, SPAN, TEXEL, TILE } from '../src/engine/rayField';
-import { type Building, type CityMap, parseCity, pointInArea } from '../src/world/osmLoader';
+import { type Building, parseCity, pointInArea } from '../src/world/osmLoader';
 
 const box = (x0: number, z0: number, x1: number, z1: number, height: number, base = 0): Building => ({ rings: [[x0, z0, x1, z0, x1, z1, x0, z1]], y: 0, height, base });
-const scene = (buildings: Building[], rest: Partial<RayScene> = {}): RayScene => ({ map: { buildings, parks: [], beaches: [], water: [] } as unknown as CityMap, trees: [], lamps: [], lampHead: { y: 6, reach: 1 }, ...rest });
+const scene = (buildings: Building[], rest: Partial<RayScene> = {}): RayScene => ({ houses: buildings, greens: [], trees: [], lamps: [], lampHead: () => ({ y: 6, reach: 1 }), ...rest });
 
 /** A copy of the texture, put together from the finished tiles as the graphics card does it. */
 function reader(f: RayField) {
@@ -39,8 +39,8 @@ const toRing = (b: Building, x: number, z: number) => Math.min(...b.rings.flatMa
 
 describe('the map that rays run through', () => {
   it('knows the distance to every wall of a real district', () => {
-    const map = parseCity(JSON.parse(readFileSync(new URL('../src/world/cities/varna.geojson', import.meta.url), 'utf8')));
-    const r = reader(new RayField(scene(map.buildings, { map })));
+    const map = parseCity(JSON.parse(readFileSync(new URL('../src/world/cities/sofia.geojson', import.meta.url), 'utf8')));
+    const r = reader(new RayField(scene(map.buildings)));
     const [cx, cz] = [-6, 144];
     expect(r.fill(cx, cz)).toBe(64);
     const close = map.buildings.filter((b) => Math.hypot(b.rings[0][0] - cx, b.rings[0][1] - cz) < RAY_REACH + 250);
@@ -80,6 +80,19 @@ describe('the map that rays run through', () => {
     expect(r.fill(0, 0)).toBeGreaterThan(0);
     expect(r.get(8, -2, 0).v[1]).toBe(CAP);
     expect(r.get(-2, 2, 0).v[2]).toBe(CAP);
+  });
+  it('follows parts of the city that come and go', () => {
+    const f = new RayField(), r = reader(f);
+    const [here, there] = [scene([box(-20, -20, 0, 0, 12)]), scene([box(-90, -70, -60, -40, 30)])];
+    f.put(here);
+    f.put(there);
+    r.fill(0, 0);
+    expect(r.get(-10, -10, 0).v[0]).toBeLessThan(0);
+    expect(r.get(-75, -55, 1).v[0]).toBe(30);
+    f.out(there);
+    expect(r.fill(0, 0)).toBeGreaterThan(0);
+    expect(r.get(-75, -55, 0).v[0]).toBe(CAP);
+    expect(r.get(-10, -10, 0).v[0]).toBeLessThan(0);
   });
   it('makes only the tiles that come into reach as the car drives on, and keeps the height of the tallest', () => {
     const f = new RayField(scene([box(300, 0, 320, 20, 90), box(-20, 0, 0, 20, 12)]));

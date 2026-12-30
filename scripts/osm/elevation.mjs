@@ -52,6 +52,9 @@ export async function patient(url, tries = 5, pause = 10_000) {
   }
 }
 
+/** Elevation for a box in degrees: south, west, north, east. */
+export const downloadRegion = async ([south, west, north, east]) => ({ ground: await window(GEDTM, [west, south, east, north]) });
+
 export async function downloadElevation(city) {
   const box = reachBox(city.center);
   if (city.elevation === 'usgs') {

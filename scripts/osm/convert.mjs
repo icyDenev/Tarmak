@@ -1,4 +1,4 @@
-import { clipLine, clipRing, coastToSea, joinLines, pointInRing, pointSegDist, projector, ringArea, simplify, simplifyRing } from './geo.mjs';
+import { boxOf, clipLine, clipRing, coastToSea, grow, inBox, joinLines, pointInRing, pointSegDist, projector, ringArea, simplify, simplifyRing } from './geo.mjs';
 import { landmarkKey } from './detail.mjs';
 
 /** How far past the playable square water is kept, so the sea reaches the horizon. */
@@ -59,10 +59,21 @@ const metres = (v) => {
   if (n === undefined) return undefined;
   return /ft|'/.test(v) ? n * 0.3048 : n;
 };
+const lengthOf = (pts) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
 const hash = (n) => {
   const s = Math.sin(n * 12.9898) * 43758.5453;
   return s - Math.floor(s);
 };
+
+/** Land outside the streets of a whole city: woods, fields and paved yards. */
+function coverOf(tags) {
+  if (tags.natural === 'wood' || tags.landuse === 'forest') return { t: 'wood', ...(tags.leaf_type === 'needleleaved' ? { n: 1 } : {}) };
+  if (/^(scrub|heath)$/.test(tags.natural)) return { t: 'scrub' };
+  if (/^(orchard|vineyard)$/.test(tags.landuse)) return { t: 'orchard', ...(tags.landuse === 'vineyard' ? { v: 1 } : {}) };
+  if (/^(farmland|farmyard)$/.test(tags.landuse)) return { t: 'field' };
+  if (/^(industrial|commercial|retail|port|railway|construction|quarry)$/.test(tags.landuse) || tags.amenity === 'parking' || /^(apron|runway)$/.test(tags.aeroway)) return { t: 'yard', ...(tags.amenity === 'parking' ? { p: 1 } : {}) };
+  return null;
+}
 
 /** What a building is or is made of, where that changes how it looks: church, kiosk, glass, brick, concrete, hotel, shop. */
 function buildingKind(tags) {
@@ -77,13 +88,50 @@ function buildingKind(tags) {
   return undefined;
 }
 
+/** Things by square of the map, so that neighbours are found without looking at everything. */
+export class Cells {
+  constructor(size) {
+    this.size = size;
+    this.map = new Map();
+  }
+  add(x, y, it) {
+    const k = `${Math.floor(x / this.size)},${Math.floor(y / this.size)}`;
+    if (!this.map.has(k)) this.map.set(k, []);
+    this.map.get(k).push(it);
+  }
+  /** Everything within one cell's size of a point, and some beyond. */
+  near(x, y) {
+    return this.box(x - this.size, y - this.size, x + this.size, y + this.size);
+  }
+  box(x0, y0, x1, y1) {
+    const out = [];
+    const c = (v) => Math.floor(v / this.size);
+    for (let i = c(x0); i <= c(x1); i++) for (let j = c(y0); j <= c(y1); j++) out.push(...(this.map.get(`${i},${j}`) ?? []));
+    return out;
+  }
+  within(ring) {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of ring) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    return this.box(x0, y0, x1, y1);
+  }
+}
+
+/** Storeys of an untagged building in a whole city: houses are low, the middle of the town is not. */
+function likelyLevels(b, city) {
+  if (/^(house|detached|semidetached_house|bungalow|villa|cabin|farm)$/.test(b.type)) return [1, 3];
+  if (/^(industrial|warehouse|retail|supermarket|hangar|barn|greenhouse|stable|transportation)$/.test(b.type)) return [1, 2];
+  if (Math.hypot(b.cx, b.cy) < 1400) return city.levels;
+  if (/^(apartments|residential|dormitory|hotel)$/.test(b.type)) return b.area > 230 ? [4, 8] : [2, 4];
+  return b.area < 260 ? [1, 3] : b.area < 900 ? [2, 5] : [1, 3];
+}
+
 /**
  * Convert raw Overpass responses to the compact GeoJSON the game bundles.
  * Feature types (`t`): road, building, water, park, beach, plaza, signal. See detail.mjs for the smaller things.
  */
 export function convert(city, district, water) {
   const { toLocal, toLonLat } = projector(city.center);
-  const half = city.size / 2;
+  const half = boxOf(city.box ?? city.size / 2);
   const line = (g) => (g ?? []).filter(Boolean).map((p) => toLocal(p.lon, p.lat));
   const features = [];
   const push = (type, coordinates, properties) =>
@@ -129,7 +177,7 @@ export function convert(city, district, water) {
     for (const p of polygons(el)) {
       const cx = p.outer.reduce((s, q) => s + q[0], 0) / p.outer.length;
       const cy = p.outer.reduce((s, q) => s + q[1], 0) / p.outer.length;
-      if (Math.abs(cx) > half || Math.abs(cy) > half) continue;
+      if (!inBox([cx, cy], half)) continue;
       const area = Math.abs(ringArea(p.outer));
       if (area < (isPart ? 4 : 18)) continue;
       const levels = num(tags['building:levels']);
@@ -143,25 +191,29 @@ export function convert(city, district, water) {
         rh: metres(tags['roof:height']),
         color: tags['building:colour'],
         landmark: landmarkKey(city, tags),
-        kind: buildingKind(tags),
+        kind: buildingKind(tags), type: tags.building,
       });
     }
   }
   // Untagged buildings take after their tagged neighbours; streets are usually built to one height.
-  const tagged = outlines.filter((o) => o.h !== undefined && o.area > 80 && o.h < 60);
+  const tagged = new Cells(90);
+  for (const o of outlines) if (o.h !== undefined && o.area > 80 && o.h < 60) tagged.add(o.cx, o.cy, o);
   for (const b of [...outlines, ...parts]) {
     if (b.h !== undefined) continue;
-    const [lo, hi] = city.levels;
+    const [lo, hi] = city.box ? likelyLevels(b, city) : city.levels;
     let levels = lo + (hi - lo) * hash(b.seed);
-    const around = tagged.map((o) => [Math.hypot(o.cx - b.cx, o.cy - b.cy), o.h]).filter(([d]) => d < 90).sort((p, q) => p[0] - q[0]).slice(0, 5);
+    const alike = (o) => !city.box || (o.area < 260) === (b.area < 260);
+    const around = tagged.near(b.cx, b.cy).filter(alike).map((o) => [Math.hypot(o.cx - b.cx, o.cy - b.cy), o.h]).filter(([d]) => d < 90).sort((p, q) => p[0] - q[0]).slice(0, 5);
     if (around.length > 1) levels = (around.map((q) => q[1]).sort((p, q) => p - q)[around.length >> 1] - 1) / 3.3 + hash(b.seed) * 1.6 - 0.8;
     b.h = (b.area < 60 ? 1 : Math.max(1, Math.round(levels))) * 3.3 + 1;
     if (b.mh >= b.h) b.h = b.mh + 3.3;
   }
   // Where detailed parts cover most of an outline, the parts replace it.
   const buildings = parts.slice();
+  const partCells = new Cells(60);
+  for (const p of parts) partCells.add(p.cx, p.cy, p);
   for (const [i, o] of outlines.entries()) {
-    const within = parts.filter((p) => pointInRing([p.cx, p.cy], o.outer));
+    const within = partCells.within(o.outer).filter((p) => pointInRing([p.cx, p.cy], o.outer));
     if (within.length) for (const p of [o, ...within]) {
       p.group ??= i;
       p.landmark ??= o.landmark;
@@ -196,8 +248,13 @@ export function convert(city, district, water) {
       for (const p of polygons(w)) pushPolygon(p, { t: 'plaza' }, half, 0.4, 60);
       continue;
     }
-    if ((tags.tunnel && tags.tunnel !== 'no' && tags.tunnel !== 'building_passage') || num(tags.layer) < 0) continue;
-    if (cls === 'motorway' && num(tags.layer) > 0) continue; // elevated expressways do not fit a flat district
+    const under = tags.tunnel && tags.tunnel !== 'no' && tags.tunnel !== 'building_passage';
+    // In a whole city a short underpass stays, level with the ground, so that no street is cut in two.
+    if (city.box ? under && lengthOf(line(w.geometry)) > 160 : under || num(tags.layer) < 0) continue;
+    const bridge = !!city.box && !under && tags.bridge && tags.bridge !== 'no';
+    // 1 runs under something, 2 is the open cutting that leads there.
+    const sunk = !city.box || bridge || def.k === 'w' ? 0 : under ? 1 : num(tags.layer) < 0 ? 2 : 0;
+    if (cls === 'motorway' && num(tags.layer) > 0 && !city.box) continue; // elevated expressways do not fit a flat district
     if (['private', 'no'].includes(tags.access) && cls !== 'pedestrian') continue;
     const link = tags.highway.endsWith('_link');
     const reverse = tags.oneway === '-1';
@@ -232,7 +289,8 @@ export function convert(city, district, water) {
           }
         }
       }
-      if (through > 2) {
+      if (bridge) room = Infinity;
+      else if (through > 2) {
         if (def.k === 'r' || def.k === 'w') continue;
         for (const bi of crossed) buildings[bi].mh = Math.min(6, buildings[bi].h - 1);
         room = Infinity;
@@ -240,6 +298,8 @@ export function convert(city, district, water) {
       const fit = Math.max(5, Math.min(width, 2 * (room - 0.8)));
       const props = { t: 'road', k: def.k, w: +fit.toFixed(1), l: fit < lanes * 2.5 ? Math.max(1, Math.floor(fit / 2.7)) : lanes };
       if (oneway) props.o = 1;
+      if (bridge) props.br = Math.max(1, num(tags.layer) || 1);
+      if (sunk) props.tu = sunk;
       if (def.park && fit > lanes * 3.25 + 3.5) props.p = 1;
       const name = tags['name:en'] || tags.name;
       if (name) props.n = name;
@@ -251,7 +311,7 @@ export function convert(city, district, water) {
   for (const el of district.elements) {
     if (el.type !== 'node' || el.tags?.highway !== 'traffic_signals') continue;
     const p = toLocal(el.lon, el.lat);
-    if (Math.abs(p[0]) < half && Math.abs(p[1]) < half) push('Point', toLonLat(p), { t: 'signal' });
+    if (inBox(p, half)) push('Point', toLonLat(p), { t: 'signal' });
   }
 
   for (const b of buildings) {
@@ -263,20 +323,27 @@ export function convert(city, district, water) {
     if (b.color && /^#[0-9a-f]{6}$/i.test(b.color)) props.c = b.color;
     if (b.landmark) props.lm = b.landmark;
     if (b.kind) props.b = b.kind;
-    pushPolygon(b, props, half + 60, 0.25, 3);
+    pushPolygon(b, props, grow(half, 60), 0.25, 3);
   }
 
   // ---- ground cover ----------------------------------------------------------------------------
   for (const el of district.elements) {
     const tags = el.tags ?? {};
     if (tags.building || tags['building:part'] || tags.highway) continue;
-    const t = tags.natural === 'beach' ? 'beach' : tags.place === 'square' ? 'plaza' : tags.leisure || tags.landuse === 'grass' ? 'park' : null;
+    const cover = city.box && coverOf(tags);
+    if (cover) {
+      for (const p of polygons(el)) pushPolygon(p, { ...cover, ...(cover.t === 'field' ? { s: el.id % 97 } : {}) }, half, 1.2, 150);
+      continue;
+    }
+    if (city.box && !tags.natural && !tags.leisure && tags.place !== 'square' && tags.landuse !== 'grass' && tags.landuse !== 'village_green') continue;
+    if (city.box && tags.natural && !/^(beach|sand)$/.test(tags.natural)) continue;
+    const t = /^(beach|sand)$/.test(tags.natural) ? 'beach' : tags.place === 'square' ? 'plaza' : tags.leisure || tags.landuse === 'grass' ? 'park' : null;
     const lm = landmarkKey(city, tags);
     if (t) for (const p of polygons(el)) pushPolygon(p, lm ? { t, lm } : { t }, half, 0.6, 80);
   }
 
   // ---- water -----------------------------------------------------------------------------------
-  const wide = half + WATER_MARGIN;
+  const wide = grow(half, WATER_MARGIN);
   const coast = [];
   for (const el of water.elements) {
     const tags = el.tags ?? {};

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BAY, FLOOR } from '../world/facade/modules';
 import { groundAt, groundNormal } from '../world/terrain';
 import { cityUniforms, HAZE_GLSL, POLICE_LIGHTS } from './cityMaterial';
-import { CROWNS, LAYERS, RAY_REACH, RayField, type RayScene, SPAN, TEXEL, TILE, TREE_KINDS } from './rayField';
+import { CROWNS, LAYERS, RAY_REACH, RayField, type RayScene, type RayWatcher, SPAN, TEXEL, TILE, TREE_KINDS } from './rayField';
 import { SKY_GLSL, skyUniforms } from './sky';
 
 /** Other cars that rays can meet: the closest ones. */
@@ -317,7 +317,7 @@ const sunLight = { value: new THREE.Color() };
 export const carRayUniforms = { ...rayUniforms, uRaySunLight: sunLight };
 
 /** Follows the player's car: keeps the map for the rays up to date, and draws the panorama that rough and curved surfaces mirror. */
-export class CarRays {
+export class CarRays implements RayWatcher {
   private field: RayField;
   private target: THREE.WebGLRenderTarget;
   /** Carries a finished tile to the texture. three.js only hands over the pixels of this kind of texture. */
@@ -327,11 +327,11 @@ export class CarRays {
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private at = new THREE.Vector3();
   private n = new THREE.Vector3();
-  private cars: { d: number; x: number; z: number; yaw: number; hl: number; hw: number; h: number; r: number; g: number; b: number; on: number }[] = [];
+  private cars: { d: number; x: number; z: number; yaw: number; hl: number; hw: number; h: number; y: number; r: number; g: number; b: number; on: number }[] = [];
   private eye = { value: new THREE.Vector3() };
 
-  constructor(scene: RayScene, lit: number, hdr: boolean) {
-    this.field = new RayField(scene);
+  constructor(lit: number, hdr: boolean) {
+    this.field = new RayField();
     this.patch = new THREE.Data3DTexture(this.field.data, TILE, TILE, LAYERS);
     this.patch.type = THREE.HalfFloatType;
     this.target = new THREE.WebGLRenderTarget(256, 128, { type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping });
@@ -385,6 +385,13 @@ export class CarRays {
     } while (performance.now() < end);
   }
 
+  put(scene: RayScene) {
+    this.field.put(scene);
+  }
+  out(scene: RayScene) {
+    this.field.out(scene);
+  }
+
   /** A tree or a lamp has fallen here. */
   spoil(x: number, z: number) {
     this.field.spoil(x, z);
@@ -394,10 +401,10 @@ export class CarRays {
   begin() {
     this.cars.length = 0;
   }
-  add(x: number, z: number, yaw: number, body: { length: number; width: number; height: number }, color: THREE.Color, on: boolean) {
+  add(x: number, z: number, yaw: number, body: { length: number; width: number; height: number }, color: THREE.Color, on: boolean, h?: number) {
     const p = rayUniforms.uRaySelf.value;
     const d = Math.hypot(x - p.x, z - p.y);
-    if (d < CAR_REACH) this.cars.push({ d, x, z, yaw, hl: body.length / 2, hw: body.width / 2, h: body.height, r: color.r, g: color.g, b: color.b, on: on ? 1 : 0 });
+    if (d < CAR_REACH) this.cars.push({ d, x, z, yaw, hl: body.length / 2, hw: body.width / 2, h: body.height, y: groundAt(x, z, h), r: color.r, g: color.g, b: color.b, on: on ? 1 : 0 });
   }
 
   /** Call `begin`, `add` for every other car, and then this, before the picture is drawn. */
@@ -421,7 +428,7 @@ export class CarRays {
       const c = this.cars[i];
       const k = Math.min(1, (edge - c.d) / (edge * 0.15));
       u.uRayCar.value[i].set(c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw));
-      u.uRayCarSize.value[i].set(c.hl * k, c.hw * k, c.h * k, groundAt(c.x, c.z));
+      u.uRayCarSize.value[i].set(c.hl * k, c.hw * k, c.h * k, c.y);
       u.uRayCarPaint.value[i].set(c.r, c.g, c.b, c.on);
     }
     const old = renderer.getRenderTarget();

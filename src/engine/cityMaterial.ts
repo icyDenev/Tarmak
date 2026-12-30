@@ -18,6 +18,8 @@ export const cityUniforms = {
   uSnow: { value: 0 },
   uLampMap: { value: null as THREE.Texture | null },
   uMapHalf: { value: 1000 },
+  /** The light map holds only what lies this close to the camera. */
+  uLampReach: { value: 1e6 },
   uLampColor: { value: new THREE.Color('#ffc890') },
   uHeadPos: { value: new THREE.Vector3() },
   uHeadDir: { value: new THREE.Vector3(0, 0, 1) },
@@ -62,7 +64,7 @@ vec4 cityPos = vec4(transformed, 1.0);
   cityPos = instanceMatrix * cityPos;
 #endif
 vCityPos = (modelMatrix * cityPos).xyz;
-vCityAGL = vCityPos.y - groundHeight(vCityPos.xz);
+vCityAGL = aboveGround(vCityPos);
 `;
 export const HAZE_GLSL = /* glsl */ `
 uniform vec3 uHaze;
@@ -95,6 +97,10 @@ uniform sampler2D uLampMap;
 uniform sampler2D uNoise;
 uniform sampler2DArray uMicro;
 uniform float uMapHalf;
+uniform float uLampReach;
+/** Lamplight that is taken for granted further away. */
+float farLamp = 0.1;
+float lampNear(vec3 p) { return 1.0 - smoothstep(uLampReach * 0.85, uLampReach, distance(p.xz, cameraPosition.xz)); }
 uniform vec3 uLampColor;
 uniform vec3 uHeadPos;
 uniform vec3 uHeadDir;
@@ -138,7 +144,7 @@ vec3 cityLight(vec3 p, vec3 n, vec3 nCoat, vec2 rough) {
   vec2 a2 = max(rough, vec2(0.12));
   a2 *= a2; a2 *= a2;
   vec2 uv = (p.xz + n.xz * 2.0) / (2.0 * uMapHalf) + 0.5;
-  float lamp = texture2D(uLampMap, uv).r;
+  float lamp = mix(farLamp, texture2D(uLampMap, uv).r, lampNear(p));
   float facing = 0.45 + 0.55 * max(n.y, 0.0);
   float glow = lamp * lamp * 4.6 * exp(-max(vCityAGL - 5.0, 0.0) * 0.2) * uNight;
   vec3 sum = vec3(0.0);

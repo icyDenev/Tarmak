@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
+import { isRegion } from './openMap';
 import { packProbes, PROBE_VALUES, readProbes, spreadProbes } from '../src/engine/lightProbes';
 
 const open = (name: string) => readFileSync(new URL(`../src/world/cities/${name}`, import.meta.url));
@@ -12,7 +13,8 @@ describe.each(CITIES.map((c) => c.id))('bounced light: %s', (id) => {
   it('has all its probes and covers the map; if not, run npm run light:bake', () => {
     expect(p.count).toBe(45835);
     expect(p.there.reduce((s, b) => s + b.toString(2).replaceAll('0', '').length, 0)).toBe(p.count);
-    expect(p.half).toBe(JSON.parse(open(`${id}.geojson`).toString()).properties.size / 2);
+    // In a whole city the probes cover the 2 x 2 km in the middle.
+    expect(p.half).toBe(isRegion(id) ? 1000 : JSON.parse(open(`${id}.geojson`).toString()).properties.size / 2);
   });
   it('leaves no place on the grid without light', () => {
     const { sky, day, evening } = spreadProbes(p);

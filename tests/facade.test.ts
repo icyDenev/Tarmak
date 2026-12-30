@@ -1,15 +1,15 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { TRADES } from '../src/world/facade/goods';
 import { layerOf, MODULES } from '../src/world/facade/modules';
 import { planColumns, STYLES, styleOf } from '../src/world/facade/plan';
 import { applyPortraits, PORTRAITS } from '../src/world/facade/portraits';
-import { parseCity, pointInArea } from '../src/world/osmLoader';
-import { parseTerrain } from '../src/world/terrain';
+import { pointInArea } from '../src/world/osmLoader';
 import { makeRng } from '../src/util';
+import { openMap, openMaps } from './openMap';
 
-const read = (name: string) => JSON.parse(readFileSync(new URL(`../src/world/cities/${name}`, import.meta.url), 'utf8'));
+const maps = await openMaps();
+const varna = await openMap('varna');
 
 describe('facade styles', () => {
   it('use only modules that are drawn', () => {
@@ -26,8 +26,8 @@ describe('facade styles', () => {
 });
 
 describe.each(CITIES.map((c) => c.id))('buildings of %s', (id) => {
-  const terrain = parseTerrain(read(`${id}.terrain.json`));
-  const map = parseCity(read(`${id}.geojson`), terrain);
+  const map = maps[id];
+  const { terrain } = map;
   it('stand clear of the ground, so that no window is cut off by it', () => {
     let buried = 0;
     for (const b of map.buildings) {
@@ -49,7 +49,7 @@ describe.each(CITIES.map((c) => c.id))('buildings of %s', (id) => {
 });
 
 describe('portraits of real buildings', () => {
-  const map = parseCity(read('varna.geojson'), parseTerrain(read('varna.terrain.json')));
+  const map = varna;
   const before = map.buildings.length;
   const list = PORTRAITS.varna;
   const found = applyPortraits(map, list);

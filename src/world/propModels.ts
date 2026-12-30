@@ -7,8 +7,8 @@ import { REACH_GLSL } from '../engine/instancing';
 import { movedDepth } from '../engine/sunShadow';
 import { makeRng } from '../util';
 
-/** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it. */
-export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6, flood: 7, room: 8 } as const;
+/** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it, `stone` cut limestone, `gilt` a golden dome. */
+export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6, flood: 7, room: 8, stone: 9, gilt: 10 } as const;
 
 /** Give a primitive the attributes every prop shares, so primitives can be merged. */
 export function part(g: THREE.BufferGeometry, color: string, glow: number = 0, metal = 0): THREE.BufferGeometry {
@@ -42,7 +42,7 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
     vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; varying vec3 vGlow; varying float vShine; ${REACH_GLSL}`,
     // Distant lamps and signals brighten where they stand; everything else grows out of the ground.
     vertexMain: 'vGlow = vec3(aGlow, iState); vShine = 1.0; if (iReach < 0.0) vShine = reachFade(); else transformed *= reachFade();',
-    fragmentPars: `varying vec3 vGlow; varying float vShine; float pRust; ${onWall ? BREACH_GLSL : ''}`,
+    fragmentPars: `varying vec3 vGlow; varying float vShine; float pRust; vec3 pTilt = vec3(0.0); ${onWall ? BREACH_GLSL : ''}`,
     // Weathered paint: streaks and scuffs everywhere, rust on bare metal, splashed dirt near the ground.
     color: /* glsl */ `
       ${onWall ? 'if (uHoles > 0 && breached(vCityPos)) discard;' : ''}
@@ -55,9 +55,25 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
         pRust = vGlow.y * smoothstep(0.60, 0.78, spot.r * 0.55 + streak.b * 0.35 + low * 0.22);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.085, 0.035) * (0.6 + 0.8 * spot.g), pRust * 0.85);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.175, 0.14), low * 0.42 * spot.g);
+      } else if (vGlow.x > 8.5 && vGlow.x < 9.5) {
+        // Courses of cut limestone, no two blocks quite alike, darkened where rain runs and soot stays.
+        vec3 face = normalize(cross(dFdx(vCityPos), dFdy(vCityPos)));
+        float along = abs(face.y) > 0.7 ? vCityPos.x : dot(vCityPos.xz, normalize(vec2(-face.z, face.x) + 1e-5));
+        float row = floor(vCityPos.y / 0.46), v = fract(vCityPos.y / 0.46);
+        float u = along / 0.95 + fract(row * 0.5) + 0.13 * sin(row * 7.1), id = fract(sin(dot(vec2(floor(u), row), vec2(12.99, 78.23))) * 437.5);
+        float px = fwidth(vCityPos.y) + fwidth(along), near = clamp(1.0 - px * 9.0, 0.0, 1.0);
+        vec2 joint = min(vec2(fract(u), v), 1.0 - vec2(fract(u), v)) * vec2(0.95, 0.46);
+        float seam = 1.0 - smoothstep(0.004, 0.02 + px, min(joint.x, joint.y));
+        vec4 broad = texture2D(uNoise, vec2(along, vCityPos.y * 0.25) / 7.0), fine = texture2D(uNoise, vec2(along, vCityPos.y) * 0.9);
+        diffuseColor.rgb *= mix(1.0, 0.84 + 0.3 * id, 0.35 + 0.65 * near) * (0.74 + 0.4 * broad.g) * (0.9 + 0.2 * fine.a);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.86, 0.78), broad.b * 0.6);
+        diffuseColor.rgb *= 1.0 - 0.45 * seam * near;
+        diffuseColor.rgb *= 1.0 - 0.45 * uWet * 0.6;
+        pTilt = (vec3(0.0, 1.0, 0.0) * (v < 0.5 ? -1.0 : 1.0) * step(joint.y, joint.x)) * seam * near * 0.35 + (fine.rgb - 0.5) * 0.12 * near;
       }`,
     // Uneven paint, cast stone and rust; laid on from whichever side the surface faces most.
     normal: /* glsl */ `
+      if (vGlow.x > 8.5 && vGlow.x < 9.5) normal = normalize(normal + (viewMatrix * vec4(pTilt, 0.0)).xyz);
       #if BUMPS > 0
       if (vGlow.x < 0.5 && vGlow.y < 1.5) {
         float near = smoothstep(30.0, 8.0, length(vViewPosition));
@@ -69,8 +85,8 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
       }
       #endif`,
     // A metal value of 2 stands for glass.
-    roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); roughnessFactor *= 1.0 - 0.35 * uWet;',
-    metalness: 'metalnessFactor = vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
+    roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); if (vGlow.x > 8.5) roughnessFactor = vGlow.x > 9.5 ? 0.36 : 0.9; roughnessFactor *= 1.0 - 0.35 * uWet;',
+    metalness: 'metalnessFactor = vGlow.x > 9.5 ? 0.88 : vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
     emissive: /* glsl */ `
       if (vGlow.x > 0.5) {
         if (vGlow.x < 1.5) totalEmissiveRadiance += uLampColor * 7.0 * uNight * step(vGlow.z, 2.5);
@@ -78,6 +94,9 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
           float on = step(abs(vGlow.x - 2.0 - vGlow.z), 0.1);
           vec3 c = vGlow.x < 2.5 ? vec3(1.0, 0.05, 0.03) : vGlow.x < 3.5 ? vec3(1.0, 0.5, 0.03) : vec3(0.05, 1.0, 0.45);
           totalEmissiveRadiance += c * on * 5.5;
+        } else if (vGlow.x > 8.5) {
+          // Floodlights at the foot of the walls.
+          totalEmissiveRadiance += diffuseColor.rgb * (vGlow.x > 9.5 ? vec3(0.55, 0.52, 0.34) : vec3(1.0, 0.76, 0.42) * (0.14 + 0.95 * exp(-vCityAGL / 11.0))) * uNight;
         } else if (vGlow.x > 7.5) totalEmissiveRadiance += uLampColor * 0.75 * uNight;
         else if (vGlow.x > 6.5) totalEmissiveRadiance += diffuseColor.rgb * uLampColor * uNight * mix(0.34, 0.15, smoothstep(2.0, 70.0, vCityAGL));
         else if (vGlow.x > 5.5) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 3.2, uNight);
@@ -88,7 +107,7 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
 }
 
 /** Height of the light source above the road, and its distance from the pole towards the road (+x). */
-export const LAMP_HEAD = { american: { y: 8.1, reach: 2.2 }, european: { y: 6.4, reach: 0.9 } };
+export const LAMP_HEAD = { american: { y: 8.1, reach: 2.2 }, european: { y: 6.4, reach: 0.9 }, mast: { y: 9.15, reach: 2 } };
 
 export function lampGeometry(american: boolean): THREE.BufferGeometry {
   if (american) {
@@ -291,8 +310,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const aim = (g: THREE.BufferGeometry, d: THREE.Vector3, from: THREE.Vector3, spin = 0) => g.rotateY(spin).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.clone().normalize())).translate(from.x, from.y, from.z);
 
 /** Trees stand upright on the y axis, one geometry per kind, so that they can be cut through when hit. */
-export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'): THREE.BufferGeometry {
+export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer' | 'bush'): THREE.BufferGeometry {
   const rng = makeRng(kind.length);
+  if (kind === 'bush') return bushGeometry(rng);
   if (kind === 'palm') {
     const parts: THREE.BufferGeometry[] = [];
     let px = 0;
@@ -394,6 +414,22 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'):
     nor.setXYZ(i, v.x, v.y, v.z);
   }
   return merged;
+}
+/** A shrub as wide as it is high, about 1.2 m: sprays of leaves that start near the ground. */
+function bushGeometry(rng: () => number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], green = new THREE.Color('#55753a');
+  for (let i = 0; i < 15; i++) {
+    const a = i * 2.39996, out = Math.sqrt((i + 0.5) / 15);
+    const d = new THREE.Vector3(Math.cos(a) * out * 1.25, 0.35 + (1 - out) * 1.1, Math.sin(a) * out * 1.25).normalize();
+    const c = green.clone().multiplyScalar(0.62 + 0.3 * d.y + rng() * 0.2);
+    parts.push(aim(card(0.95, 0.95 + rng() * 0.2, LEAF_U, c), d, new THREE.Vector3(Math.cos(a) * out * 0.35, 0.02, Math.sin(a) * out * 0.35), rng() * 6.28));
+  }
+  const g = mergeGeometries(parts.map(upright)), p = g.getAttribute('position'), n = g.getAttribute('normal'), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i), p.getY(i) * 0.9, p.getZ(i)).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  return g;
 }
 const upright = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
 

@@ -82,9 +82,15 @@ You are being busted while a police car is within 5 ft (1.524 m, bodywork to bod
 | Miami, Ocean Drive | `miami-beach.geojson` |
 | New York, Midtown Manhattan | `nyc.geojson` |
 | Central Sofia | `sofia.geojson` |
-| Central Varna and Primorski Blvd | `varna.geojson` |
+| All of Varna, from Hemus in the west to St. Constantine and Helena, and south to Zvezditsa, Galata and Borovets | `varna.region` |
 
-Each has a `.terrain.json` beside it with the height of the ground. They live in `src/world/cities/` and each covers about 2 × 2 km. The game never contacts a map server. To refresh them, run `npm run maps:fetch`, or `npm run maps:fetch -- varna` for one. The "Bake maps" GitHub Actions workflow does the same.
+The maps live in `src/world/cities/`. A `.geojson` covers about 2 × 2 km and has a `.terrain.json` beside it with the height of the ground.
+
+Varna is about 24 × 15 km in one packed file of 512 m squares, with its heights and bridges inside (`scripts/osm/regionBake.mjs` writes it, `src/world/region.ts` reads it). Only the squares around the car are built, by workers in the background (`tileMaker.ts`), and `city.ts` puts them into the scene a little per frame. Roads on bridges have their own height; `decks.ts` says which level a car is on.
+
+What lines its streets follows open street photos from Mapillary, looked at but not copied into the game: pale patched asphalt, small paving stones, tall steel masts, fences between carriageways, the railings and wires of the Asparuhov bridge, and the columns and lamps of the tunnel at the Sea Garden. The models are in `src/world/streetKit.ts`, the surfaces in `src/world/ground.ts` (`worn`).
+
+The game never contacts a map server. To refresh them, run `npm run maps:fetch`, or `npm run maps:fetch -- varna` for one. The "Bake maps" GitHub Actions workflow does the same.
 
 Trees, park paths, walls, pools, fountains and shops stand where OpenStreetMap has them. Real shop names never reach the game: `scripts/osm/parody.mjs` swaps them for invented ones while baking. `src/world/landmarks.ts` adds the finishing touches to Bryant Park and the library behind it. `src/world/places.ts` does the same for Varna: the gate of the Sea Garden, the base of the Cherno More hotel, the Festival Complex, the square with Starbuckles, the paving and the beach.
 

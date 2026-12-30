@@ -191,7 +191,7 @@ function massRing(m: Mass): number[] {
 
 export const masses = (b: Building, add: readonly Mass[] = []): Building[] => add.map((m) => {
   const [roof, rise] = m.cap ?? [undefined, 0];
-  return { rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } };
+  return { rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined }, guest: b.guest };
 });
 
 /** Give the buildings of a map their portraits, and add the parts that are missing. Returns how many portraits found their building. */

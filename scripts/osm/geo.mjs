@@ -73,8 +73,14 @@ export function simplifyRing(r, tol) {
   return out.length >= 3 ? out : r;
 }
 
-/** Clip a polyline to the square |x|,|y| <= h. Returns the pieces that lie inside. */
+/** A box as west, south, east, north. A single number stands for the square |x|, |y| <= h. */
+export const boxOf = (h) => (typeof h === 'number' ? [-h, -h, h, h] : h);
+export const grow = (h, by) => { const [w, s, e, n] = boxOf(h); return [w - by, s - by, e + by, n + by]; };
+export const inBox = ([x, y], h, margin = 0) => { const [w, s, e, n] = boxOf(h); return x > w + margin && x < e - margin && y > s + margin && y < n - margin; };
+
+/** Clip a polyline to a box. Returns the pieces that lie inside. */
 export function clipLine(pts, h) {
+  const [west, south, east, north] = boxOf(h);
   const out = [];
   let cur = null;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -84,8 +90,8 @@ export function clipLine(pts, h) {
     let t1 = 1;
     let ok = true;
     for (const [d, lo, hi] of [
-      [b[0] - a[0], -h - a[0], h - a[0]],
-      [b[1] - a[1], -h - a[1], h - a[1]],
+      [b[0] - a[0], west - a[0], east - a[0]],
+      [b[1] - a[1], south - a[1], north - a[1]],
     ]) {
       if (d === 0) {
         if (lo > 0 || hi < 0) ok = false;
@@ -117,19 +123,20 @@ export function clipLine(pts, h) {
   return out.filter((l) => l.length > 1);
 }
 
-/** Sutherland-Hodgman clip of a ring to the square |x|,|y| <= h. */
+/** Sutherland-Hodgman clip of a ring to a box. */
 export function clipRing(ring, h) {
   let r = ring;
-  for (const [axis, sign] of [[0, 1], [0, -1], [1, 1], [1, -1]]) {
+  const [west, south, east, north] = boxOf(h);
+  for (const [axis, sign, edge] of [[0, 1, east], [0, -1, west], [1, 1, north], [1, -1, south]]) {
     const out = [];
-    const inside = (p) => p[axis] * sign <= h;
+    const inside = (p) => p[axis] * sign <= edge * sign;
     for (let i = 0; i < r.length; i++) {
       const a = r[i];
       const b = r[(i + 1) % r.length];
       const cross = () => {
-        const t = (sign * h - a[axis]) / (b[axis] - a[axis]);
+        const t = (edge - a[axis]) / (b[axis] - a[axis]);
         const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        p[axis] = sign * h;
+        p[axis] = edge;
         return p;
       };
       if (inside(a)) {
@@ -174,18 +181,21 @@ export function joinLines(lines, directed = false) {
 }
 
 /**
- * Turn coastlines into sea polygons inside the square of half-size h. OpenStreetMap draws coastlines
+ * Turn coastlines into sea polygons inside a box. OpenStreetMap draws coastlines
  * with land on the left and water on the right, so the sea ring runs clockwise: follow the coast,
- * then walk the square's edge clockwise to the next place where a coast enters.
+ * then walk the edge of the box clockwise to the next place where a coast enters.
  * Returns [{ outer, holes }].
  */
 export function coastToSea(lines, h) {
+  const [W, S, E, N] = boxOf(h);
+  const [wide, high] = [E - W, N - S];
+  const round = 2 * (wide + high);
   const joined = joinLines(lines, true);
   const islands = [];
   const chains = [];
   for (const l of joined) {
     const closed = same(l[0], l[l.length - 1]);
-    if (closed && l.every(([x, y]) => Math.abs(x) <= h && Math.abs(y) <= h)) {
+    if (closed && l.every(([x, y]) => x >= W && x <= E && y >= S && y <= N)) {
       islands.push(l.slice(0, -1));
       continue;
     }
@@ -194,20 +204,20 @@ export function coastToSea(lines, h) {
     const merged = closed ? joinLines(pieces, true) : pieces;
     for (const c of merged) chains.push(c);
   }
-  const onEdge = ([x, y]) => Math.abs(Math.abs(x) - h) < 1e-3 || Math.abs(Math.abs(y) - h) < 1e-3;
+  const onEdge = ([x, y]) => Math.min(Math.abs(x - W), Math.abs(x - E), Math.abs(y - S), Math.abs(y - N)) < 1e-3;
   const usable = chains.filter((c) => onEdge(c[0]) && onEdge(c[c.length - 1]));
   // Position along the edge, clockwise from the north-west corner.
   const pos = ([x, y]) => {
-    if (Math.abs(y - h) < 1e-3) return x + h;
-    if (Math.abs(x - h) < 1e-3) return 2 * h + (h - y);
-    if (Math.abs(y + h) < 1e-3) return 4 * h + (h - x);
-    return 6 * h + (y + h);
+    if (Math.abs(y - N) < 1e-3) return x - W;
+    if (Math.abs(x - E) < 1e-3) return wide + (N - y);
+    if (Math.abs(y - S) < 1e-3) return wide + high + (E - x);
+    return 2 * wide + high + (y - S);
   };
   const corners = [
-    [2 * h, [h, h]],
-    [4 * h, [h, -h]],
-    [6 * h, [-h, -h]],
-    [8 * h, [-h, h]],
+    [wide, [E, N]],
+    [wide + high, [E, S]],
+    [2 * wide + high, [W, S]],
+    [round, [W, N]],
   ];
   const seas = [];
   const left = new Set(usable);
@@ -224,10 +234,10 @@ export function coastToSea(lines, h) {
       for (const c of usable) {
         if (c !== first && !left.has(c)) continue;
         let d = pos(c[0]) - from;
-        if (d < 0) d += 8 * h;
+        if (d < 0) d += round;
         if (d < gap) [gap, next] = [d, c];
       }
-      for (const [k, p] of [...corners, ...corners.map(([k2, p2]) => [k2 + 8 * h, p2])])
+      for (const [k, p] of [...corners, ...corners.map(([k2, p2]) => [k2 + round, p2])])
         if (k > from && k < from + gap) ring.push(p);
       if (next === first || !next) break;
       cur = next;
@@ -242,7 +252,7 @@ export function coastToSea(lines, h) {
     }
   }
   if (!usable.length && islands.some((i) => ringArea(i) > 0)) {
-    seas.push({ outer: [[-h, h], [h, h], [h, -h], [-h, -h]], holes: islands.filter((i) => ringArea(i) > 0) });
+    seas.push({ outer: [[W, N], [E, N], [E, S], [W, S]], holes: islands.filter((i) => ringArea(i) > 0) });
   }
   return seas;
 }

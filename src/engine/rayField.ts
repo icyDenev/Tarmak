@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Building, CityMap } from '../world/osmLoader';
+import type { Building } from '../world/osmLoader';
 import type { Placement } from './instancing';
 
 /** Metres per texel, texels per tile side, and tiles per side of the window that travels with the car. */
@@ -24,18 +24,30 @@ export const CROWNS: Record<TreeKind, [number, number, number]> = {
   street: [4.4, 2.35, 2.3], boulevard: [5.9, 3.1, 3.1], palm: [8.4, 2.7, 1.2], conifer: [5.6, 1.7, 4.3],
 };
 
-/** What a ray can meet that stands still. */
-export interface RayScene {
-  map: CityMap;
-  trees: { item: Placement; kind: TreeKind }[];
-  lamps: Placement[];
-  lampHead: { y: number; reach: number };
+/** A house as the car mirrors it. */
+export type Mirrored = Pick<Building, 'rings' | 'base' | 'y' | 'height' | 'tint' | 'glazed'>;
+/** Someone who keeps up with what stands around: `out` takes away what an earlier `put` brought. */
+export interface RayWatcher {
+  put(scene: RayScene): void;
+  out(scene: RayScene): void;
 }
 
-interface Edge { ax: number; az: number; dx: number; dz: number; len: number; b: Building }
+/** What a ray can meet that stands still, in one part of the city. */
+export interface RayScene {
+  houses: Mirrored[];
+  /** Outlines of grass, sand and water. */
+  greens: { rings: number[][] }[];
+  trees: { item: Placement; kind: TreeKind }[];
+  lamps: Placement[];
+  lampHead(l: Placement): { y: number; reach: number };
+}
+
+interface Edge { ax: number; az: number; dx: number; dz: number; len: number; b: Mirrored }
 interface Tree { x: number; z: number; y: number; r: number; sx: number; sy: number; item: Placement }
 interface Lamp { x: number; z: number; y: number; item: Placement }
-interface Job { tx: number; tz: number; block: number; top: number; edges: Edge[]; houses: Building[]; trees: Tree[]; lamps: Lamp[]; green: CityMap['parks'] }
+interface Job { tx: number; tz: number; block: number; top: number; edges: Edge[]; houses: Mirrored[]; trees: Tree[]; lamps: Lamp[]; green: RayScene['greens'] }
+/** Things by tile, and which part of the city each came with. */
+type Files<T> = Map<number, { what: T; of: RayScene }[]>;
 
 const half = THREE.DataUtils.toHalfFloat;
 const WHITE = new THREE.Color('#b8b0a4');
@@ -62,50 +74,71 @@ export class RayField {
   readonly data = new Uint16Array(TILE * TILE * 4 * LAYERS);
   private held = new Array<number>(TILES * TILES).fill(NaN);
   private tops = new Float32Array(TILES * TILES);
-  private houses = new Map<number, Building[]>();
-  private trees = new Map<number, Tree[]>();
-  private lamps = new Map<number, Lamp[]>();
-  private greens: { a: CityMap['parks'][number]; x0: number; x1: number; z0: number; z1: number }[] = [];
+  private houses: Files<Mirrored> = new Map();
+  private trees: Files<Tree> = new Map();
+  private lamps: Files<Lamp> = new Map();
+  private greens: { of: RayScene; a: RayScene['greens'][number]; x0: number; x1: number; z0: number; z1: number }[] = [];
   private job: Job | null = null;
 
-  constructor(scene: RayScene) {
+  constructor(scene?: RayScene) {
     this.texture = new THREE.DataArrayTexture(new Uint16Array(SPAN * SPAN * 4 * LAYERS), SPAN, SPAN, LAYERS);
     const t = this.texture;
     t.type = THREE.HalfFloatType;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = t.minFilter = THREE.LinearFilter;
     t.needsUpdate = true;
-    const file = <T>(to: Map<number, T[]>, what: T, x0: number, x1: number, z0: number, z1: number) => {
+    if (scene) this.put(scene);
+  }
+
+  /** Another part of the city has been put up. */
+  put(scene: RayScene) {
+    const file = <T>(to: Files<T>, what: T, x0: number, x1: number, z0: number, z1: number) => {
       for (let i = Math.floor((x0 - CAP) / TILE_M); i <= Math.floor((x1 + CAP) / TILE_M); i++)
         for (let j = Math.floor((z0 - CAP) / TILE_M); j <= Math.floor((z1 + CAP) / TILE_M); j++) {
           const list = to.get(key(i, j));
-          if (list) list.push(what);
-          else to.set(key(i, j), [what]);
+          if (list) list.push({ what, of: scene });
+          else to.set(key(i, j), [{ what, of: scene }]);
+          this.forget(i, j);
         }
     };
-    for (const b of scene.map.buildings) file(this.houses, b, ...bounds(b.rings[0]));
+    for (const b of scene.houses) file(this.houses, b, ...bounds(b.rings[0]));
     for (const { item, kind } of scene.trees) {
       const r = CROWNS[kind][1] * item.sx;
       file(this.trees, { x: item.x, z: item.z, y: item.y, r, sx: TREE_KINDS.indexOf(kind) * 8 + Math.min(7.5, item.sx), sy: item.sy, item }, item.x - r, item.x + r, item.z - r, item.z + r);
     }
     for (const item of scene.lamps) {
-      const x = item.x + Math.cos(item.yaw) * scene.lampHead.reach, z = item.z - Math.sin(item.yaw) * scene.lampHead.reach;
-      file(this.lamps, { x, z, y: item.y + scene.lampHead.y, item }, x, x, z, z);
+      const { y, reach } = scene.lampHead(item), x = item.x + Math.cos(item.yaw) * reach, z = item.z - Math.sin(item.yaw) * reach;
+      file(this.lamps, { x, z, y: item.y + y, item }, x, x, z, z);
     }
-    for (const a of [...scene.map.parks, ...scene.map.beaches, ...scene.map.water]) {
+    for (const a of scene.greens) {
       const [x0, x1, z0, z1] = bounds(a.rings[0]);
-      this.greens.push({ a, x0, x1, z0, z1 });
+      this.greens.push({ of: scene, a, x0, x1, z0, z1 });
     }
+  }
+
+  /** A part of the city has been taken down. */
+  out(scene: RayScene) {
+    for (const files of [this.houses, this.trees, this.lamps] as Files<unknown>[])
+      for (const [k, list] of files) {
+        const left = list.filter((f) => f.of !== scene);
+        if (left.length === list.length) continue;
+        if (left.length) files.set(k, left);
+        else files.delete(k);
+        this.forget(Math.floor((k + 32768) / 65536), ((k + 32768) & 65535) - 32768);
+      }
+    this.greens = this.greens.filter((g) => g.of !== scene);
+  }
+
+  private forget(i: number, j: number) {
+    const slot = wrap(j) * TILES + wrap(i);
+    if (this.held[slot] === key(i, j)) this.held[slot] = NaN;
+    if (this.job && this.job.tx === i && this.job.tz === j) this.job = null;
   }
 
   /** Something at this place has been knocked over: work out the tiles around it again. */
   spoil(x: number, z: number) {
     for (let i = Math.floor((x - CAP) / TILE_M); i <= Math.floor((x + CAP) / TILE_M); i++)
-      for (let j = Math.floor((z - CAP) / TILE_M); j <= Math.floor((z + CAP) / TILE_M); j++) {
-        const slot = wrap(j) * TILES + wrap(i);
-        if (this.held[slot] === key(i, j)) this.held[slot] = NaN;
-        if (this.job && this.job.tx === i && this.job.tz === j) this.job = null;
-      }
+      for (let j = Math.floor((z - CAP) / TILE_M); j <= Math.floor((z + CAP) / TILE_M); j++) this.forget(i, j);
   }
 
   /** Do a little of the outstanding work. True once a tile is complete, and in `data`; its place is in `out`. Null when all is done. */
@@ -135,7 +168,7 @@ export class RayField {
       }
     if (best === Infinity) return null;
     const k = key(tx, tz);
-    const houses = this.houses.get(k) ?? [];
+    const houses = (this.houses.get(k) ?? []).map((f) => f.what);
     const edges: Edge[] = [];
     const [x0, z0, x1, z1] = [tx * TILE_M - CAP, tz * TILE_M - CAP, (tx + 1) * TILE_M + CAP, (tz + 1) * TILE_M + CAP];
     let top = 0;
@@ -150,9 +183,9 @@ export class RayField {
           if (len > 0.05) edges.push({ ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, b });
         }
     }
-    const trees = (this.trees.get(k) ?? []).filter((t) => !t.item.down);
+    const trees = (this.trees.get(k) ?? []).map((f) => f.what).filter((t) => !t.item.down);
     for (const t of trees) top = Math.max(top, t.y + 12 * t.sy);
-    const lamps = (this.lamps.get(k) ?? []).filter((l) => !l.item.down);
+    const lamps = (this.lamps.get(k) ?? []).map((f) => f.what).filter((l) => !l.item.down);
     for (const l of lamps) top = Math.max(top, l.y + 1);
     const green = this.greens.filter((g) => g.x0 < x1 && g.x1 > x0 && g.z0 < z1 && g.z1 > z0).map((g) => g.a);
     return { tx, tz, block: 0, top, edges, houses, trees, lamps, green };
@@ -186,7 +219,7 @@ export class RayField {
       for (let i = i0; i < i0 + BLOCK; i++) {
         const x = ox + (i + 0.5) * TEXEL;
         // The tallest part that stands here. Parts that begin higher up count only above others; the rest can be driven under.
-        let home: Building | null = null, solid = false;
+        let home: Mirrored | null = null, solid = false;
         for (const { b, cuts } of houses) {
           if (!within(cuts, x)) continue;
           solid ||= b.base < 1;
