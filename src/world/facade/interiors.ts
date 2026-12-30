@@ -23,6 +23,7 @@ export function shopOpen(seed: number) {
 
 const HOME: Room[] = ['living', 'kitchen', 'bedroom'];
 const USE: Partial<Record<StyleId, Room[]>> = {
+  nyDeco: ['office'], nyMullion: ['office'], nyRibbon: ['office'], nyPunched: ['office'], nyGlass: ['office'], nyLoft: ['workshop', 'office'], nyGarage: ['workshop'],
   church: ['church'], garage: ['workshop'], glass: ['office'], grid: ['office'], tower: ['office'], stone: ['office'],
 };
 

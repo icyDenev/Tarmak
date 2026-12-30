@@ -18,6 +18,9 @@ import { type Area, type CityMap, inBounds, pointInArea, type Shop } from './osm
 import { separateOverlaps } from './overlaps';
 import { buildPlaces, clearPlaces, farPlaces, GROVES, isOpen, lowerBeachBars } from './places';
 import type { GraphEdge } from './roadGraph';
+import { buildNyc, clearNyc } from './nyc/places';
+import { coversPoint, type Screen } from './nyc/screens';
+import { NYC_PROPS, placeStreet, type StreetProp } from './nyc/street';
 import { boardFrame, mastParts } from './roadside';
 import { part } from './propModels';
 import type { Board } from './shops';
@@ -47,6 +50,8 @@ export interface Patch {
   signalInfo: { node: number; group: number }[];
   axes: [number, [number, number]][];
   signs: Board[];
+  /** Lit screens, the light they throw on the ground, and signs that are lettered apart from the shops'. */
+  show: { screens: Screen[]; glows: Placement[]; boards: Board[]; steam: Placement[] } | null;
   /** Shoreline samples as x, z, water level. */
   shore: number[];
   /** Outlines for the light map, which darkens the ground beside walls. */
@@ -101,6 +106,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   clearPlaces(map, id);
   applyPortraits(map, PORTRAITS[id] ?? []);
   lowerBeachBars(map, id);
+  if (id === 'nyc') clearNyc(map);
   separateOverlaps(map);
   const world = new CollisionWorld(null);
   const built = o.built ?? (() => 1);
@@ -110,7 +116,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
     return {
       ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
-      signs: [], shore: [], footprints: [], greens: [], mirrored: [], soft: [], surface: null,
+      signs: [], show: null, shore: [], footprints: [], greens: [], mirrored: [], soft: [], surface: null,
     };
   }
   const p = new Placer(map, config, world);
@@ -125,6 +131,13 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   // The houses next door are only in the way.
   for (const g of map.buildings) if (g.guest && g.base < 2.3) for (const r of g.rings) for (let i = 0; i < r.length; i += 2) p.scaffold.addSegment(r[i], r[i + 1], r[(i + 2) % r.length], r[(i + 3) % r.length]);
   const places = buildPlaces(id, map, world);
+  const nyc = id === 'nyc' ? buildNyc(map) : null;
+  if (nyc) {
+    places.parts.push(...nyc.parts);
+    for (const solid of nyc.solids) solid(world);
+    // Balconies and fire escapes make way for the screens.
+    for (const list of Object.values(b.fixtures)) list.splice(0, list.length, ...list.filter((f) => !nyc.screens.some((s) => coversPoint(s, f.x, f.y, f.z))));
+  }
   const street = p.street(built);
   for (const l of places.lamps) street.lamp.push({ ...l, post: p.post(l.x, l.z, POST_RULES.lamp) });
 
@@ -140,6 +153,20 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     for (const it of items) it.y += landAt(it.x, it.z);
     // Lamps, signals and trees got their post when they were placed; the small things get one now.
     if (SOLID[kind]) for (const it of items) it.post = p.post(it.x, it.z, POST_RULES[SOLID[kind]]);
+  }
+  let show: Patch['show'] = null;
+  if (nyc) {
+    const kerb = placeStreet(map, world, street.signal, p.signalInfo.map((i) => i.node));
+    kerb.props.flag.push(...nyc.flags);
+    for (const [kind, items] of Object.entries(kerb.props)) {
+      const { breaks } = NYC_PROPS[kind as StreetProp];
+      for (const it of items) {
+        it.y += landAt(it.x, it.z);
+        if (breaks) it.post ??= p.post(it.x, it.z, POST_RULES[breaks]);
+      }
+      props[kind] = items;
+    }
+    show = { screens: nyc.screens, glows: nyc.glows, boards: [...nyc.boards, ...kerb.names], steam: kerb.props.steam };
   }
   // Shops do not put their things out over a cutting.
   const { decks: floors } = map.terrain;
@@ -163,7 +190,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   }
   return {
     ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: packParts(parts), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
-    signs: b.signs, shore: p.shorePoints, footprints: [...map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), ...places.houses.map((q) => q.rings)], mirrored: [...map.buildings.filter((q) => !q.guest), ...places.houses].map(mirrored), soft: [...map.parks, ...map.beaches, ...map.water, ...(map.scenery?.woods ?? [])].map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
+    signs: b.signs, show, shore: p.shorePoints, footprints: [...map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), ...places.houses.map((q) => q.rings)], mirrored: [...map.buildings.filter((q) => !q.guest), ...places.houses].map(mirrored), soft: [...map.parks, ...map.beaches, ...map.water, ...(map.scenery?.woods ?? [])].map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
   };
 }
 

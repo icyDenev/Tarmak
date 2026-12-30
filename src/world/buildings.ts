@@ -10,6 +10,7 @@ import { housePlan, pictureOf, shopOpen, shopSlide } from './facade/interiors';
 import { emptyFixtures, type Fixtures } from './facade/furniture';
 import { ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
+import { findFamilies, type Family } from './facade/families';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
 import { findTenants, type Board } from './shops';
 
@@ -175,7 +176,8 @@ export function buildBuildings(map: CityMap, city: CityConfig, world: CollisionW
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, aspect, roofs, fixtures: emptyFixtures(), spare: spare ?? spareNames(map), far };
+  const index = new BuildingIndex(map);
+  const site: Site = { map, city, world, index, families: city.american ? findFamilies(map, index) : null, signs, aspect, roofs, fixtures: emptyFixtures(), spare: spare ?? spareNames(map), far };
   // Each house looks the same whatever stands around it, and near as well as far.
   map.buildings.forEach((b, i) => {
     if (b.guest) return;
@@ -194,6 +196,8 @@ interface Site {
   city: CityConfig;
   world: CollisionWorld;
   index: BuildingIndex;
+  /** In American cities: which outlines belong together, by building number. */
+  families: Family[] | null;
   signs: Board[];
   aspect(name: string): number;
   far: boolean;
@@ -212,6 +216,10 @@ function spareNames(map: CityMap): Shop[] {
 
 /** Parts of buildings that start higher than this can be driven under. */
 const HEADROOM = 2.3;
+/** Styles whose doors have no roof of their own. */
+const NO_CANOPY = new Set<string>(['nyTenement', 'nyBrownstone', 'nyLoft', 'nyPrewar', 'nyGarage']);
+/** Styles that a car mirrors as a wall of glass. */
+const GLAZED = new Set<string>(['glass', 'nyGlass']);
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
 
@@ -228,6 +236,8 @@ interface Side {
   /** Whole bays counted round the building before this side. */
   u: number;
   kind: 'street' | 'yard' | 'party';
+  /** Height above the ground floor up to which other buildings hide this wall; 0 where it reaches the ground. */
+  foot: number;
   /** What stands in each bay of the ground floor, and the shop it belongs to. */
   ground: { name: ModuleName; y: number; shop: number }[];
 }
@@ -257,21 +267,24 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
 
   const total = b.height;
   const seen = b.portrait;
-  const guess = styleOf(b, cx, cz, area, city, rng);
+  const family = site.families?.[self];
+  // All parts of a building draw the same lot.
+  const own = family ? makeRng(family.id * 7919 + 13) : rng;
+  const guess = styleOf(b, cx, cz, area, city, own, family);
   const id = seen?.style ?? guess;
   let style = STYLES[id];
-  const motif = seen?.columns ?? pick(rng, style.motifs);
+  const motif = seen?.columns ?? pick(own, style.motifs);
   if (seen?.balcony !== undefined) {
     const on = seen.columns?.find((c) => c.includes('Door')) ?? style.balcony?.on;
     style = { ...style, balcony: seen.balcony && on ? { on, kinds: [seen.balcony], share: 1 } : undefined };
   }
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
-  const tint = new THREE.Color(seen?.wall ?? b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
+  const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, style.tints ?? city.wallTints)));
+  const seed = Math.floor(own() * 64);
   b.tint = tint;
-  b.glazed = id === 'glass';
-  const seed = Math.floor(rng() * 64);
+  b.glazed = GLAZED.has(id);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
-  const roofColor = new THREE.Color(seen?.roof ?? pick(rng, city.roofTints));
+  const roofColor = new THREE.Color(seen?.roof ?? pick(own, city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
@@ -315,24 +328,37 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
           return o !== self && q.base < 1 && ((grounded && !seen) || q.y + q.height > b.y + (b.base + total) / 2) && pointInArea(x, z, q);
         });
       };
-      const party = near && [0.2, 0.5, 0.8].filter(touching).length > 1;
+      /** How high the wall is hidden all along, by parts of the same building or by neighbours. */
+      const hidden = (kin: boolean) => Math.min(...[0.2, 0.5, 0.8].map((t) => {
+        const [x, z] = [ax + (bx - ax) * t + nx * 0.9, az + (bz - az) * t + nz * 0.9];
+        let high = 0;
+        for (const o of site.index.near(x, z)) {
+          const q = map.buildings[o];
+          if (o !== self && (site.families![o] === family) === kin && q.base <= b.base + 0.5 && pointInArea(x, z, q)) high = Math.max(high, q.y + q.height - (q.roof ? q.roofHeight ?? 0 : 0) - b.y);
+        }
+        return high;
+      }));
+      const [kin, strange] = family && near ? [hidden(true), hidden(false)] : [0, 0];
+      const party = family ? strange > 0 || kin >= total : near && [0.2, 0.5, 0.8].filter(touching).length > 1;
+      const foot = Math.max(kin, strange) > b.base + 1 ? Math.min(total, Math.max(kin, strange)) : 0;
       const street = !party && map.graph.clearance((ax + bx) / 2 + nx * 3, (az + bz) / 2 + nz * 3, 20) < 13;
       const bays = len < 1.7 ? 0 : Math.max(1, Math.round(len / BAY));
-      sides.push({ ax, az, bx, bz, nx, nz, len, bays, u, kind: party ? 'party' : street ? 'street' : 'yard', ground: [] });
+      sides.push({ ax, az, bx, bz, nx, nz, len, bays, u, kind: party ? 'party' : street ? 'street' : 'yard', foot, ground: [] });
       u += Math.max(1, bays);
     }
 
   // ---- ground floor
   const lots = trades ? tenants.slice() : [];
-  const streetBays = sides.reduce((n, s) => n + (s.kind === 'street' ? s.bays : 0), 0);
+  const shut = (s: Side) => s.kind === 'party' || s.foot > 0;
+  const streetBays = sides.reduce((n, s) => n + (s.kind === 'street' && !s.foot ? s.bays : 0), 0);
   if (trades && !lots.length && site.spare.length && total > 7 && streetBays > 1 && id !== 'garage' && rng() < (id === 'panel' ? 0.15 : 0.3)) {
-    const s = sides.filter((q) => q.kind === 'street' && q.bays > 1).sort((p, q) => q.len - p.len)[0];
+    const s = sides.filter((q) => q.kind === 'street' && !q.foot && q.bays > 1).sort((p, q) => q.len - p.len)[0];
     if (s) lots.push({ ...pick(rng, site.spare), x: (s.ax + s.bx) / 2, z: (s.az + s.bz) / 2 });
   }
   // A row of shops along every front, between the ones the survey knows.
   if (trades && b.portrait?.shops && site.spare.length)
     for (const s of sides)
-      for (let k = 1.5; s.kind === 'street' && k < s.bays; k += 3) {
+      for (let k = 1.5; s.kind === 'street' && !s.foot && k < s.bays; k += 3) {
         const [x, z] = [s.ax + ((s.bx - s.ax) * k) / s.bays, s.az + ((s.bz - s.az) * k) / s.bays];
         if (!lots.some((l) => Math.hypot(l.x - x, l.z - z) < 7)) lots.push({ ...pick(rng, site.spare), x, z });
       }
@@ -348,14 +374,17 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const taken = (s: Side, k: number) => s.ground[k].shop >= 0 || s.ground[k].name.startsWith('entry');
   // The way in is settled first: every house with flats has a door, long blocks have several.
   if (grounded && style.entry && id !== 'garage' && total > 4.6) {
-    const free = sides.filter((s) => s.kind !== 'party' && s.bays > 0).sort((p, q) => (q.kind === 'street' ? 1 : 0) - (p.kind === 'street' ? 1 : 0) || q.len - p.len);
+    const free = sides.filter((s) => !shut(s) && s.bays > 0).sort((p, q) => (q.kind === 'street' ? 1 : 0) - (p.kind === 'street' ? 1 : 0) || q.len - p.len);
     const doors = Math.max(1, Math.min(5, Math.round((free[0]?.bays ?? 0) / 7)));
     for (let d = 0; d < doors && free.length; d++) {
       const s = free[0];
       const k = s.bays < 3 ? 0 : Math.min(s.bays - 1, Math.floor((s.bays * (d + 0.5)) / doors));
       if (s.bays === 1 && lots.length && s.kind === 'street') break;
       s.ground[k].name = city.american && style.entry === 'entryAlu' ? 'entryNew' : style.entry;
-      if (near && id !== 'old' && id !== 'stone') {
+      if (id === 'nyPrewar' && s.kind === 'street') {
+        const [x, z] = point(s, k + 0.5);
+        fixtures.marquise.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: 1, sy: 1, sz: 1, color: own() < 0.5 ? new THREE.Color('#1f4a35') : new THREE.Color('#5a1c24') });
+      } else if (near && id !== 'old' && id !== 'stone' && !NO_CANOPY.has(id)) {
         const [x, z] = point(s, k + 0.5);
         fixtures.canopy.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: s.len / s.bays / BAY, sy: 1, sz: 1 });
       }
@@ -366,7 +395,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     const wish = shop.trade === 'grocery' || shop.trade === 'bank' || shop.trade === 'food' || shop.trade === 'cafe' ? 3 : 2;
     let best: { s: Side; k: number; w: number } | null = null, score = 60;
     for (const s of sides) {
-      if (s.kind === 'party') continue;
+      if (shut(s)) continue;
       for (let k = 0; k < s.bays; k++) {
         let w = 0;
         while (w < wish && k + w < s.bays && !taken(s, k + w)) w++;
@@ -384,7 +413,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     dressShop(shop, s, k, w, b.y + y, site, rng, wallTop - y > 4);
   });
 
-  const lit = city.litWindows * (0.45 + rng() * 1.0);
+  const lit = city.litWindows * (0.45 + (family ? own : rng)() * 1.0);
   const patch = style.patchwork && !seen ? -1 : 0;
   const floors = seen?.storeys ?? Math.max(0, Math.round((wallTop - b.base - storey) / FLOOR));
   const upper = b.base + storey;
@@ -403,8 +432,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
 
     // A wall against a neighbour hardly shows: one plain sheet from the ground to the roof.
     if (s.kind === 'party' && grounded) {
-      const low = Math.min(groundAt(ax, az), groundAt(bx, bz)) - b.y - 0.3;
-      strip(0, n, low, wallTop, 0, (wallTop - low) / FLOOR, blank);
+      const low = s.foot ? s.foot - 0.4 : Math.min(groundAt(ax, az), groundAt(bx, bz)) - b.y - 0.3;
+      if (low < wallTop) strip(0, n, low, wallTop, 0, (wallTop - low) / FLOOR, blank);
       if (near) {
         world.tag = -1;
         world.interior = { rooms: housePlan(id, s.ground.map((g) => g.name), self + s.u), slide: 0 };
@@ -414,7 +443,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
 
     // Ground floor, bay by bay where the street climbs.
-    if (grounded) {
+    if (grounded && !s.foot) {
       const cells = s.bays ? s.ground : [{ name: style.blank, y: Math.min(0, groundAt((ax + bx) / 2, (az + bz) / 2) - b.y), shop: -1 }];
       for (let i = 0; i < n; ) {
         const g = cells[i];
@@ -446,7 +475,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
           : { rooms: b.landmark === 'nypl' ? [pictureOf('book')] : housePlan(id, cells.slice(i, j).map((g) => g.name), self + s.u + i), slide: 0 };
         world.addSegment(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n);
       }
-    } else if (b.base < HEADROOM && near) {
+    } else if (b.base < HEADROOM && near && !s.foot) {
       // Too low to drive under, but there is no wall down here that could break.
       world.tag = 0;
       world.addSegment(ax, az, bx, bz);
@@ -454,14 +483,16 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
 
     // Upper floors, in columns.
     if (!floors) continue;
+    const foot = Math.max(upper, s.foot && s.foot - 0.4);
+    if (foot >= wallTop) continue;
     const cols = !s.bays || s.kind === 'party' ? Array.from({ length: n }, () => style.blank) : planColumns(n, motif);
     for (let i = 0; i < n; ) {
       let j = i + 1;
       while (j < n && cols[j] === cols[i]) j++;
-      strip(i, j, upper, wallTop, 0, floors, [layerOf(cols[i]), seed, lit, patch]);
+      strip(i, j, foot, wallTop, (foot - upper) / rise, floors, [layerOf(cols[i]), seed, lit, patch]);
       i = j;
     }
-    if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, tint }, fixtures, rng);
+    if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, from: Math.ceil((foot - upper) / rise), tint }, fixtures, rng);
   }
   if (!site.far && style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
 
@@ -519,7 +550,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
   }
   capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
-  if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
+  if (area > 160 && b.base < 40 && b.height - b.base > 3 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
 }
 
 /** The ring without corners closer than d to the one before. */
@@ -651,17 +682,20 @@ const BALCONY = { iron: 'balconyIron', solid: 'balconySolid', bars: 'balconyBars
 const PLAIN_RENDER = new THREE.Color('#ffffff');
 
 /** Balconies and air conditioners of one wall. */
-function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof STYLES)[keyof typeof STYLES]; upper: number; rise: number; floors: number; tint: THREE.Color }, out: Fixtures, rng: Rng) {
+function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof STYLES)[keyof typeof STYLES]; upper: number; rise: number; floors: number; from: number; tint: THREE.Color }, out: Fixtures, rng: Rng) {
   const yaw = Math.atan2(s.nx, s.nz);
   const wide = s.len / s.bays / BAY;
   const place = (i: number, y: number, lift = 0) => ({ x: s.ax + ((s.bx - s.ax) * i) / s.bays + s.nx * lift, y, z: s.az + ((s.bz - s.az) * i) / s.bays + s.nz * lift, yaw, sx: wide, sy: 1, sz: 1 });
   const { balcony } = h.style;
   let kind: BalconyKind | null = null;
   if (balcony) kind = balcony.kinds[Math.floor(rng() * balcony.kinds.length)];
+  // One column of the front carries the fire escape, from the first floor to the last.
+  const ladder = h.style.escape && s.kind === 'street' && cols.length > 2 && rng() < h.style.escape ? cols.length >> 1 : -1;
+  if (ladder >= 0) for (let f = h.from; f < h.floors; f++) out.fireEscape.push({ ...place(ladder + 0.5, h.upper + f * h.rise + 0.45), sx: 1, sy: h.rise / FLOOR });
   cols.forEach((name, i) => {
     // A column has balconies on every floor or on none.
     const has = kind && balcony!.on === name && rng() < balcony!.share;
-    for (let f = 0; f < h.floors; f++) {
+    for (let f = h.from; f < h.floors; f++) {
       const y = h.upper + f * h.rise;
       if (has) {
         // Many owners of older flats have walled their balcony in.

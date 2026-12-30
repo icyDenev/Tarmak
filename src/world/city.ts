@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CityConfig, QualityConfig } from '../config';
+import type { CityConfig, CityId, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
@@ -15,9 +15,11 @@ import { type Adopted, CollisionWorld, type PostKind } from './collision';
 import { type GroundArrays, buildWater, groundMaterials, groundMeshes, seaUniforms } from './ground';
 import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
 import { HOTEL_NAME, placeProps, type PlaceProp } from './places';
+import { buildScreens } from './nyc/screens';
+import { buildSteam, meshBin, NYC_PROPS, type StreetProp } from './nyc/street';
 import { signMaterial, type Board, SignAtlas } from './shops';
 import { type Footings, SurfaceMap, surfaceKind } from './surfaces';
-import { onDeck, useTerrain } from './terrain';
+import { landAt, onDeck, useTerrain } from './terrain';
 import { TileMaker } from './tileMaker';
 import type { Region } from './region';
 import { type Bounds, type CityMap, inBounds } from './osmLoader';
@@ -43,15 +45,16 @@ interface SharedTextures {
   ground: SurfaceSet;
   facade: FacadeSet;
   facadeSize: number;
+  facadeCity: CityId;
 }
 let shared: SharedTextures | null = null;
-/** Textures are made once and reused by every city. */
-export function getTextures(q: QualityConfig): SharedTextures {
+/** The ground is painted once for all cities, the facades again for each city. */
+export function getTextures(q: QualityConfig, city: CityId): SharedTextures {
   cityUniforms.uNoise.value ??= makeNoiseTexture();
   cityUniforms.uMicro.value ??= makeMicroTexture(q.bumps ? 2 : 1);
-  if (!shared || shared.facadeSize !== q.facade) {
+  if (!shared || shared.facadeSize !== q.facade || shared.facadeCity !== city) {
     shared?.facade.dispose();
-    shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
+    shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade, city), facadeSize: q.facade, facadeCity: city };
   }
   return shared;
 }
@@ -76,6 +79,12 @@ const SIGNS = 'signs';
 const WORKERS = 2;
 /** Every kind of prop that a whole city may have. */
 const KINDS = ['lamp', 'signal', 'tree', 'parkTree', 'conifer', 'bollard', 'bin', 'extra', 'barrier', 'railing', 'aircon', 'statue', 'fountain', 'chair', ...Object.keys(placeProps), ...Object.keys(FIXTURE_REACH)];
+
+interface SignField {
+  f: InstanceField;
+  attrs: THREE.InstancedBufferAttribute[];
+  looks: number[][][];
+}
 
 const signItem = (b: Board): Placement => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, sx: b.width, sy: b.height });
 
@@ -192,7 +201,7 @@ export class City implements Footings {
     this.breakables = new Breakables(this.world, this.loose, config.american);
     this.group.add(this.ground, this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
-    const tex = getTextures(q);
+    const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
     this.groundMats = groundMaterials(config.american, tex.ground, reflection);
@@ -222,6 +231,7 @@ export class City implements Footings {
       const placed = this.place(patch);
       this.addSignField(patch.signs);
       for (const _ of this.fill(placed, map.box)) { /* all at once */ }
+      if (patch.show) this.addShow(patch.show, map.box);
       this.surfaces = SurfaceMap.draw(map);
     }
     this.lamps ??= this.fieldFor('lamp', []);
@@ -247,7 +257,7 @@ export class City implements Footings {
       case 'parkTree': return { geometry: treeGeometry('boulevard'), material: leafMat, radius: 300 * k, cap: 260, shadow: true, post: 'tree', coloured: true };
       case 'conifer': return { geometry: treeGeometry('conifer'), material: leafMat, radius: 300 * k, cap: 160 * woods, shadow: true, post: 'tree', coloured: true };
       case 'bollard': return { geometry: smallProps.bollard(), material: propMat, radius: 90, cap: 160, post: 'bollard' };
-      case 'bin': return { geometry: smallProps.bin(), material: propMat, radius: 110, cap: 70, post: 'bin' };
+      case 'bin': return { geometry: config.id === 'nyc' ? meshBin() : smallProps.bin(), material: propMat, radius: 110, cap: 70, post: 'bin' };
       case 'extra': return { geometry: config.american ? smallProps.hydrant() : smallProps.bench(), material: propMat, radius: 110, cap: 70, post: config.american ? 'hydrant' : 'bench' };
       case 'barrier': return { geometry: smallProps.barrier(), material: propMat, radius: 400, cap: 120, mirror: true };
       case 'railing': return { geometry: smallProps.railing(), material: propMat, radius: 260, cap: 420 };
@@ -260,6 +270,10 @@ export class City implements Footings {
     if (kind in placeProps) {
       const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
       return { geometry: placeProps[kind as PlaceProp](), material: propMat, radius: (kind === 'lounger' ? 80 : 170) * k, cap: Math.round((beach ? 170 : 90) * k), shadow: kind !== 'lounger', post: beach ? 'bin' : undefined };
+    }
+    if (kind in NYC_PROPS) {
+      const p = NYC_PROPS[kind as StreetProp];
+      return { geometry: p.model(), material: propMat, radius: p.reach * k, cap: Math.round(p.cap * k), shadow: p.shadow, post: p.breaks };
     }
     const fixture = kind as FixtureKind | PavementKind;
     const [radius, cap] = FIXTURE_REACH[fixture];
@@ -392,7 +406,7 @@ export class City implements Footings {
     for (const m of p.meshes) m.removeFromParent();
     for (const g of p.geometries) g.dispose();
     for (const [kind, indices] of p.props) {
-      const f = kind === SIGNS ? this.signField!.f : this.fields.get(kind)!;
+      const f = kind === SIGNS ? this.signFields[0].f : this.fields.get(kind)!;
       this.breakables.forget(f, indices);
       f.remove(indices);
     }
@@ -598,37 +612,57 @@ export class City implements Footings {
 
   // ---- signs -------------------------------------------------------------------------------------
 
-  private looksOf(b: Board): number[][] {
+  private looksOf(b: Board, atlas = this.atlas): number[][] {
     const color = new THREE.Color();
-    return [this.atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()];
+    return [atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()];
   }
 
-  private addSignField(boards: Board[]) {
-    this.disposables.push(this.atlas.texture);
+  private addSignField(boards: Board[], atlas = this.atlas, radius = 260, cap = 320) {
+    this.disposables.push(atlas.texture);
     const { region } = this.map;
     if (!boards.length && !region) return;
     const geo = new THREE.BoxGeometry(1, 1, 0.14);
     geo.translate(0, 0, 0.07);
-    const mat = signMaterial(this.atlas);
-    const f = new InstanceField(geo, mat, boards.map(signItem), 260 * this.q.propScale, 320, false, region ? { coloured: false } : undefined);
+    const mat = signMaterial(atlas);
+    const f = new InstanceField(geo, mat, boards.map(signItem), radius * this.q.propScale, cap, false, region ? { coloured: false } : undefined);
     const attrs = ['iRect', 'iBack', 'iInk'].map((name, i) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count * (i ? 3 : 4)), i ? 3 : 4);
       geo.setAttribute(name, a);
       return a;
     });
-    this.signField = { f, attrs, looks: boards.map((b) => this.looksOf(b)) };
-    f.onList = () => this.showLooks();
+    const signs: SignField = { f, attrs, looks: boards.map((b) => this.looksOf(b, atlas)) };
+    this.signFields.push(signs);
+    f.onList = () => this.showLooks(signs);
     this.group.add(f.mesh);
     this.disposables.push(geo, mat, f.mesh);
   }
   private addSigns(p: Placed) {
-    const { f, looks } = this.signField!;
+    const { f, looks } = this.signFields[0];
     const boards = p.patch.signs;
     const at = f.add(boards.map(signItem));
     at.forEach((i, k) => (looks[i] = this.looksOf(boards[k])));
     p.props.push([SIGNS, at]);
   }
-  private signField: { f: InstanceField; attrs: THREE.InstancedBufferAttribute[]; looks: number[][][] } | null = null;
+  private signFields: SignField[] = [];
+
+  /** Big screens with their light on the street, steam, and signs in letters of their own. */
+  private addShow({ screens, glows, boards, steam }: NonNullable<Patch['show']>, box: Bounds) {
+    const s = buildScreens(screens), clouds = buildSteam(steam);
+    clouds.mesh.layers.set(NO_REFLECT);
+    this.group.add(s.mesh, clouds.mesh);
+    this.disposables.push(...s.disposables, ...clouds.disposables);
+    const atlas = new SignAtlas(boards.map((b) => b.shop.name));
+    // Large letters are read from far away, and name signs only from nearby.
+    this.addSignField(boards.filter((b) => b.height >= 1.5), atlas, 900, 60);
+    this.addSignField(boards.filter((b) => b.height < 1.5), atlas, 150, 160);
+    // Lit screens throw a wider and weaker light than a lamp.
+    const g = this.lampCanvas.getContext('2d')!, k = this.lampCanvas.width / (this.lampHalf * 2), R = 25.5 * k;
+    g.save();
+    g.globalCompositeOperation = 'lighten';
+    g.globalAlpha = 0.6;
+    for (const l of glows) if (inBounds(box, l.x, l.z, 0)) g.drawImage(this.lampSpot, (l.x + this.lampHalf) * k - R, (l.z + this.lampHalf) * k - R, R * 2, R * 2);
+    g.restore();
+  }
 
   // ---- light map ---------------------------------------------------------------------------------
 
@@ -780,30 +814,32 @@ export class City implements Footings {
   /** Let whatever was hit fall, and switch off the lamps among it. */
   breakThings(dt: number): Snapped[] {
     const hit = this.breakables.collect();
-    for (const s of hit) if (s.kind === 'lamp') this.douse(s.item);
+    for (const s of hit) {
+      if (s.kind === 'lamp') this.douse(s.item);
+      // The street names come down with their pole.
+      if (s.kind === 'signal' && s.broken) this.dropSigns(s.item.x, s.item.z, 0, 0, 99, 0.6);
+    }
     if (hit.length) this.showStates();
     this.breakables.update(dt);
     return hit;
   }
 
   /** Shake down the shop signs above a wall that was hit at `x`, `z`. */
-  dropSigns(x: number, z: number, nx: number, nz: number, strength: number) {
-    const f = this.signField?.f;
-    if (!f || strength < 8) return;
-    for (const i of f.near) {
+  dropSigns(x: number, z: number, nx: number, nz: number, strength: number, room = 1.5) {
+    if (strength < 8) return;
+    for (const signs of this.signFields) for (const i of signs.f.near) {
+      const { f, looks } = signs;
       const it = f.items[i];
-      if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + 1.5) continue;
+      if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + room || it.y > landAt(it.x, it.z) + 9) continue;
       this.breakables.drop(f, i, new THREE.Vector3(it.sx / 2, it.sy / 2, it.sx * 0.07), new THREE.Vector3(0, 0, 0.07), new THREE.Vector3(nx * 1.6, 0, nz * 1.6));
       // A negative height keeps the lettering and cuts the light.
-      const looks = this.signField!.looks;
       const [u, v, w, h] = looks[i][0];
       looks[i] = [[u, v, w, -h], looks[i][1], looks[i][2]];
-      this.showLooks();
+      this.showLooks(signs);
     }
   }
 
-  private showLooks() {
-    const { f, attrs, looks } = this.signField!;
+  private showLooks({ f, attrs, looks }: SignField) {
     attrs.forEach((a, n) => {
       f.live.forEach((i, k) => a.set(looks[i][n], k * a.itemSize));
       a.needsUpdate = true;
@@ -836,7 +872,7 @@ export class City implements Footings {
     this.time = time;
     for (const f of this.fields.values()) f.update(cam.x, cam.z);
     this.raiseWoods();
-    this.signField?.f.update(cam.x, cam.z);
+    for (const { f } of this.signFields) f.update(cam.x, cam.z);
     this.showSignals();
     const night = cityUniforms.uNight.value;
     if (night !== this.lastNight || Math.hypot(cam.x - this.coneAt.x, cam.z - this.coneAt.y) > CONE_STEP) this.placeCones(cam, night);
@@ -846,7 +882,7 @@ export class City implements Footings {
   /** Draw only the props that can be seen. */
   cull(view: View) {
     for (const f of this.fields.values()) f.cull(view);
-    this.signField?.f.cull(view);
+    for (const { f } of this.signFields) f.cull(view);
   }
 
   private time = 0;
