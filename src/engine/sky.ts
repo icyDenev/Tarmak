@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CityConfig, TimeId } from '../config';
+import { bounceUniforms } from './bounce';
 import { cityUniforms } from './cityMaterial';
 
 export interface TimePreset {
@@ -49,6 +50,7 @@ export const skyUniforms = {
   uClouds: { value: 0 },
   uStars: { value: 0 },
   uGlow: { value: new THREE.Color() },
+  uRidge: { value: 0 },
 };
 
 /** GLSL: the sky without sun disc and stars. Needs uSunDir, uNoise and uTime. */
@@ -72,7 +74,7 @@ vec3 raySky(vec3 d) {
 export function makeSky(): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: true,
-    uniforms: { ...skyUniforms, uTime: cityUniforms.uTime, uSunDir: cityUniforms.uSunDir, uNoise: cityUniforms.uNoise },
+    uniforms: { ...skyUniforms, uTime: cityUniforms.uTime, uSunDir: cityUniforms.uSunDir, uSnow: cityUniforms.uSnow, uNoise: cityUniforms.uNoise },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
@@ -83,7 +85,7 @@ export function makeSky(): THREE.Mesh {
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
       uniform vec3 uTop, uHorizon, uSun, uSunDir, uGlow;
-      uniform float uDisc, uClouds, uStars, uTime;
+      uniform float uDisc, uClouds, uStars, uTime, uRidge, uSnow;
       uniform sampler2D uNoise;
       float hash(vec3 p) { p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
       void main() {
@@ -108,6 +110,27 @@ export function makeSky(): THREE.Mesh {
           c = mix(c, lit, cov);
           disc *= 1.0 - cov;
         }
+        if (uRidge > 0.0 && d.y < 0.2) {
+          // The mountains round Sofia: Vitosha broad and high in the south, the Balkan range low in the north.
+          float az = atan(d.x, d.z), back = 3.14159 - abs(az);
+          vec2 way = normalize(d.xz);
+          float rough = texture2D(uNoise, way * 0.31).g - 0.5, fine = texture2D(uNoise, way * 1.7).b - 0.5;
+          float ridge = 0.142 * exp(-pow(abs(az + 0.33) / 0.62, 2.6));
+          ridge = max(ridge, 0.040 * exp(-pow((az - 0.95) / 0.40, 2.0)));
+          ridge = max(ridge, 0.040 * exp(-pow((az + 1.30) / 0.32, 2.0)));
+          ridge = max(ridge, 0.040 * exp(-pow(back / 1.05, 4.0)));
+          ridge = ridge * (1.0 + 0.34 * rough) + 0.007 * fine;
+          float height = d.y / max(ridge, 0.001);
+          float solid = 1.0 - smoothstep(-0.0012, 0.0012, d.y - ridge);
+          // Dark woods below, meadows and scree above, all of it blue with distance.
+          float folds = texture2D(uNoise, vec2(az * 1.9 + height * 0.25, d.y * 5.0)).r;
+          vec3 land = uHorizon * mix(vec3(0.27, 0.37, 0.46), vec3(0.44, 0.52, 0.60), smoothstep(0.55, 1.0, height + (folds - 0.5) * 0.5));
+          land = mix(land, uHorizon * vec3(0.98, 1.0, 1.04), uSnow * smoothstep(0.25, 0.7, height + (folds - 0.5) * 0.6));
+          land *= 0.86 + 0.28 * folds;
+          land = mix(uHorizon * 0.92, land, 0.55 + 0.42 * smoothstep(0.0, 0.5, height));
+          c = mix(c, land + uGlow * 0.5, solid);
+          disc *= 1.0 - solid;
+        }
         c += uSun * disc * uDisc;
         gl_FragColor = vec4(c, 1.0);
       }`,
@@ -118,6 +141,36 @@ export function makeSky(): THREE.Mesh {
   return mesh;
 }
 
+/**
+ * Bounced light is made stronger than it was worked out. The rays stop after two bounces, and with
+ * these a street is on average about as bright as it was without probes.
+ */
+const BOUNCE_GAIN = { sky: 1.15, sun: 2, lamp: 2.5 };
+
+/** Mean colour of the sky dome as the ground sees it, and as a wall does. Follows the shader above, with an even veil for the clouds. */
+function skyLight(t: TimePreset, glow: THREE.Color, up: THREE.Color, side: THREE.Color) {
+  up.setRGB(0, 0, 0);
+  side.setRGB(0, 0, 0);
+  const c = new THREE.Color(), lit = new THREE.Color(), d = new THREE.Vector3();
+  const ROWS = 16, COLS = 16;
+  for (let j = 0; j < ROWS; j++)
+    for (let i = 0; i < COLS; i++) {
+      const y = (j + 0.5) / ROWS, a = ((i + 0.5) / COLS) * Math.PI * 2, r = Math.sqrt(1 - y * y);
+      d.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      const s = Math.max(d.dot(t.sunDir), 0);
+      c.copy(t.horizon).lerp(t.top, 1 - (1 - y) ** 3.2);
+      const add = (k: THREE.Color, f: number) => c.setRGB(c.r + k.r * f, c.g + k.g * f, c.b + k.b * f);
+      add(glow, Math.exp(-y * 7));
+      add(t.sun, s ** 6 * 0.1 + s ** 60 * 0.25);
+      lit.copy(t.horizon).multiplyScalar(0.9).add(new THREE.Color(t.sun).multiplyScalar(0.16 + 0.5 * s ** 4));
+      c.lerp(lit, Math.min(1, t.clouds * 0.45));
+      const n = ROWS * COLS;
+      // Weights of a level and an upright surface; each set sums to one.
+      up.add(lit.copy(c).multiplyScalar((2 * y) / n));
+      side.add(c.multiplyScalar((r * 4) / Math.PI / n));
+    }
+}
+
 export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uTop.value.copy(t.top);
   skyUniforms.uHorizon.value.copy(t.horizon);
@@ -125,8 +178,16 @@ export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uDisc.value = t.disc;
   skyUniforms.uClouds.value = t.clouds;
   skyUniforms.uStars.value = t.stars;
+  skyUniforms.uRidge.value = city?.mountains ? 1 : 0;
   const lamp = new THREE.Color(city?.lamp ?? '#ffc890');
   skyUniforms.uGlow.value.copy(lamp).multiplyScalar(0.09 * t.night);
+  const b = bounceUniforms;
+  skyLight(t, skyUniforms.uGlow.value, b.uSkyUp.value, b.uSkySide.value);
+  b.uSkyUp.value.multiplyScalar(BOUNCE_GAIN.sky);
+  b.uSkySide.value.multiplyScalar(BOUNCE_GAIN.sky);
+  // Snow on roofs and streets throws back far more than the bare ground the light was worked out for.
+  b.uBounceSunLight.value.copy(t.sun).multiplyScalar(t.night > 0.9 ? 0 : BOUNCE_GAIN.sun * t.sunPower * (1 + 1.2 * t.snow));
+  b.uBounceLampLight.value.copy(lamp).multiplyScalar(BOUNCE_GAIN.lamp * Math.PI * t.night * (1 + 1.2 * t.snow));
   cityUniforms.uNight.value = t.night;
   cityUniforms.uWet.value = t.wet;
   cityUniforms.uSnow.value = t.snow;

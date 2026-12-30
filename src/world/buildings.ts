@@ -13,6 +13,7 @@ import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modul
 import { findFamilies, type Family } from './facade/families';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
 import type { FacadeSet } from './facade/textures';
+import { isScenery } from './places';
 import { findTenants, SignAtlas, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
@@ -258,7 +259,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     style = { ...style, balcony: seen.balcony && on ? { on, kinds: [seen.balcony], share: 1 } : undefined };
   }
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
-  const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, style.tints ?? city.wallTints)));
+  const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, city.tints?.[id] ?? style.tints ?? city.wallTints)));
   const seed = Math.floor(own() * 64);
   b.tint = tint;
   b.glazed = GLAZED.has(id);
@@ -270,7 +271,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const wallTop = total - Math.max(0, roofH);
   const near = Math.abs(cx) < map.half && Math.abs(cz) < map.half;
   const grounded = b.base < 1;
-  const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near && b.portrait?.shops !== false;
+  const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near && seen?.shops !== 'none';
 
   // ---- which walls face a street, a yard or a neighbour
   const sides: Side[] = [];
@@ -313,12 +314,12 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const lots = trades ? tenants.slice() : [];
   const shut = (s: Side) => s.kind === 'party' || s.foot > 0;
   const streetBays = sides.reduce((n, s) => n + (s.kind === 'street' && !s.foot ? s.bays : 0), 0);
-  if (trades && !lots.length && site.spare.length && total > 7 && streetBays > 1 && id !== 'garage' && rng() < (id === 'panel' ? 0.15 : 0.3)) {
+  if (trades && !lots.length && site.spare.length && total > 7 && streetBays > 1 && id !== 'garage' && seen?.shops !== false && rng() < (id === 'panel' ? 0.15 : 0.3)) {
     const s = sides.filter((q) => q.kind === 'street' && !q.foot && q.bays > 1).sort((p, q) => q.len - p.len)[0];
     if (s) lots.push({ ...pick(rng, site.spare), x: (s.ax + s.bx) / 2, z: (s.az + s.bz) / 2 });
   }
   // A row of shops along every front, between the ones the survey knows.
-  if (trades && b.portrait?.shops && site.spare.length)
+  if (trades && (seen?.shops ?? b.shops) && total > 5 && site.spare.length)
     for (const s of sides)
       for (let k = 1.5; s.kind === 'street' && !s.foot && k < s.bays; k += 3) {
         const [x, z] = [s.ax + ((s.bx - s.ax) * k) / s.bays, s.az + ((s.bz - s.az) * k) / s.bays];
@@ -458,6 +459,23 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       strip(i, j, Math.max(split, foot), wallTop, (Math.max(split, foot) - upper) / rise, floors, look);
       i = j;
     }
+    if (city.bayWindows && id === 'inter' && !seen && s.kind === 'street' && s.bays > 3 && floors > 2 && (self * 7 + seed) % 10 < 7) {
+      // Bay windows two bays wide, from the first floor to the last but one.
+      const top = floors - (floors > 3 ? 1 : 0), y1 = upper + top * rise, off = 0.95;
+      const at = s.bays > 8 ? [1, s.bays - 3] : [(s.bays >> 1) - 1];
+      for (const i of at) {
+        const p = (t: number, o: number) => [ax + ((bx - ax) * t) / n + nx * o, az + ((bz - az) * t) / n + nz * o];
+        const [a, b0, b1, d] = [p(i, 0), p(i, off), p(i + 2, off), p(i + 2, 0)];
+        const face = [layerOf(motif.includes('interWide') ? 'interWide' : 'interWindow'), seed, lit, 0];
+        c.wall(b0[0], b0[1], b1[0], b1[1], upper, y1, k, s.u + i, s.u + i + 2, 0, top, face, tint);
+        c.wall(a[0], a[1], b0[0], b0[1], upper, y1, [-nz, 0, nx], 0, off / BAY, 0, top, blank, tint);
+        c.wall(b1[0], b1[1], d[0], d[1], upper, y1, [nz, 0, -nx], 0, off / BAY, 0, top, blank, tint);
+        c.face([[a[0], y1, a[1]], [b0[0], y1, b0[1]], [b1[0], y1, b1[1]], [d[0], y1, d[1]]], [ROOF_METAL, seed, 0, 0], GREY);
+        const v = [a, b0, b1, d].map((q) => c.vert(q[0], upper, q[1], [0, -1, 0], 0, 0, blank, tint));
+        c.idx.push(v[0], v[1], v[2], v[0], v[2], v[3]);
+        cols[i] = cols[i + 1] = 'plain';
+      }
+    }
     if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, from: Math.max(decks, Math.ceil((foot - upper) / rise)), tint }, fixtures, rng);
   }
   if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
@@ -486,7 +504,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       return;
     }
   }
-  if (((id === 'medit' && !seen?.flat) || (city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
+  if (!seen?.flat && (id === 'medit' || (city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
     const f = [ROOF_TILE, seed, 0, 0];
     const box = rings.length === 1 ? orientedBox(outer) : null;
     if (box && area / box.area > 0.86 && box.hw < 9) {
@@ -619,7 +637,7 @@ function addBackdrop(c: ChunkBuilder, map: CityMap, city: CityConfig) {
       const px = x + (rng() - 0.5) * 16;
       const pz = z + (rng() - 0.5) * 16;
       const d = Math.max(Math.abs(px), Math.abs(pz)) - map.half;
-      if (d < 85 || rng() < 0.22) continue;
+      if (d < 85 || rng() < 0.22 || isScenery(city.id, px, pz)) continue;
       if (map.water.some((w) => [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30]].some(([ox, oz]) => pointInArea(px + ox, pz + oz, w)))) continue;
       const hw = 13 + rng() * 9;
       const hl = 13 + rng() * 10;

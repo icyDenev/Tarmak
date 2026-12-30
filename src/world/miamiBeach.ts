@@ -126,7 +126,7 @@ export const BEACH_PORTRAITS: Portrait[] = [
   ...HOTELS.map((h): Portrait => ({
     at: h.at, style: h.style ?? 'deco', wall: h.wall, columns: h.columns, height: high(h), storeys: h.n - 1, balcony: null, roof: h.style ? '#b5613f' : '#dcd8ce',
     ground: h.style ? ['medGround'] : ['decoPorch', 'decoPorch', 'decoGround'],
-    ...(h.at === MANSION && { shops: false }),
+    ...(h.at === MANSION && { shops: 'none' }),
   })),
   // The one Georgian house on the Drive: white, with columns through all floors.
   { at: GEORGIAN, style: 'old', wall: '#f7f6f1', columns: ['medWindow', 'oldWindowWhite'], height: 14.4, storeys: 3, balcony: null, ground: ['oldArchWhite'], roof: '#8f8c86' },

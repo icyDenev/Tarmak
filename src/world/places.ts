@@ -10,6 +10,7 @@ import { fixtureGeometry } from './facade/furniture';
 import { buildBeach, oceanCycleTrack, prepareBeach, spanishLane } from './miamiBeach';
 import { buildDowntown, prepareDowntown } from './miamiDowntown';
 import type { Board } from './shops';
+import { buildSofia, prepareSofia, sofiaScenery } from './sofia';
 import { groundAt } from './terrain';
 
 /**
@@ -60,8 +61,12 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
 
 export const cycleTrack = (id: CityId) => (id === 'miami-beach' ? oceanCycleTrack() : undefined);
 
+/** Ground outside the district that a landmark needs for itself. */
+export const isScenery = (id: CityId, x: number, z: number) => id === 'sofia' && sofiaScenery(x, z);
+
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
-export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas'>, id: CityId) {
+export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas' | 'roads'>, id: CityId) {
+  if (id === 'sofia') prepareSofia(map);
   if (id === 'miami-beach') prepareBeach(map);
   if (id === 'miami') prepareDowntown(map);
   if (id !== 'varna') return;
@@ -94,10 +99,11 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
   return n;
 }
 
-export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water' | 'graph' | 'details'>, world: CollisionWorld): Places {
+export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water' | 'roads' | 'graph' | 'terrain' | 'details'>, world: CollisionWorld): Places {
   const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [], table: [] }, lamps: [], signs: [] };
   if (id === 'miami-beach') buildBeach(map, out, world);
   if (id === 'miami') buildDowntown(map, out, world);
+  if (id === 'sofia') buildSofia(out, map, world);
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
     const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && pointInArea(x, z, b));

@@ -3,21 +3,24 @@ import type { BalconyKind, StyleId } from './plan';
 import { MIAMI_PORTRAITS } from '../miamiDowntown';
 import { BEACH_PORTRAITS } from '../miamiBeach';
 import { middle } from './families';
+import { SOFIA_PORTRAITS } from '../sofiaPortraits';
 import { type Building, type CityMap, pointInArea } from '../osmLoader';
 
 /** What photos show of the walls and roof. Anything left out is guessed as usual. */
-interface Look {
+export interface Look {
   style: StyleId;
   /** Colour of the walls. */
   wall?: string;
   /** Columns of an upper floor, from the edge to the middle. */
-  columns?: ModuleName[];
-  ground?: ModuleName[];
+  columns?: readonly ModuleName[];
+  ground?: readonly ModuleName[];
   balcony?: BalconyKind | null;
   /** Storeys above the ground floor, where they are higher or lower than usual. */
   storeys?: number;
   /** Colour of the roof. */
   roof?: string;
+  /** No tiles, whatever its height. */
+  flat?: boolean;
 }
 
 /** A tower, turret or oriel that the map data leaves out. */
@@ -43,12 +46,10 @@ export interface Portrait extends Look {
   height?: number;
   /** Colour of a steep roof with dormer windows. */
   mansard?: string;
-  /** Shops all along the ground floor; false for a private house without any. */
-  shops?: boolean;
+  /** Shops all along the ground floor, or none that the survey doesn't know; 'none' for a private house, whatever the survey says. */
+  shops?: boolean | 'none';
   /** Every part of a tower that the map draws in several pieces looks like this. */
   whole?: boolean;
-  /** A flat roof on a style that usually has tiles. */
-  flat?: boolean;
   /** A bar on the beach. */
   beach?: boolean;
   add?: Mass[];
@@ -174,6 +175,7 @@ export const PORTRAITS: Record<string, Portrait[]> = {
     { at: [-18, 26], style: 'timber', height: 7, storeys: 1, roof: '#8d5a41' },
     { at: [324, -394], style: 'old', wall: '#dbc9a9', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: 'iron', add: [{ at: [316.5, -394.5], size: [3.6, 3.6], sides: 8, from: 3.9, to: 13.5, cap: ['y', 3.6], style: 'old', wall: '#dbc9a9', columns: ['oldWindowWhite'], roof: '#6b625a' }] },
   ],
+  sofia: SOFIA_PORTRAITS,
 };
 
 function massRing(m: Mass): number[] {
@@ -187,10 +189,15 @@ function massRing(m: Mass): number[] {
   return pts.flatMap(([x, z]) => [m.at[0] + x * Math.cos(a) - z * Math.sin(a), m.at[1] + x * Math.sin(a) + z * Math.cos(a)]);
 }
 
+export const masses = (b: Building, add: readonly Mass[] = []): Building[] => add.map((m) => {
+  const [roof, rise] = m.cap ?? [undefined, 0];
+  return { rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } };
+});
+
 /** Give the buildings of a map their portraits, and add the parts that are missing. Returns how many portraits found their building. */
 export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]): number {
   // A map is kept between runs.
-  if (map.buildings.some((b) => b.portrait)) return 0;
+  if (map.buildings.some((b) => b.portrait && list.includes(b.portrait))) return 0;
   const parts: Building[] = [];
   let found = 0;
   for (const p of list) {
@@ -203,10 +210,7 @@ export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]
     if (p.whole)
       for (const q of map.buildings)
         if (!q.portrait && (pointInArea(p.at[0], p.at[1], q) || pointInArea(...middle(q.rings[0]), b))) q.portrait = { ...p, height: undefined, storeys: undefined, add: undefined };
-    for (const m of p.add ?? []) {
-      const [roof, rise] = m.cap ?? [undefined, 0];
-      parts.push({ rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } });
-    }
+    parts.push(...masses(b, p.add));
   }
   map.buildings.push(...parts);
   return found;

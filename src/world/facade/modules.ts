@@ -1,6 +1,7 @@
 import type { CityId } from '../../config';
 import { makeRng, type Rng } from '../../util';
 import { MIAMI_MODULES, type MiamiModule } from './modulesMiami';
+import { SOFIA_MODULES, type SofiaModule } from './modulesSofia';
 import { NOT_IN_NYC, NYC_MODULES, type NycModule } from './modulesNyc';
 
 /**
@@ -438,9 +439,9 @@ const EVERYWHERE: ModuleSpec[] = [
   ...MIAMI_MODULES,
 ];
 
-export const MODULES: ModuleSpec[] = [...EVERYWHERE.map((m): ModuleSpec => (NOT_IN_NYC.test(m.name) ? { ...m, cities: ['miami', 'miami-beach', 'sofia', 'varna'] } : m)), ...NYC_MODULES];
+export const MODULES: ModuleSpec[] = [...EVERYWHERE.map((m): ModuleSpec => (NOT_IN_NYC.test(m.name) ? { ...m, cities: ['miami', 'miami-beach', 'sofia', 'varna'] } : m)), ...NYC_MODULES, ...SOFIA_MODULES];
 
-export type ModuleName = NycModule | MiamiModule | 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
+export type ModuleName = NycModule | MiamiModule | SofiaModule | 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
   | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin' | 'oldWindowWhite' | 'oldArchWhite' | 'oldDoorWhite' | 'decoWindowWhite' | 'columnWhite' | 'loggiaOpen' | 'loggiaSolid' | 'timberWindow' | 'timberBlank' | 'ribs' | 'concrete'
   | 'groundWindow' | 'groundBlank' | 'groundOld' | 'cellar' | 'entryAlu' | 'entryNew' | 'entryOld' | 'garage' | 'shopDoor' | 'shopPane' | 'shopDoorDark' | 'shopPaneDark' | 'shopDoorWood' | 'shopPaneWood';
 const index = new Map(MODULES.map((m, i) => [m.name, i]));
