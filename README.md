@@ -107,6 +107,12 @@ Settings, Graphics has a speed readout for trying the game on a phone. "Game" is
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
+## Surfaces
+
+The coarse pictures of the ground (`src/world/textures.ts`) and of the walls (`src/world/facade/`) hold colour, slope and roughness. On top lies a shared grain a few millimetres high (`src/world/micro.ts`): stones in the asphalt, pores, plaster, turf, sand. Lamps, headlights and police lights leave highlights as well as light (`cityLight` in `src/engine/cityMaterial.ts`).
+
+How much of this is worked out depends on `bumps` in the quality settings, and it is compiled into the shaders (`BUMPS`), so Low does not carry the code for the rest. Use `texture()` rather than `textureGrad()` for anything drawn everywhere; the latter made Low about half as slow again.
+
 ## Credits
 
 The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one in the garage, if you publish the game.
