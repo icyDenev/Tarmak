@@ -1,6 +1,7 @@
 import type { CityId } from '../../config';
 import { makeRng, type Rng } from '../../util';
 import { SOFIA_MODULES, type SofiaModule } from './modulesSofia';
+import { NOT_IN_NYC, NYC_MODULES, type NycModule } from './modulesNyc';
 
 /**
  * Facades are put together from modules: one window bay wide and one storey high. Each module is
@@ -12,7 +13,8 @@ export const FLOOR = 3.3;
 export const SHOP_FLOOR = 3.8;
 
 /** What a surface does: takes the building's wall colour, keeps its own, or is glass. */
-const WALL = 0, OWN = 0.5, GLASS = 1;
+const WALL = 0, GLASS = 1;
+export const OWN = 0.5;
 
 type Finish = { z?: number; r?: number; k?: number };
 
@@ -125,12 +127,13 @@ export class ModulePainter {
     for (let r = 0; r <= rows; r++) this.rect(0, y0 + r * rh - 0.015, BAY, 0.03, color, { z: -0.05 });
     for (let r = 0; r < rows; r++) for (let c = 0; c < across; c++) this.rect(((c + (r % 2) * 0.5) * BAY) / across, y0 + r * rh, 0.025, rh, color, { z: -0.05 });
   }
-  bricks(x: number, y: number, w: number, h: number, base: [number, number, number]) {
-    this.rect(x, y, w, h, '#a39a8c', { z: -0.02 });
+  /** `mix` is how much the bricks differ from each other. */
+  bricks(x: number, y: number, w: number, h: number, base: [number, number, number], mix = 0.4, joint = '#a39a8c') {
+    this.rect(x, y, w, h, joint, { z: -0.02 });
     const [bw, bh] = [0.25, 0.075];
     for (let r = 0; r < h / bh; r++)
       for (let c = -1; c < w / bw; c++) {
-        const k = 0.75 + this.rng() * 0.4;
+        const k = 0.95 - mix / 2 + this.rng() * mix;
         const x0 = Math.max(x, x + (c + (r % 2) / 2) * bw), x1 = Math.min(x + w, x + (c + (r % 2) / 2 + 1) * bw - 0.012);
         if (x1 > x0) this.rect(x0, y + r * bh, x1 - x0, Math.min(bh - 0.012, h - r * bh), `rgb(${base.map((v) => Math.round(v * k)).join(',')})`);
       }
@@ -175,6 +178,8 @@ export interface ModuleSpec {
   high?: number;
   /** Drawn for these cities only, which saves the others the memory. All alternatives need the same list. */
   cities?: CityId[];
+  /** Offices: hardly any curtains, and panes that mirror the sky. */
+  office?: boolean;
   draw: (p: ModulePainter) => void;
 }
 
@@ -273,7 +278,7 @@ const boards = (p: ModulePainter) => {
   p.streaks(0, FLOOR, BAY, 1.5, 0.15);
 };
 
-export const MODULES: ModuleSpec[] = [
+const EVERYWHERE: ModuleSpec[] = [
   { name: 'plain', draw: (p) => { p.wall(); p.streaks(0, FLOOR, BAY, FLOOR, 0.06); } },
   // ---- around 1900: stucco, tall casements, cornices
   { name: 'oldWindow', draw: DRAWN.oldWindow },
@@ -430,10 +435,11 @@ export const MODULES: ModuleSpec[] = [
   { name: 'shopPaneDark', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#26282b', false, '#3b3b3d') },
   { name: 'shopDoorWood', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#5c3c26', true, '#6b4a31', true) },
   { name: 'shopPaneWood', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#5c3c26', false, '#6b4a31', true) },
-  ...SOFIA_MODULES,
 ];
 
-export type ModuleName = SofiaModule | 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
+export const MODULES: ModuleSpec[] = [...EVERYWHERE.map((m): ModuleSpec => (NOT_IN_NYC.test(m.name) ? { ...m, cities: ['miami', 'miami-beach', 'sofia', 'varna'] } : m)), ...NYC_MODULES, ...SOFIA_MODULES];
+
+export type ModuleName = NycModule | SofiaModule | 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
   | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin' | 'oldWindowWhite' | 'oldArchWhite' | 'oldDoorWhite' | 'decoWindowWhite' | 'columnWhite' | 'loggiaOpen' | 'loggiaSolid' | 'timberWindow' | 'timberBlank' | 'ribs' | 'concrete'
   | 'groundWindow' | 'groundBlank' | 'groundOld' | 'cellar' | 'entryAlu' | 'entryNew' | 'entryOld' | 'garage' | 'shopDoor' | 'shopPane' | 'shopDoorDark' | 'shopPaneDark' | 'shopDoorWood' | 'shopPaneWood';
 const index = new Map(MODULES.map((m, i) => [m.name, i]));

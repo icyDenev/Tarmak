@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CityConfig, TimeId } from '../config';
+import { bounceUniforms } from './bounce';
 import { cityUniforms } from './cityMaterial';
 
 export interface TimePreset {
@@ -41,7 +42,7 @@ export const TIMES: Record<TimeId, TimePreset> = {
   },
 };
 
-const skyUniforms = {
+export const skyUniforms = {
   uTop: { value: new THREE.Color() },
   uHorizon: { value: new THREE.Color() },
   uSun: { value: new THREE.Color() },
@@ -51,6 +52,23 @@ const skyUniforms = {
   uGlow: { value: new THREE.Color() },
   uRidge: { value: 0 },
 };
+
+/** GLSL: the sky without sun disc and stars. Needs uSunDir, uNoise and uTime. */
+export const SKY_GLSL = /* glsl */ `
+uniform vec3 uTop, uHorizon, uSun, uGlow;
+uniform float uClouds;
+vec3 raySky(vec3 d) {
+  float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+  vec3 c = mix(uHorizon, uTop, 1.0 - pow(1.0 - h, 3.2)) + uGlow * exp(-h * 7.0) + uSun * (pow(s, 6.0) * 0.10 + pow(s, 60.0) * 0.25);
+  if (d.y > 0.01) {
+    vec2 uv = d.xz / (d.y + 0.12) * 0.09 + uTime * vec2(0.0006, 0.0003);
+    float n = textureLod(uNoise, uv, 0.0).b * 0.62 + textureLod(uNoise, uv * 3.1 + 0.3, 1.0).g * 0.38;
+    float cov = smoothstep(0.50, 0.78, n) * uClouds * smoothstep(0.01, 0.18, d.y);
+    c = mix(c, uHorizon * 0.9 + uSun * (0.16 + 0.5 * pow(s, 4.0)) + uGlow * 0.8, cov);
+  }
+  return c;
+}
+`;
 
 /** Sky dome: gradient, sun or moon, drifting cloud layer, stars and the city's own light pollution. */
 export function makeSky(): THREE.Mesh {
@@ -123,6 +141,36 @@ export function makeSky(): THREE.Mesh {
   return mesh;
 }
 
+/**
+ * Bounced light is made stronger than it was worked out. The rays stop after two bounces, and with
+ * these a street is on average about as bright as it was without probes.
+ */
+const BOUNCE_GAIN = { sky: 1.15, sun: 2, lamp: 2.5 };
+
+/** Mean colour of the sky dome as the ground sees it, and as a wall does. Follows the shader above, with an even veil for the clouds. */
+function skyLight(t: TimePreset, glow: THREE.Color, up: THREE.Color, side: THREE.Color) {
+  up.setRGB(0, 0, 0);
+  side.setRGB(0, 0, 0);
+  const c = new THREE.Color(), lit = new THREE.Color(), d = new THREE.Vector3();
+  const ROWS = 16, COLS = 16;
+  for (let j = 0; j < ROWS; j++)
+    for (let i = 0; i < COLS; i++) {
+      const y = (j + 0.5) / ROWS, a = ((i + 0.5) / COLS) * Math.PI * 2, r = Math.sqrt(1 - y * y);
+      d.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      const s = Math.max(d.dot(t.sunDir), 0);
+      c.copy(t.horizon).lerp(t.top, 1 - (1 - y) ** 3.2);
+      const add = (k: THREE.Color, f: number) => c.setRGB(c.r + k.r * f, c.g + k.g * f, c.b + k.b * f);
+      add(glow, Math.exp(-y * 7));
+      add(t.sun, s ** 6 * 0.1 + s ** 60 * 0.25);
+      lit.copy(t.horizon).multiplyScalar(0.9).add(new THREE.Color(t.sun).multiplyScalar(0.16 + 0.5 * s ** 4));
+      c.lerp(lit, Math.min(1, t.clouds * 0.45));
+      const n = ROWS * COLS;
+      // Weights of a level and an upright surface; each set sums to one.
+      up.add(lit.copy(c).multiplyScalar((2 * y) / n));
+      side.add(c.multiplyScalar((r * 4) / Math.PI / n));
+    }
+}
+
 export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uTop.value.copy(t.top);
   skyUniforms.uHorizon.value.copy(t.horizon);
@@ -133,6 +181,13 @@ export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uRidge.value = city?.mountains ? 1 : 0;
   const lamp = new THREE.Color(city?.lamp ?? '#ffc890');
   skyUniforms.uGlow.value.copy(lamp).multiplyScalar(0.09 * t.night);
+  const b = bounceUniforms;
+  skyLight(t, skyUniforms.uGlow.value, b.uSkyUp.value, b.uSkySide.value);
+  b.uSkyUp.value.multiplyScalar(BOUNCE_GAIN.sky);
+  b.uSkySide.value.multiplyScalar(BOUNCE_GAIN.sky);
+  // Snow on roofs and streets throws back far more than the bare ground the light was worked out for.
+  b.uBounceSunLight.value.copy(t.sun).multiplyScalar(t.night > 0.9 ? 0 : BOUNCE_GAIN.sun * t.sunPower * (1 + 1.2 * t.snow));
+  b.uBounceLampLight.value.copy(lamp).multiplyScalar(BOUNCE_GAIN.lamp * Math.PI * t.night * (1 + 1.2 * t.snow));
   cityUniforms.uNight.value = t.night;
   cityUniforms.uWet.value = t.wet;
   cityUniforms.uSnow.value = t.snow;

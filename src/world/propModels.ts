@@ -7,8 +7,8 @@ import { REACH_GLSL } from '../engine/instancing';
 import { movedDepth } from '../engine/sunShadow';
 import { makeRng } from '../util';
 
-/** Glow codes stored per vertex. */
-export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6 } as const;
+/** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it. */
+export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6, flood: 7, room: 8 } as const;
 
 /** Give a primitive the attributes every prop shares, so primitives can be merged. */
 export function part(g: THREE.BufferGeometry, color: string, glow: number = 0, metal = 0): THREE.BufferGeometry {
@@ -47,7 +47,7 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
     color: /* glsl */ `
       ${onWall ? 'if (uHoles > 0 && breached(vCityPos)) discard;' : ''}
       pRust = 0.0;
-      if (vGlow.x < 0.5 && vGlow.y < 1.5) {
+      if ((vGlow.x < 0.5 || abs(vGlow.x - 7.0) < 0.5) && vGlow.y < 1.5) {
         vec2 around = vec2(dot(vCityPos.xz, vec2(1.9, 1.3)), vCityPos.y);
         vec4 streak = texture2D(uNoise, around * vec2(0.9, 0.13)), spot = texture2D(uNoise, around * 1.1);
         float low = smoothstep(1.1, 0.0, vCityAGL);
@@ -78,7 +78,9 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
           float on = step(abs(vGlow.x - 2.0 - vGlow.z), 0.1);
           vec3 c = vGlow.x < 2.5 ? vec3(1.0, 0.05, 0.03) : vGlow.x < 3.5 ? vec3(1.0, 0.5, 0.03) : vec3(0.05, 1.0, 0.45);
           totalEmissiveRadiance += c * on * 5.5;
-        } else if (vGlow.x > 5.5) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 3.2, uNight);
+        } else if (vGlow.x > 7.5) totalEmissiveRadiance += uLampColor * 0.75 * uNight;
+        else if (vGlow.x > 6.5) totalEmissiveRadiance += diffuseColor.rgb * uLampColor * uNight * mix(0.34, 0.15, smoothstep(2.0, 70.0, vCityAGL));
+        else if (vGlow.x > 5.5) totalEmissiveRadiance += diffuseColor.rgb * mix(0.5, 3.2, uNight);
         else totalEmissiveRadiance += vec3(1.0, 0.35, 0.04) * (0.4 + 2.6 * step(0.5, fract(uTime * 0.9 + vCityPos.x * 0.03)));
         totalEmissiveRadiance *= vShine;
       }`,

@@ -39,6 +39,14 @@ On a phone, drag any free part of the screen to look around, pinch to move the c
 - `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
 - `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
 
+### Tyre smoke
+
+The smoke is a gas that the graphics chip moves through cells of air. Around the rear wheels these are 3.5 cm wide; two bigger boxes with cells of 14 and 56 cm take over what drifts away. Tyres and cars drag the air along, hot smoke rises, and clouds shade themselves and glow in lamps. When nothing smokes, none of it runs.
+
+- `src/vehicles/tyreHeat.ts`: how sliding warms a tyre until it smokes. `src/engine/smokeGrid.ts`: the boxes. `src/engine/tyreSmoke.ts` and `smokeShaders.ts`: moving, lighting and drawing the smoke.
+- The size of the boxes and the work per step for each quality are in `QUALITY` in `src/config.ts`. At Medium and Low the smoke still has 3.5 cm cells near the car, but the air there moves in 7 cm cells. If the frame rate drops below 42 while there is smoke, it takes fewer and simpler steps.
+- Smoke does not stop at walls; it drifts into them. Phones that cannot draw to half-float pictures get simple puffs instead.
+
 ### Your own car models
 
 **Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
@@ -88,6 +96,12 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program) (public domain). Sofia and Varna are adapted from [GEDTM30](https://doi.org/10.5281/zenodo.18887460) by OpenGeoHub, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); that credit must stay visible too.
 
+## Bounced light
+
+Every district has 45,835 light probes, most of them along the streets at 1, 4, 12, 28 and 60 metres above the ground. From each one 512 rays were followed for two bounces to find how much sky it sees and what sunlit walls, streets and the pools of light under the lamps throw back. That is done ahead of time, so the game only looks the answer up (`src/engine/bounce.ts`): one small 3D texture, read three times per pixel, in place of one light for the whole city. The probes fade out over the last 80 metres of the square they cover. Beyond it, and without a light file, a district looks as it would without probes.
+
+After changing a map, the buildings, the trees, the lamps or the position of the sun, run `npm run light:bake`, or `npm run light:bake -- varna` for one district (about a minute each), and commit `src/world/cities/*.light.bin`. The light is worked out from the shapes the game itself builds (`scripts/light/`). Cars, signs, balconies and awnings are left out of it, and headlights and police lights do not bounce.
+
 ## Weather
 
 Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
@@ -117,6 +131,15 @@ Settings, Graphics has a speed readout for trying the game on a phone. "Game" is
 - The sun has four shadow maps in one, from about 2 cm per texel by the car to 23 cm at the edge (`src/engine/sunShadow.ts`). The two far ones are drawn in turn. Things that move their vertices in a shader need a depth material with the same movement (`movedDepth`).
 - Ambient occlusion (`src/engine/occlusion.ts`) works at half the resolution. City materials write into alpha how much of their light it must leave alone, so it never dims sunlight, lamps or haze. Medium and High have both effects; Low has neither.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
+
+## Reflections on the car
+
+Paint, glass and chrome on the player's car mirror what is really around it: trees, houses, street lamps, police lights, other cars, the road and the sky. Phones have no ray tracing hardware that a web page can use, so the rays run in the car's own shader, through a simplified city.
+
+- `src/engine/rayField.ts` keeps a map of the 380 m around the car. Every point knows how far it is to the next wall, tree crown and lamp, so a ray can jump over empty space. The map is worked out in small pieces as the car moves, and again where a tree or lamp falls.
+- `src/engine/rays.ts` follows the rays. Trees are leafy balls on trunks, houses have their real outline, height and colour with a simple pattern of windows, cars are boxes. Shop signs, balconies, people and shadows do not show in the paint.
+- On High and Medium every pixel of smooth paint sends its own ray. Tight curves, rough metal and the Low setting use a small panorama, drawn from the car with the same rays in every frame. `rays` and `panorama` in `QUALITY` set how much is spent.
+- If trees change shape in `propModels.ts`, change `CROWNS` in `rayField.ts` too.
 
 ## Surfaces
 

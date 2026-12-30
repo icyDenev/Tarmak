@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CarConfig } from '../config';
 import { flatTerrain, useTerrain } from '../world/terrain';
+import { useBounce } from '../engine/bounce';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { LensPass } from '../engine/lens';
 import type { PlanarReflection } from '../engine/reflection';
@@ -112,6 +113,7 @@ export class GarageScene {
     reflection.idle = false;
     reflection.uniforms.uMirror.value.set(0, 1, 0, 0);
     useTerrain(flatTerrain(1000));
+    useBounce(null);
     const u = cityUniforms;
     u.uNight.value = u.uWet.value = u.uHeadPower.value = u.uHazeDensity.value = 0;
     u.uSpot.value.w = 0;

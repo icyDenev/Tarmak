@@ -431,6 +431,7 @@ function loop(now: number) {
     if (fpsTime > 2) {
       const fps = fpsFrames / fpsTime;
       if (settings.meter) hud?.showMeter(fps, slowest, gameTime / fpsFrames, pictureTime / fpsFrames, pipeline.sharpness);
+      if (settle > 5 && auto) game?.easeSmoke(fps);
       if (settle > 5 && auto) pipeline.adapt(fps, gameTime / 1000 / fpsTime);
       fpsFrames = fpsTime = gameTime = pictureTime = slowest = 0;
     }
