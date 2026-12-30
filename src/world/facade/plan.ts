@@ -1,6 +1,7 @@
 import { pick, type Rng } from '../../util';
 import type { Building, CityMap } from '../osmLoader';
 import type { CityConfig } from '../../config';
+import type { Family } from './families';
 import type { ModuleName } from './modules';
 
 /** What a building looks like, from the age and trade it most likely has. */
@@ -73,17 +74,18 @@ const draw = (rng: Rng, list: [StyleId, number][]) => {
  * of the 1930s among them, flats of the 1960s to 80s wherever something was pulled down, new
  * blocks in the gaps. A building's height says a good deal about which of these it is.
  */
-export function styleOf(b: Building, x: number, z: number, area: number, city: CityConfig, rng: Rng): StyleId {
+export function styleOf(b: Building, x: number, z: number, area: number, city: CityConfig, rng: Rng, family?: Family): StyleId {
   if (b.landmark === 'festival') return 'glass';
   if (b.landmark === 'nypl') return 'stone';
-  if (b.kind === 'c') return 'church';
-  if (b.kind === 'g') return 'glass';
-  if (b.kind === 'b') return 'brick';
-  if (b.kind === 's') return 'stone';
-  const h = b.height;
+  const kind = family?.kind ?? b.kind;
+  if (kind === 'c') return 'church';
+  if (kind === 'g') return 'glass';
+  if (kind === 'b') return 'brick';
+  if (kind === 's') return 'stone';
+  const h = family?.height ?? b.height;
   if (city.american) {
-    if (b.kind === 'k' || h < 4) return 'garage';
-    return b.kind === 'p' ? 'panel' : pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
+    if (kind === 'k' || h < 4) return 'garage';
+    return kind === 'p' ? 'panel' : pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
   }
   if (b.kind === 'k' || (h < 4.6 && area < 130)) return 'garage';
   const old = city.oldTown;
