@@ -90,10 +90,11 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         float side = 0.0, dim = 1.0;
         vec2 q = (st - hole.xy) / max(hole.zw, 0.001);
         if (deep > 0.0 && q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) {
-          float fade = clamp(3.0 - length(vCityPos - cameraPosition) / 60.0, 0.0, 1.0);
+          // Never quite zero: the division below would leave a bright line at that distance.
+          float fade = clamp(3.0 - length(vCityPos - cameraPosition) / 60.0, 0.001, 1.0);
           vec2 step_ = rd.xy / rd.z * deep * fade / (size * hole.zw);
-          vec2 to = ((vec2(rd.x > 0.0 ? 1.0 : 0.0, rd.y > 0.0 ? 1.0 : 0.0)) - q) / (abs(step_.x) + abs(step_.y) < 0.0001 ? vec2(0.0001) : step_);
-          float t = min(step_.x == 0.0 ? 9.0 : to.x, step_.y == 0.0 ? 9.0 : to.y);
+          vec2 to = ((vec2(rd.x > 0.0 ? 1.0 : 0.0, rd.y > 0.0 ? 1.0 : 0.0)) - q) / step_;
+          float t = min(to.x, to.y);
           if (t < 1.0) side = t; else q += step_;
           st = hole.xy + clamp(q, 0.002, 0.998) * hole.zw;
           float in_ = min(deep, 1.0);

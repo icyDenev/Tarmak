@@ -56,10 +56,10 @@ const HOTELS: Hotel[] = [
   { at: [288, 296], n: 3, wall: '#e9e6f0', trim: '#ffffff', neon: VIOLET, crown: 'band', columns: [BROW] },
   { at: [291, 283], name: 'THE BALCONY', n: 3, wall: '#f4f4f1', trim: '#3f7fc0', neon: BLUE, crown: 'blade', columns: [BROW], parasol: '#2f6fb0' },
   { at: [295, 265], name: 'THE BULLYVARD', n: 3, wall: '#f4e2a9', trim: '#7d5fa8', neon: VIOLET, crown: 'step', columns: [BROW, BLOCK], parasol: '#7d5fa8' },
-  { at: [297, 251], name: 'STARBRITE', n: 4, wall: '#f6e0d0', trim: '#d9604f', neon: RED, crown: 'tower', columns: [BROW, BLOCK], parasol: '#d9604f' },
+  { at: [297, 251], name: 'STARLESS', n: 4, wall: '#f6e0d0', trim: '#d9604f', neon: RED, crown: 'tower', columns: [BROW, BLOCK], parasol: '#d9604f' },
   { at: [301, 237], name: "DRY WILLIE'S", n: 2, wall: '#e2edf0', trim: '#ffffff', neon: VIOLET, crown: 'band', columns: [BAND], parasol: '#8a5cc0' },
   // ---- 8th to 9th
-  { at: [306, 207], name: 'OLD NEWS CAFE', n: 3, wall: '#f3eee2', trim: '#4f8a66', neon: LIME, crown: 'plain', columns: ['medWindow'], parasol: '#2f7d5a', style: 'medit' },
+  { at: [306, 207], name: 'OLDS CAFE', n: 3, wall: '#f3eee2', trim: '#4f8a66', neon: LIME, crown: 'plain', columns: ['medWindow'], parasol: '#2f7d5a', style: 'medit' },
   { at: [305, 192], n: 3, wall: '#f0dfd9', trim: '#ffffff', neon: PINK, crown: 'step', columns: [BROW] },
   { at: [312, 176], name: 'SURE PARK', n: 3, wall: '#e3efdf', trim: '#ffffff', neon: LIME, crown: 'band', columns: [BROW, BLOCK], parasol: '#5aa36a' },
   { at: [315, 161], name: 'THE PELICANT', n: 4, wall: '#f5dcc4', trim: '#3f8f9a', neon: AQUA, crown: 'tower', columns: [BROW, BLOCK], parasol: '#e07b3f' },

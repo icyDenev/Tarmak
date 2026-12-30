@@ -36,6 +36,9 @@ const trowel = (p: P) => {
   p.streaks(0, FLOOR, BAY, 1.6, 0.1);
 };
 
+/** Glass flush with its frame: on a tall front the edges of set-back panes would glitter in the sun. */
+const flush = (p: P, x: number, y: number, w: number, h: number, z = 0) => p.rect(x, y, w, h, '#1b2329', { z, r: 0.2, k: 1 });
+
 const DRAW: Record<MiamiModule, (p: P) => void> = {
   decoBrow: (p) => {
     deco(p); brow(p, 0.3, 2.6);
@@ -107,10 +110,10 @@ const DRAW: Record<MiamiModule, (p: P) => void> = {
   },
   condoOpen: (p) => { // glass to the ceiling behind a balcony that never ends
     p.rect(0, 0, BAY, FLOOR, '#f2f2ef', { r: 0.7 });
-    p.sash(0, 0.26, BAY, 2.86, '#8d9496', 3, 0, 0.05); p.shade(0, 1.6, BAY, 1.52, -0.72, -0.1);
+    p.rect(0, 0.26, BAY, 2.86, '#8d9496', { r: 0.6, k: OWN }); for (const x of [0.03, 1.09, 2.15]) flush(p, x, 0.3, 1.02, 2.78); p.shade(0, 1.6, BAY, 1.52, -0.72, -0.1);
     p.recess = [0, 0.26, BAY, 2.86]; p.depth = 1.5;
-    p.rect(0, 0, BAY, 0.36, '#fbfbf9', { z: 0.2, r: 0.7 }); p.rect(0, 1.22, BAY, 0.045, '#dfe3e4', { z: 0.2, r: 0.25, k: OWN });
-    p.rect(0, 0.26, BAY, 0.05, '#c6cbcc', { z: 0.2, r: 0.3, k: OWN }); for (const x of [0, 1.58]) p.rect(x, 0.26, 0.04, 0.98, '#cfd4d5', { z: 0.2, r: 0.3, k: OWN });
+    p.rect(0, 0, BAY, 0.36, '#fbfbf9', { z: 0.06, r: 0.8 }); p.rect(0, 1.22, BAY, 0.045, '#dfe3e4', { r: 0.6, k: OWN });
+    p.rect(0, 0.26, BAY, 0.05, '#c6cbcc', { r: 0.6, k: OWN }); for (const x of [0, 1.58]) p.rect(x, 0.26, 0.04, 0.98, '#cfd4d5', { r: 0.6, k: OWN });
     p.g.fillStyle = 'rgba(170,205,208,0.34)';
     p.g.fillRect(0, (1 - 1.22 / FLOOR) * p.n, p.n, (0.96 / FLOOR) * p.n);
   },
@@ -120,15 +123,15 @@ const DRAW: Record<MiamiModule, (p: P) => void> = {
   },
   officeBand: (p) => {
     p.wall('#e6e0d5', 0.6); p.grain = 0.03; for (const x of [0, 1.6]) p.rect(x, 0, 0.02, FLOOR, '#a59f93', { z: -0.03 });
-    p.rect(0, 1.02, BAY, 1.86, '#2b3034', { z: -0.05, r: 0.4, k: OWN }); for (const x of [0.03, 1.63]) p.pane(x, 1.08, 1.54, 1.74);
+    p.rect(0, 1.02, BAY, 1.86, '#2b3034', { z: -0.05, r: 0.6, k: OWN }); for (const x of [0.03, 1.63]) flush(p, x, 1.08, 1.54, 1.74, -0.05);
     p.shade(0, 2.5, BAY, 0.38, -0.45, 0);
   },
   officePier: (p) => {
-    p.wall('#e6e0d5', 0.6); p.grain = 0.03; for (const x of [0.32, 1.92]) { p.rect(x, 0, 0.96, FLOOR, '#2b3034', { z: -0.14, r: 0.4, k: OWN }); p.pane(x + 0.03, 0.75, 0.9, 2.3); p.shade(x, 0, 0.16, FLOOR, -0.4, 0, true); }
+    p.wall('#e6e0d5', 0.6); p.grain = 0.03; for (const x of [0.32, 1.92]) { p.rect(x, 0, 0.96, FLOOR, '#2b3034', { z: -0.14, r: 0.6, k: OWN }); flush(p, x + 0.03, 0.75, 0.9, 2.3, -0.14); p.shade(x, 0, 0.16, FLOOR, -0.4, 0, true); }
   },
   towerGlass: (p) => { // sea-green curtain wall
-    p.rect(0, 0, BAY, FLOOR, '#7d8c90', { z: 0.02, r: 0.3, k: OWN }); p.rect(0, 0, BAY, 0.7, '#5d7f88', { r: 0.14, k: OWN });
-    for (const x of [0.03, 1.09, 2.15]) p.pane(x, 0.74, 1.02, 2.52);
+    p.rect(0, 0, BAY, FLOOR, '#7d8c90', { r: 0.6, k: OWN }); p.rect(0, 0, BAY, 0.7, '#5d7f88', { r: 0.3, k: OWN });
+    for (const x of [0.03, 1.09, 2.15]) flush(p, x, 0.74, 1.02, 2.52);
   },
   deck: (p) => { // parking deck behind slats
     p.wall('#dfdcd4', 0.9); p.rect(0, 0.95, BAY, 2.0, '#17191b', { z: -0.2, r: 0.95, k: OWN });
