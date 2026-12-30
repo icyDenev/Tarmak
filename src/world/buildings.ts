@@ -196,6 +196,7 @@ function spareNames(map: CityMap): Shop[] {
 const HEADROOM = 2.3;
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
+const TILES = ['#b5613f', '#a9553a', '#c0714a'];
 
 /** A stretch of wall between two corners. */
 interface Side {
@@ -256,7 +257,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, style.tints ?? city.wallTints)));
   const seed = Math.floor(own() * 64);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
-  const roofColor = new THREE.Color(seen?.roof ?? pick(own, city.roofTints));
+  const roofColor = new THREE.Color(seen?.roof ?? pick(own, id === 'medit' ? TILES : city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
@@ -370,6 +371,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const floors = seen?.storeys ?? Math.max(0, Math.round((wallTop - b.base - storey) / FLOOR));
   const upper = b.base + storey;
   const rise = floors ? (wallTop - upper) / floors : 0;
+  const decks = style.podium && grounded && total > style.podium.above && !seen?.columns ? style.podium.floors : 0;
+  const split = decks ? upper + decks * rise : 0;
   for (const s of sides) {
     const { ax, az, bx, bz, nx, nz } = s;
     const n = Math.max(1, s.bays);
@@ -441,10 +444,12 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     for (let i = 0; i < n; ) {
       let j = i + 1;
       while (j < n && cols[j] === cols[i]) j++;
-      strip(i, j, foot, wallTop, (foot - upper) / rise, floors, [layerOf(cols[i]), seed, lit, patch]);
+      const look = [layerOf(cols[i]), seed, lit, patch];
+      if (split > foot) strip(i, j, foot, split, (foot - upper) / rise, decks, [layerOf(style.podium!.on), seed, 0, 0]);
+      strip(i, j, Math.max(split, foot), wallTop, (Math.max(split, foot) - upper) / rise, floors, look);
       i = j;
     }
-    if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, from: Math.ceil((foot - upper) / rise), tint }, fixtures, rng);
+    if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, from: Math.max(decks, Math.ceil((foot - upper) / rise)), tint }, fixtures, rng);
   }
   if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
 
@@ -472,7 +477,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       return;
     }
   }
-  if (((city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
+  if (((id === 'medit' && !seen?.flat) || (city.hipRoofs && style.cornice > 0.1 && id !== 'new' && id !== 'panel' && !(id === 'flats' && total > 16)) || b.roof === 'h') && b.landmark !== 'festival' && total < 30 && b.base < 1 && area > 40) {
     const f = [ROOF_TILE, seed, 0, 0];
     const box = rings.length === 1 ? orientedBox(outer) : null;
     if (box && area / box.area > 0.86 && box.hw < 9) {

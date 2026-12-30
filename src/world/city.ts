@@ -170,8 +170,8 @@ export class City {
     const marks = buildLandmarks(map);
     if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
     for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
-      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
-      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
+      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger' || kind === 'table';
+      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' || kind === 'table' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger' && kind !== 'table', false, beach ? 'bin' : undefined);
     }
     for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
       if (!geometry) continue;
@@ -181,7 +181,7 @@ export class City {
       this.group.add(mesh);
       this.disposables.push(geometry);
     }
-    this.addSigns(built.signs, built.atlas);
+    this.addSigns([...built.signs, ...places.signs], built.atlas);
     for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
       if (!items.length) continue;
       const [radius, cap] = FIXTURE_REACH[kind];

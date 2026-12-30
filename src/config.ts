@@ -62,12 +62,12 @@ const miamiBase = {
 export const CITIES: CityConfig[] = [
   {
     ...miamiBase, id: 'miami', district: 'Brickell and Biscayne Blvd', blurb: 'Glass towers, palms and the bay',
-    facades: { low: ['deco', 'deco', 'deco', 'panel'], mid: ['panel', 'deco', 'grid', 'glass'], tower: ['glass', 'glass', 'grid', 'panel'] },
+    facades: { low: ['mimo', 'mimo', 'medit', 'deco'], mid: ['condo', 'office', 'condo', 'office', 'mimo'], tower: ['condo', 'condo', 'office'] },
     litWindows: 0.42,
   },
   {
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
-    facades: { low: ['deco', 'deco', 'deco', 'deco'], mid: ['deco', 'panel'], tower: ['panel', 'grid'] },
+    facades: { low: ['deco', 'deco', 'deco', 'medit', 'mimo'], mid: ['deco', 'mimo', 'condo'], tower: ['condo'] },
     litWindows: 0.5,
   },
   {

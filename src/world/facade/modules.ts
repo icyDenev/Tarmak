@@ -1,5 +1,6 @@
 import type { CityId } from '../../config';
 import { makeRng, type Rng } from '../../util';
+import { MIAMI_MODULES, type MiamiModule } from './modulesMiami';
 
 /**
  * Facades are put together from modules: one window bay wide and one storey high. Each module is
@@ -174,6 +175,8 @@ export interface ModuleSpec {
   high?: number;
   /** Drawn for these cities only, which saves the others the memory. All alternatives need the same list. */
   cities?: CityId[];
+  /** Offices: hardly any curtains, and panes that mirror the sky. */
+  office?: boolean;
   draw: (p: ModulePainter) => void;
 }
 
@@ -429,9 +432,10 @@ export const MODULES: ModuleSpec[] = [
   { name: 'shopPaneDark', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#26282b', false, '#3b3b3d') },
   { name: 'shopDoorWood', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#5c3c26', true, '#6b4a31', true) },
   { name: 'shopPaneWood', high: SHOP_FLOOR, draw: (p) => shopfront(p, '#5c3c26', false, '#6b4a31', true) },
+  ...MIAMI_MODULES,
 ];
 
-export type ModuleName = 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
+export type ModuleName = MiamiModule | 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interWide' | 'interWindow' | 'interDoor' | 'flatWindow' | 'flatSmall' | 'flatStair' | 'loggia' | 'panelWindow' | 'panelBlank'
   | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin' | 'oldWindowWhite' | 'oldArchWhite' | 'oldDoorWhite' | 'decoWindowWhite' | 'columnWhite' | 'loggiaOpen' | 'loggiaSolid' | 'timberWindow' | 'timberBlank' | 'ribs' | 'concrete'
   | 'groundWindow' | 'groundBlank' | 'groundOld' | 'cellar' | 'entryAlu' | 'entryNew' | 'entryOld' | 'garage' | 'shopDoor' | 'shopPane' | 'shopDoorDark' | 'shopPaneDark' | 'shopDoorWood' | 'shopPaneWood';
 const index = new Map(MODULES.map((m, i) => [m.name, i]));

@@ -5,7 +5,7 @@ import type { Family } from './families';
 import type { ModuleName } from './modules';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower';
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower' | 'mimo' | 'medit' | 'condo' | 'office';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
 export interface Style {
@@ -24,6 +24,8 @@ export interface Style {
   /** Air conditioners on the wall. */
   coolers: number;
   cornice: number;
+  /** Parking decks under tall houses: the module, on how many floors, and in houses of what height. */
+  podium?: { on: ModuleName; floors: number; above: number };
 }
 
 const OLD_TINTS = ['#e3c68d', '#ecdcb6', '#d9b98f', '#e6cdbb', '#cfd8c4', '#d5dadb', '#efe6d2', '#d8a98a', '#e2d3a6'];
@@ -56,7 +58,26 @@ export const STYLES: Record<StyleId, Style> = {
   brick: { motifs: [['brickWindow'], ['brickWindow', 'brickWindow', 'brickBlank']], blank: 'brickBlank', ground: ['brickWindow'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0.03, cornice: 0.45 },
   grid: { motifs: [['grid']], blank: 'plain', ground: ['grid'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0, cornice: 0 },
   glass: { motifs: [['glass']], blank: 'glass', ground: ['glass'], entry: null, shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0 },
-  deco: { motifs: [['decoWindow', 'decoFin', 'decoWindow'], ['decoWindow']], blank: 'plain', ground: ['groundWindow'], entry: 'entryNew', shops: 'metal', tints: null, coolers: 0.05, cornice: 0.3 },
+  deco: {
+    motifs: [['decoBrow', 'decoBlock'], ['decoBand', 'decoBrow', 'decoBlock'], ['decoBrow', 'decoBrow', 'decoPort'], ['decoBand', 'decoBrow'], ['decoBrow']],
+    blank: 'decoPlain', ground: ['decoPorch', 'decoGround'], entry: 'entryDeco', shops: 'metal', tints: null, coolers: 0.04, cornice: 0.12,
+  },
+  mimo: {
+    motifs: [['mimoWalk'], ['mimoWindow', 'mimoWalk', 'mimoWalk'], ['mimoWindow'], ['mimoWindow', 'mimoWindow', 'decoPort']],
+    blank: 'plain', ground: ['decoGround', 'groundBlank'], entry: 'entryDeco', shops: 'metal', tints: ['#f3efe6', '#e6ede9', '#f4e6cf', '#f0dcd2', '#e9e9e4'], coolers: 0.1, cornice: 0.3,
+  },
+  medit: {
+    motifs: [['medWindow', 'medDoor', 'medWindow'], ['medArch', 'medWindow'], ['medWindow', 'medArch', 'medArch'], ['medWindow']],
+    blank: 'plain', ground: ['medGround'], entry: 'entryOld', shops: 'wood', tints: ['#f1e3c6', '#ecd3b0', '#f0dcc8', '#f3ecdc', '#e8c9a6'], balcony: { on: 'medDoor', kinds: ['iron'], share: 0.9 }, coolers: 0.03, cornice: 0.45,
+  },
+  condo: {
+    motifs: [['condoOpen'], ['condoOpen', 'condoOpen', 'condoWall'], ['condoWall', 'condoOpen', 'condoOpen']],
+    blank: 'condoWall', ground: ['lobby'], entry: 'entryNew', shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0, podium: { on: 'deck', floors: 4, above: 60 },
+  },
+  office: {
+    motifs: [['officeBand'], ['officePier'], ['towerGlass'], ['towerGlass']],
+    blank: 'officeBand', ground: ['lobby'], entry: null, shops: 'dark', tints: ['#efe7da', '#e7e4de', '#e3d6c4', '#dcdedd'], coolers: 0, cornice: 0, podium: { on: 'deck', floors: 3, above: 70 },
+  },
   timber: { motifs: [['timberWindow']], blank: 'timberBlank', ground: ['groundWindow', 'groundBlank'], entry: 'entryOld', shops: 'wood', tints: ['#f4f1ea'], coolers: 0, cornice: 0.7 },
   tower: { motifs: [['ribs']], blank: 'concrete', ground: ['concrete'], entry: null, shops: 'dark', tints: ['#a9a59d'], coolers: 0, cornice: 0 },
   garage: { motifs: [['groundBlank']], blank: 'plain', ground: ['garage', 'groundBlank'], entry: null, shops: 'metal', tints: ['#c4bfb3', '#b8b6ae', '#cfc5b0', '#a9aca8'], coolers: 0, cornice: 0.1 },
