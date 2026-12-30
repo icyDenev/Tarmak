@@ -6,10 +6,10 @@ import { BAY, FLOOR, layerOf, SHOP_FLOOR } from './modules';
 import { MICRO, MICRO_SIZE } from '../micro';
 import type { FacadeSet } from './textures';
 
-/** Roof codes share the layer attribute with the facade modules. */
-export const ROOF_FLAT = 100;
-export const ROOF_TILE = 101;
-export const ROOF_METAL = 102;
+/** Roof codes share the layer attribute with the facade modules, and stay clear of their numbers. */
+export const ROOF_FLAT = 1000;
+export const ROOF_TILE = 1001;
+export const ROOF_METAL = 1002;
 
 /**
  * Walls and roofs. `aUv` counts bays and storeys. `aFac` holds the module, a seed, and then
@@ -33,7 +33,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
       vec2 fGrain; // slope of the plaster
       float fTone;
       vec3 fGlow;
-      float fMask;
+      float fMask, fOffice;
       float h12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       // What stands behind a shop window: a display half a metre in, and a room three metres deep.
       vec3 shopRoom(vec2 p, vec3 rd, float width, float trade, float seed, vec2 gx, vec2 gy) {
@@ -60,11 +60,11 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
       }`,
     color: /* glsl */ `
       if (uHoles > 0 && breached(vCityPos)) discard;
-      fGlow = vec3(0.0); fMask = 0.0; fGrain = vec2(0.0); fTone = 0.5;
+      fGlow = vec3(0.0); fMask = fOffice = 0.0; fGrain = vec2(0.0); fTone = 0.5;
       float near = smoothstep(45.0, 12.0, length(vCityPos - cameraPosition));
-      if (vFac.x > 99.0) {
+      if (vFac.x > 999.0) {
         vec3 rn = texture2D(uNoise, vCityPos.xz / 23.0).rgb;
-        if (vFac.x > 101.5) {
+        if (vFac.x > 1001.5) {
           // Sheets joined by standing seams, a little dented and dulled.
           float w = fwidth(vFUv.x) + 0.0001, s = fract(vFUv.x / 0.55) * 0.55 - 0.275;
           float seam = smoothstep(0.018 + w, 0.018, abs(s)) * clamp(0.036 / w, 0.0, 1.0);
@@ -72,7 +72,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
           fGrain = (texture2D(uNoise, vFUv * 0.7).ga - 0.5) * 0.10;
           diffuseColor.rgb *= 0.9 + 0.2 * rn.r;
         }
-        else if (vFac.x > 100.5) {
+        else if (vFac.x > 1000.5) {
           float row = fract(vFUv.y / 0.34), colm = fract(vFUv.x / 0.24);
           float shade = 0.78 + 0.22 * smoothstep(0.0, 0.35, row);
           fDetail = vec4(0.5 + (colm - 0.5) * 0.5, 0.5 + 0.12 * (1.0 - row), 0.82, 0.0);
@@ -93,8 +93,9 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         float alts = texelFetch(uFM, ivec2(1, layer), 0).y;
         if (alts > 1.5) layer += int(h12(home + 3.7) * alts * 0.999);
         vec4 hole = texelFetch(uFM, ivec2(0, layer), 0);
-        vec4 make_ = texelFetch(uFM, ivec2(1, layer), 0);
-        float deep = make_.x;
+        vec4 more = texelFetch(uFM, ivec2(1, layer), 0);
+        float deep = more.x, coarse = fract(more.w) * 2.0;
+        fOffice = floor(more.w);
         vec2 gx = dFdx(vFUv), gy = dFdy(vFUv);
         vec3 vd = normalize(vCityPos - cameraPosition);
         vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
@@ -114,14 +115,14 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
           float in_ = min(deep, 1.0);
           dim = t < 1.0 ? mix(0.88, 0.5, t * in_) * (to.y < to.x && rd.y > 0.0 ? 0.6 : 1.0) : 1.0 - in_ * 0.35 - (0.25 + 0.2 * in_) * smoothstep(1.0 - 0.2 - 0.3 * in_, 1.0, q.y);
         }
-        vec4 a = textureGrad(uFA, vec3(st, float(layer)), gx, gy);
-        fDetail = vec4(textureGrad(uFD, vec3(st, float(layer)), gx, gy).rgb, 0.0);
+        vec4 a = textureGrad(uFA, vec3(st, more.z), gx, gy);
+        fDetail = vec4(textureGrad(uFD, vec3(st, more.z), gx, gy).rgb, 0.0);
         if (side > 0.0) { a = vec4(vec3(0.78), 0.0); fDetail = vec4(0.5, 0.5, 0.9, 0.0); }
         fMask = smoothstep(0.7, 0.95, a.a);
         vec2 flat_ = vec2(dot(vCityPos.xz, vec2(wn.z, -wn.x)), vCityPos.y);
         #if BUMPS > 0
         vec4 grit = micro(flat_, ${MICRO.plaster}.0, ${MICRO_SIZE.plaster.toFixed(2)});
-        float bare = near * make_.z * smoothstep(0.35, 0.1, a.a) * step(side, 0.0);
+        float bare = near * coarse * smoothstep(0.35, 0.1, a.a) * step(side, 0.0);
         fGrain = grit.xy * bare;
         fTone = mix(0.5, grit.w, bare);
         #endif
@@ -147,7 +148,8 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
             vec2 w = clamp(q, 0.0, 1.0);
             float fold = 0.85 + 0.15 * sin(w.x * 70.0 + r * 20.0);
             vec4 cloth = vec4(0.0);
-            if (r3 < 0.34) cloth = vec4(vec3(0.60, 0.59, 0.55) * fold, 0.72);
+            if (more.w > 0.5) cloth = vec4(vec3(0.42, 0.43, 0.42), 0.22 * step(0.75, r3) * step(0.3 + 0.6 * r, w.y));
+            else if (r3 < 0.34) cloth = vec4(vec3(0.60, 0.59, 0.55) * fold, 0.72);
             else if (r3 < 0.60) cloth = vec4(mix(vec3(0.62, 0.55, 0.42), vec3(0.42, 0.24, 0.20), step(0.5, r2)) * fold, step(0.27 + 0.1 * r, abs(w.x - 0.5)));
             else if (r3 < 0.78) cloth = vec4(vec3(0.66, 0.65, 0.60) * (0.8 + 0.2 * step(0.3, fract(w.y * 26.0))), step(0.25 + 0.6 * r, w.y));
             cloth.a *= fMask;
@@ -190,7 +192,7 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         float up = gr.y + (texture2D(uNoise, gr.xz * 0.35 + gr.y * 0.2).r - 0.5) * 0.5;
         vec3 sky = mix(uHaze * 0.35, uHaze * vec3(0.86, 0.95, 1.05), smoothstep(-0.12, 0.22, up));
         float fres = 0.10 + 0.9 * pow(1.0 - max(dot(-gv, gn), 0.0), 4.0);
-        outgoingLight += sky * (abs(vFac.x - ${layerOf('glass')}.0) < 0.5 ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
+        outgoingLight += sky * (fOffice > 0.5 || abs(vFac.x - ${layerOf('glass')}.0) < 0.5 ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
       }`,
   });
 }

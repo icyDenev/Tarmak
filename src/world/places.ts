@@ -37,8 +37,14 @@ const ALLEY = [309, 26, 322, 36, 335, 45.5, 352, 57, 372, 71];
 const STORE_SQUARE = [-437, 96, -454, 89, -402, 74, -387, 90, -371, 89, -354, 87, -343, 86, -329, 107, -340, 113, -366, 111, -371, 121, -390, 129];
 
 /** Open squares, where no trees or lamps are made up. */
-const OPEN: [x: number, z: number, r: number][] = [[298, 14, 27]];
-export const isOpen = (id: CityId, x: number, z: number) => id === 'varna' && OPEN.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
+const OPEN: Partial<Record<CityId, [x: number, z: number, r: number][]>> = {
+  varna: [[298, 14, 27]],
+  // The gardens that lead to the rink, the rink itself, and the plaza round the glass cube.
+  nyc: [[126, -290, 27], [150, -279, 13], [168, -270, 13], [186, -260, 13], [204, -250, 13], [592, -867, 13], [577, -876, 12],
+    // The viaduct over 42nd Street.
+    [197, 428, 9], [190, 440, 9], [183, 452, 9], [176, 464, 9], [172, 471, 9], [204, 415, 8]],
+};
+export const isOpen = (id: CityId, x: number, z: number) => !!OPEN[id]?.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
 
 /** Dense old woods, with the views that are kept free through them. */
 export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; tries: number; view(x: number, z: number): boolean }[]>> = {

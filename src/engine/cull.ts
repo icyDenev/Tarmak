@@ -2,24 +2,32 @@ import * as THREE from 'three';
 
 /** What `View.sees` answers: in the picture or its mirror image, and throwing a shadow into it. */
 export const SEEN = 1, CASTS = 2;
+/** The finest shadow cascade that something which `CASTS` can touch. It is also in all that are coarser. */
+export const cascadeOf = (sees: number) => sees >> 2;
 
 /** The camera may turn this far (as a sine) and move this many metres before anything has to be looked at again. */
 const TURN = 0.139, MOVE = 6;
-/** The same for the point the shadow map is centred on. */
-const DRIFT = 14;
 /** Margins for the mirror image, which swings twice as far as the slope of the road does. */
 const MIRROR_TURN = 0.25, MIRROR_MOVE = 10;
 /** A shadow is followed until it is this far below the foot of whatever throws it. */
 const DROP = 20;
 
-/** Where the sun's shadow map lies. */
+/** Where the sun's shadow map lies, finest cascade first. */
 export interface ShadowBox {
-  target: THREE.Vector3;
   /** Unit vector towards the sun. */
   sun: THREE.Vector3;
-  /** Half the side of the square that it covers. */
-  range: number;
+  cascades: {
+    target: THREE.Vector3;
+    /** Half the side of the square that it covers. */
+    range: number;
+    /** Distance from the camera up to which it is needed. */
+    split: number;
+    /** Metres that one texel covers. */
+    texel: number;
+  }[];
 }
+/** How far a cascade may wander while the camera moves and turns as little as it may, and somewhat more. */
+const drift = (split: number) => MOVE + 1 + 0.6 * TURN * split;
 
 /**
  * Tells which of the many copies of props and cars can be seen, so that the rest is not drawn. It errs on the
@@ -52,7 +60,7 @@ export class View {
     now.forEach((c, i) => corners[i].copy(c));
     planes.forEach((n, i) => n.crossVectors(corners[(i + 1) % 4], corners[i]).normalize());
     this.mirror = mirror && mirror.clone();
-    this.shadow = shadow && { target: shadow.target.clone(), sun: shadow.sun.clone(), range: shadow.range };
+    this.shadow = shadow && { sun: shadow.sun.clone(), cascades: shadow.cascades.map((c) => ({ ...c, target: c.target.clone() })) };
     if (shadow) {
       this.right.set(0, 1, 0).cross(shadow.sun).normalize();
       this.up.crossVectors(shadow.sun, this.right);
@@ -68,7 +76,7 @@ export class View {
   private sameShadow(s: ShadowBox | null) {
     const o = this.shadow;
     if (!s || !o) return !s && !o;
-    return s.range === o.range && s.sun.distanceToSquared(o.sun) < 1e-6 && s.target.distanceTo(o.target) < DRIFT;
+    return s.sun.distanceToSquared(o.sun) < 1e-6 && s.cascades.every((c, i) => c.range === o.cascades[i].range && c.texel === o.cascades[i].texel && c.target.distanceTo(o.cascades[i].target) < drift(c.split));
   }
 
   /** Is a ball around `a`, or anything between it and `b`, in the picture? */
@@ -90,7 +98,19 @@ export class View {
     v.z -= m.z * d;
   }
 
-  /** A sum of `SEEN` and `CASTS` for a thing of radius `r`, which may show in mirrors and throw a shadow. */
+  /**
+   * The last cascade in which things of this size throw a shadow, -1 for none. Their shadow has to be worth a few
+   * texels, and things that are only drawn up to `radius` must not leave out shadows halfway through a cascade.
+   */
+  lastCascade(size: number, radius = Infinity) {
+    let last = -1;
+    this.shadow?.cascades.forEach((c, i) => {
+      if (c.split <= radius * 0.85 && size > c.texel * 6) last = i;
+    });
+    return last;
+  }
+
+  /** A sum of `SEEN`, `CASTS` and the cascade for a thing of radius `r`, which may show in mirrors and throw a shadow. */
   sees(x: number, y: number, z: number, r: number, mirrored: boolean, casts: boolean) {
     const { p, q, shadow } = this;
     const mirror = mirrored && this.mirror !== null;
@@ -102,28 +122,32 @@ export class View {
       p.set(x, y, z);
     }
     if (!casts || !shadow) return out;
-    q.subVectors(p, shadow.target);
-    const reach = shadow.range + r + DRIFT;
-    if (Math.abs(q.dot(this.right)) > reach || Math.abs(q.dot(this.up)) > reach) return out;
-    if (out) return out | CASTS;
+    const level = shadow.cascades.findIndex((c) => {
+      q.subVectors(p, c.target);
+      const reach = c.range + r + drift(c.split);
+      return Math.abs(q.dot(this.right)) < reach && Math.abs(q.dot(this.up)) < reach;
+    });
+    if (level < 0) return out;
+    const casting = CASTS | (level << 2);
+    if (out) return out | casting;
     // Down to where its shadow ends.
     q.copy(p).addScaledVector(shadow.sun, -(2 * r + DROP) / Math.max(0.05, shadow.sun.y));
-    if (this.inside(p, q, r, TURN, MOVE)) return CASTS;
+    if (this.inside(p, q, r, TURN, MOVE)) return casting;
     // The mirror shows shadows as well, on walls.
     if (this.mirror === null) return 0;
     this.flip(p);
     this.flip(q);
-    return this.inside(p, q, r, MIRROR_TURN, MIRROR_MOVE) ? CASTS : 0;
+    return this.inside(p, q, r, MIRROR_TURN, MIRROR_MOVE) ? casting : 0;
   }
 }
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
 
-/** Draw only the first `casters()` copies of a mesh into the shadow map; the others are too far from it to matter. */
-export function limitCasters(mesh: THREE.InstancedMesh, casters: () => number) {
+/** Draw only the first `casters(cascade)` copies of a mesh into a shadow cascade; the others are too far from it to matter. */
+export function limitCasters(mesh: THREE.InstancedMesh, casters: (cascade: number) => number) {
   let all = 0;
-  mesh.onBeforeShadow = () => {
+  mesh.onBeforeShadow = (_renderer, _scene, _camera, shadowCamera) => {
     all = mesh.count;
-    mesh.count = casters();
+    mesh.count = casters(shadowCamera.userData.cascade ?? 0);
   };
   mesh.onAfterShadow = () => {
     mesh.count = all;

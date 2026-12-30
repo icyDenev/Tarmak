@@ -27,6 +27,9 @@ export interface Building extends Area {
   color?: string;
   /** What photos show of it; see facade/portraits.ts. */
   portrait?: Portrait;
+  /** Colour of its walls and whether they are mostly glass, once it has been built; the car mirrors these. */
+  tint?: { r: number; g: number; b: number };
+  glazed?: boolean;
 }
 export interface Path {
   pts: number[];

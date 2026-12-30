@@ -1,10 +1,13 @@
 import { pick, type Rng } from '../../util';
 import type { Building, CityMap } from '../osmLoader';
 import type { CityConfig } from '../../config';
+import type { Family } from './families';
 import type { ModuleName } from './modules';
+import { NYC_STYLES, nycStyle } from './planNyc';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower';
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower'
+  | 'nyTenement' | 'nyBrownstone' | 'nyPrewar' | 'nyLoft' | 'nyDeco' | 'nyFlats' | 'nyMullion' | 'nyRibbon' | 'nyPunched' | 'nyGlass' | 'nyGarage';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
 export interface Style {
@@ -23,6 +26,8 @@ export interface Style {
   /** Air conditioners on the wall. */
   coolers: number;
   cornice: number;
+  /** Share of the street walls that carry a fire escape. */
+  escape?: number;
 }
 
 const OLD_TINTS = ['#e3c68d', '#ecdcb6', '#d9b98f', '#e6cdbb', '#cfd8c4', '#d5dadb', '#efe6d2', '#d8a98a', '#e2d3a6'];
@@ -59,6 +64,7 @@ export const STYLES: Record<StyleId, Style> = {
   timber: { motifs: [['timberWindow']], blank: 'timberBlank', ground: ['groundWindow', 'groundBlank'], entry: 'entryOld', shops: 'wood', tints: ['#f4f1ea'], coolers: 0, cornice: 0.7 },
   tower: { motifs: [['ribs']], blank: 'concrete', ground: ['concrete'], entry: null, shops: 'dark', tints: ['#a9a59d'], coolers: 0, cornice: 0 },
   garage: { motifs: [['groundBlank']], blank: 'plain', ground: ['garage', 'groundBlank'], entry: null, shops: 'metal', tints: ['#c4bfb3', '#b8b6ae', '#cfc5b0', '#a9aca8'], coolers: 0, cornice: 0.1 },
+  ...NYC_STYLES,
 };
 
 /** Weighted choice from [style, weight] pairs. */
@@ -73,17 +79,19 @@ const draw = (rng: Rng, list: [StyleId, number][]) => {
  * of the 1930s among them, flats of the 1960s to 80s wherever something was pulled down, new
  * blocks in the gaps. A building's height says a good deal about which of these it is.
  */
-export function styleOf(b: Building, x: number, z: number, area: number, city: CityConfig, rng: Rng): StyleId {
+export function styleOf(b: Building, x: number, z: number, area: number, city: CityConfig, rng: Rng, family?: Family): StyleId {
   if (b.landmark === 'festival') return 'glass';
   if (b.landmark === 'nypl') return 'stone';
-  if (b.kind === 'c') return 'church';
-  if (b.kind === 'g') return 'glass';
-  if (b.kind === 'b') return 'brick';
-  if (b.kind === 's') return 'stone';
-  const h = b.height;
+  const kind = family?.kind ?? b.kind;
+  if (kind === 'c') return 'church';
+  if (city.id === 'nyc') return nycStyle(family, x, z, rng);
+  if (kind === 'g') return 'glass';
+  if (kind === 'b') return 'brick';
+  if (kind === 's') return 'stone';
+  const h = family?.height ?? b.height;
   if (city.american) {
-    if (b.kind === 'k' || h < 4) return 'garage';
-    return b.kind === 'p' ? 'panel' : pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
+    if (kind === 'k' || h < 4) return 'garage';
+    return kind === 'p' ? 'panel' : pick(rng, city.facades[h > 55 ? 'tower' : h > 21 ? 'mid' : 'low']);
   }
   if (b.kind === 'k' || (h < 4.6 && area < 130)) return 'garage';
   const old = city.oldTown;
