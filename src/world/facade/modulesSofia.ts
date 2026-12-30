@@ -1,6 +1,6 @@
 import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
 
-export type SofiaModule = 'churchTwin' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
+export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
 
 const OWN = 0.5, GLASS = 1;
 /** Outline of an opening with a round top: middle, half width, foot and springing line. */
@@ -40,6 +40,21 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     p.rect(0.86, 0.42, 1.48, 0.12, '#f6f2e8', { z: 0.12 });
     p.rect(0, 0, BAY, 0.2, '#efe9db', { z: 0.14 });
     p.shade(0, 0.2, BAY, 0.14, 0, -0.2);
+  } },
+  { name: 'theatreBay', cities: ['sofia'], draw: (p) => { // red wall between white pilasters, a tall round window in a white frame
+    p.wall('#f6efe8', 0.88);
+    for (const x of [0, 2.78]) {
+      p.rect(x, 0, 0.42, FLOOR, '#e9e3d6', { z: 0.2, k: OWN });
+      for (const f of [0.1, 0.2, 0.3]) p.rect(x + f, 0.1, 0.03, 2.8, '#c9c2b2', { z: 0.14, k: OWN });
+    }
+    p.poly(arch(1.6, 0.82, 0.3, 1.8), '#e9e3d6', { z: 0.12, k: OWN });
+    p.poly(arch(1.6, 0.62, 0.45, 1.8), '#6a4a38', { z: 0, k: OWN });
+    p.poly(arch(1.6, 0.54, 0.5, 1.8), '#1b2329', { z: -0.14, r: 0.08, k: GLASS });
+    p.bars(1.06, 0.5, 1.08, 1.8, 0.36, '#e9e3d6', 0.04, -0.06);
+    p.rect(1.42, 2.36, 0.36, 0.34, '#f3eee2', { z: 0.2, k: OWN });
+    p.rect(0, 3.0, BAY, 0.3, '#e9e3d6', { z: 0.26, k: OWN });
+    p.rect(0, 0, BAY, 0.14, '#e9e3d6', { z: 0.16, k: OWN });
+    p.shade(0, 2.84, BAY, 0.16, -0.35, 0);
   } },
   { name: 'bandArch', cities: ['sofia'], draw: (p) => {
     bands(p);

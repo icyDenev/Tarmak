@@ -207,16 +207,16 @@ function theatre(out: Places, world: CollisionWorld) {
   // Six white columns under a gilded gable, towards the City Garden, between two towers with chariots.
   const n: Spot = [-0.77, -0.64], [x, z] = [-34.4, 4];
   const put = stand(out, x, z, ...n);
-  steps(put, 16, 6, 0.8);
-  colonnade(put, 6, 13.2, 9.6, 0.62, 1.1, 0.4);
-  put(box(15.4, 1.5, 3.4, 0, 11.4, -0.5), PALE);
-  put(box(16, 0.35, 4, 0, 12.3, -0.4), '#f6f2e8');
-  put(gable(15.6, 3.7, 2.6, 12.4, -1.6), PALE);
-  put(gable(13.4, 3, 0.16, 12.65, 1), '#b98f35', 0.5);
-  for (let i = 0; i < 9; i++) put(new THREE.SphereGeometry(0.42 - Math.abs(i - 4) * 0.045, 7, 6).scale(0.8, 1.5 - Math.abs(i - 4) * 0.12, 0.5).translate((i - 4) * 1.15, 13.35 + (4 - Math.abs(i - 4)) * 0.22, 1.2), GOLD, GILT);
-  for (const k of [-6.6, -3.96, -1.32, 1.32, 3.96, 6.6]) world.addPost(...beside(x, z, ...n, k, 0.4), 0.65);
+  steps(put, 18, 6, 0.8);
+  colonnade(put, 6, 15.4, 11.2, 0.66, 1.1, 0.4);
+  put(box(17.6, 1.5, 3.4, 0, 13, -0.5), PALE);
+  put(box(18.2, 0.35, 4, 0, 13.9, -0.4), '#f6f2e8');
+  put(gable(18, 4.4, 2.6, 14, -1.6), PALE);
+  put(gable(15.4, 3.5, 0.16, 14.3, 1), '#c9b88e', 0.2);
+  for (let i = 0; i < 9; i++) put(new THREE.SphereGeometry(0.42 - Math.abs(i - 4) * 0.045, 7, 6).scale(0.8, 1.5 - Math.abs(i - 4) * 0.12, 0.5).translate((i - 4) * 1.3, 15.1 + (4 - Math.abs(i - 4)) * 0.22, 1.2), GOLD, GILT);
+  for (const k of [-7.7, -4.62, -1.54, 1.54, 4.62, 7.7]) world.addPost(...beside(x, z, ...n, k, 0.4), 0.65);
   for (const s of [-1, 1]) {
-    const at = beside(x, z, ...n, s * 11.8, -7.8), tower = stand(out, at[0], at[1], ...n, 25.4);
+    const at = beside(x, z, ...n, s * 11.8, -7.8), tower = stand(out, at[0], at[1], ...n, 23);
     tower(box(7.2, 6, 7.2, 0, 19.6, 0), '#a54a40');
     for (const y of [16.8, 22.4]) tower(box(7.8, 0.5, 7.8, 0, y, 0), PALE);
     for (const [a, b] of [[-3.3, 3.62], [3.3, 3.62], [-1.1, 3.62], [1.1, 3.62]]) tower(box(0.55, 5, 0.3, a, 19.6, b), PALE);
@@ -283,13 +283,25 @@ function churches(out: Places) {
   porch(gable(6.4, 3.4, 3.4, 4.6, 0), '#4f8a68');
   porch(gable(4.4, 2.2, 0.12, 4.75, 3.42), '#d9b45a', 0.4);
   porch(onion(0.55).translate(0, 7.9, 1.6), GOLD, GILT);
-  // St Nedelya: arched west door under the bell tower.
+  // St Nedelya: an arcaded walk along the west and south sides, great round gables above it.
+  const walk = (x: number, z: number, nx: number, nz: number, n: number) => {
+    const at = stand(out, x, z, nx, nz), w = n * 3.6;
+    at(arches(w + 0.8, 5.6, 0.5, 3.4, Array.from({ length: n }, (_, i): [number, number, number] => [(i - (n - 1) / 2) * 3.6, 3, 4.6])), '#a8957e');
+    for (let i = 0; i <= n; i++) at(cyl(0.26, 0.22, 2.9, (i - n / 2) * 3.6, 0.2, 3.95, 10), '#d8d0bf');
+    at(box(w + 1.4, 0.3, 4.4, 0, 5.7, 2), '#8fae9c');
+  };
+  walk(-441, -247, -0.994, -0.11, 6);
+  walk(-427, -232.4, -0.12, 0.993, 7);
+  for (const [x, z, nx, nz] of [[-419, -231.6, -0.12, 0.993], [-416.5, -258, 0.12, -0.993]]) {
+    const wall = stand(out, x, z, nx, nz);
+    const half = (r: number, len: number, at: number) => new THREE.CylinderGeometry(r, r, len, 20, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 8.6, at);
+    wall(half(6, 9, -4.6), '#b5a187');
+    wall(new THREE.TorusGeometry(5.6, 0.35, 6, 20, Math.PI).translate(0, 8.6, 0), '#8f7d67');
+    for (const k of [-2.4, -0.8, 0.8, 2.4]) wall(box(1, 2.2, 0.1, k, 9.9, 0), DARK, GILT);
+  }
   const west = stand(out, -440.5, -246.9, -0.994, -0.11);
-  west(arches(9, 6.4, 1, 0.3, [[0, 3.4, 5]]), '#e2d8c2');
-  west(box(9.6, 0.4, 1.8, 0, 6.6, 0.7), PALE);
   west(box(3, 4, 0.12, 0, 2, 0.2), '#54341f');
-  steps(west, 9, 3, 1.2);
-  for (const [x, z, h, s] of [[-416, -245, 28, 1.6], [-436.5, -247, 21.4, 1.1]]) cross(stand(out, x, z, 1, 0, 26.1), 0, h, 0, s);
+  for (const [x, z, h, s] of [[-416, -245, 27.2, 1.4], [-436.5, -247, 20.2, 1]]) cross(stand(out, x, z, 1, 0, 26.1), 0, h, 0, s);
   // Mosque: three small domes over the porch.
   const south = stand(out, -335.5, -556, -0.95, 0.2, 13.9);
   for (const x of [-9, -3, 3, 9]) south(cyl(0.24, 0.2, 4.4, x, 0, 3.4, 10), PALE);
