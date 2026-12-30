@@ -194,6 +194,8 @@ float groundHeight(vec2 p) {
   vec2 g = clamp((p - uGroundAt.xy) * uGroundAt.z, vec2(0.0), uGroundSize - 1.0);
   return texture2D(uGround, (g + 0.5) / uGroundSize).r;
 }
+/** Height of the ground, or of the bridge or tunnel floor that the player is on, for things right around the car. */
+float floorHeight(vec2 p) { return uDeck > -999.0 ? uDeck : groundHeight(p); }
 /** Height above the ground, or above the bridge that the player is on. */
 float aboveGround(vec3 p) {
   float h = p.y - groundHeight(p.xz);

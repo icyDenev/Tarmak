@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { SmokeConfig } from '../config';
 import type { Plume } from '../vehicles/tyreHeat';
 import { makeRng } from '../util';
-import { groundAt } from '../world/terrain';
+import { groundAt, terrainUniforms } from '../world/terrain';
 import { cityUniforms } from './cityMaterial';
 import { boxes, COARSER, corner, LIFE, Trail, type Extent, type Grid } from './smokeGrid';
 import { CRISP_FRAGMENT, EVEN_FRAGMENT, FLOW_FRAGMENT, FULL_VERTEX, LIGHT_FRAGMENT, PILE_FRAGMENT, PLUMES, PUSH_FRAGMENT, SMOKE_FRAGMENT, SOLIDS, VIEW_FRAGMENT, VIEW_VERTEX } from './smokeShaders';
@@ -161,7 +161,7 @@ export class TyreSmoke {
       crisp: pass(CRISP_FRAGMENT, { ...reads('uSmoke', 'uMoved', 'uFlow'), ...this.solids, ...this.strokes, ...this.time, ...eddies }),
       light: pass(LIGHT_FRAGMENT, {
         ...reads('uSmoke', 'uOuter'), ...has(), uShaded: { value: false }, uShadow: { value: null }, uShadowAt: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() },
-        uGround: u.uGround, uGroundSize: u.uGroundSize, uNight: u.uNight, uMapHalf: u.uMapHalf, uHeadPower: u.uHeadPower, uLampMap: u.uLampMap, uLampColor: u.uLampColor, uHaze: u.uHaze,
+        ...terrainUniforms, uNight: u.uNight, uMapHalf: u.uMapHalf, uHeadPower: u.uHeadPower, uLampMap: u.uLampMap, uLampColor: u.uLampColor, uHaze: u.uHaze,
         uHeadPos: u.uHeadPos, uHeadDir: u.uHeadDir, uSunDir: u.uSunDir, uSunLight: u.uSunLight, uPolice: u.uPolice, uPoliceColor: u.uPoliceColor, uTail: u.uTail, uSpot: u.uSpot,
       }),
     };
@@ -173,7 +173,7 @@ export class TyreSmoke {
       side: THREE.BackSide, depthTest: false, depthWrite: false, blending: THREE.NoBlending, vertexShader: VIEW_VERTEX, fragmentShader: VIEW_FRAGMENT,
       uniforms: {
         ...reads('uSmoke0', 'uSmoke1', 'uSmoke2', 'uLight0', 'uLight1', 'uLight2'), ...volumeUniforms, ...eddies, uClock: this.time.uClock,
-        uGround: u.uGround, uGroundSize: u.uGroundSize, uHaze: u.uHaze, uHazeDensity: u.uHazeDensity, uSunDir: u.uSunDir, uSunHaze: u.uSunHaze,
+        ...terrainUniforms, uHaze: u.uHaze, uHazeDensity: u.uHazeDensity, uSunDir: u.uSunDir, uSunHaze: u.uSunHaze,
         uLow: { value: new THREE.Vector3() }, uHigh: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uFade: { value: 1 }, uSteps: { value: q.steps },
       },
     }));

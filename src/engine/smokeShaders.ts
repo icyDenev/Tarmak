@@ -343,7 +343,7 @@ void main() {
   float own = thick(p);
   float near = max(own, max(thick(p + vec3(uBox.w, 0.0, 0.0)), max(thick(p - vec3(uBox.w, 0.0, 0.0)), max(thick(p + vec3(0.0, 0.0, uBox.w)), max(thick(p - vec3(0.0, 0.0, uBox.w)), max(thick(p + vec3(0.0, uBox.w, 0.0)), thick(p - vec3(0.0, uBox.w, 0.0))))))));
   if (near < 0.001) { gl_FragColor = vec4(uHaze, 1.0); return; }
-  vec3 w = vec3(p.x, p.y + groundHeight(p.xz), p.z);
+  vec3 w = vec3(p.x, p.y + floorHeight(p.xz), p.z);
   vec3 eye = normalize(w - uEye);
   float above = along(p, vec3(0.0, 1.0, 0.0), 4);
   // Sky from above, and a little that comes back from the road.
@@ -423,7 +423,7 @@ void main() {
     t += ds;
     if (t >= end) break;
     vec3 p = cameraPosition + dir * t;
-    p.y -= groundHeight(p.xz);
+    p.y -= floorHeight(p.xz);
     float s = 0.0;
     vec3 light = vec3(0.0);
     ds = 0.4 * pace;
