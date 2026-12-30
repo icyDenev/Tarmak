@@ -10,11 +10,13 @@ import { LEVEL_GLSL, readProbes, spreadProbes } from './lightProbes';
 export const bounceUniforms = {
   /** 1 while a district with light probes is drawn. */
   uBounceOn: { value: 0 },
-  uBounceSky: { value: null as THREE.Data3DTexture | null },
-  uBounceSun: { value: null as THREE.Data3DTexture | null },
-  uBounceWay: { value: null as THREE.Data3DTexture | null },
-  /** Half the side of the district, and levels of probes. */
-  uBounceSize: { value: new THREE.Vector2(1000, 5) },
+  /**
+   * Everything the probes know, in blocks on top of each other: sky, then sunlight and its direction for each sun.
+   * One texture and not several, because phones allow only 16 in a shader and the ground needs most of them.
+   */
+  uBounce: { value: null as THREE.Data3DTexture | null },
+  /** Half the side of the district, levels of probes, blocks in the texture, and the block of the sun that shines. */
+  uBounceSize: { value: new THREE.Vector4(1000, 5, 5, 1) },
   /** What a stored brightness of 1 stands for: sky, sun, lamps. */
   uBounceScale: { value: new THREE.Vector3(1, 1, 1) },
   /** The sky's mean colour as seen by the ground, and by a wall. */
@@ -29,8 +31,8 @@ export const bounceUniforms = {
 export const BOUNCE_GLSL = /* glsl */ `
 precision highp sampler3D;
 uniform float uBounceOn;
-uniform sampler3D uBounceSky, uBounceSun, uBounceWay;
-uniform vec2 uBounceSize;
+uniform sampler3D uBounce;
+uniform vec4 uBounceSize;
 uniform vec3 uBounceScale, uSkyUp, uSkySide, uBounceSunLight, uBounceLampLight;
 vec4 bounceSky, bounceSun, bounceWay;
 /** How far the probes count here: all the way inside their square, not at all beyond it. */
@@ -38,10 +40,12 @@ float bounceShare(vec3 p) { return uBounceOn * smoothstep(0.0, 80.0, uBounceSize
 void readBounce(vec3 p, vec3 n, float agl) {
   // From a few metres in front of a wall, or the light of the yard behind it would show through.
   agl += n.y;
-  vec3 at = vec3((p.xz + n.xz * 5.0) / (2.0 * uBounceSize.x) + 0.5, (${LEVEL_GLSL} + 0.5) / uBounceSize.y);
-  bounceSky = texture(uBounceSky, at);
-  bounceSun = texture(uBounceSun, at);
-  bounceWay = texture(uBounceWay, at);
+  // Never past the last level, or the next block would shine through.
+  vec3 at = vec3((p.xz + n.xz * 5.0) / (2.0 * uBounceSize.x) + 0.5, min(${LEVEL_GLSL} + 0.5, uBounceSize.y - 0.5) / (uBounceSize.y * uBounceSize.z));
+  vec3 up = vec3(0.0, 0.0, 1.0 / uBounceSize.z);
+  bounceSky = texture(uBounce, at);
+  bounceSun = texture(uBounce, at + up * uBounceSize.w);
+  bounceWay = texture(uBounce, at + up * (uBounceSize.w + 1.0));
   bounceSky.r *= bounceSky.r * uBounceScale.x;
   bounceSun *= bounceSun * uBounceScale.yyyz;
   bounceSky.gba = (bounceSky.gba * 255.0 - 128.0) / 63.5;
@@ -58,29 +62,15 @@ vec3 bounced(vec3 n) {
 }
 `;
 
-interface Slot {
-  sun: THREE.Data3DTexture;
-  way: THREE.Data3DTexture;
-}
 /** The light of one district on the graphics card. */
 export interface BounceLight {
   half: number;
-  n: number;
   levels: number;
   scale: [number, number, number];
-  sky: THREE.Data3DTexture;
-  day: Slot;
-  evening: Slot;
+  texture: THREE.Data3DTexture;
 }
-
-function volume(data: Uint8Array, n: number, levels: number) {
-  const t = new THREE.Data3DTexture(data as Uint8Array<ArrayBuffer>, n, n, levels);
-  t.format = THREE.RGBAFormat;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
-  t.needsUpdate = true;
-  return t;
-}
+/** Sky, day and its direction, evening and its direction. */
+const BLOCKS = 5;
 
 const files = import.meta.glob<string>('../world/cities/*.light.bin', { query: '?url', import: 'default', eager: true });
 
@@ -94,8 +84,15 @@ export async function loadBounce(id: CityId): Promise<BounceLight | null> {
     const p = readProbes(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     const { half, n, levels, scale } = p;
     const s = spreadProbes(p);
-    const slot = (d: { sun: Uint8Array; way: Uint8Array }): Slot => ({ sun: volume(d.sun, n, levels), way: volume(d.way, n, levels) });
-    return { half, n, levels, scale, sky: volume(s.sky, n, levels), day: slot(s.day), evening: slot(s.evening) };
+    const size = n * n * levels * 4;
+    const data = new Uint8Array(size * BLOCKS);
+    [s.sky, s.day.sun, s.day.way, s.evening.sun, s.evening.way].forEach((b, i) => data.set(b, i * size));
+    const texture = new THREE.Data3DTexture(data, n, n, levels * BLOCKS);
+    texture.format = THREE.RGBAFormat;
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.wrapS = texture.wrapT = texture.wrapR = THREE.ClampToEdgeWrapping;
+    texture.needsUpdate = true;
+    return { half, levels, scale, texture };
   } catch (err) {
     console.warn(`No bounced light for ${id}`, err);
     return null;
@@ -107,14 +104,11 @@ export function useBounce(b: BounceLight | null, time: TimeId = 'day') {
   const u = bounceUniforms;
   u.uBounceOn.value = b ? 1 : 0;
   if (!b) return;
-  const slot = time === 'golden' ? b.evening : b.day;
-  u.uBounceSky.value = b.sky;
-  u.uBounceSun.value = slot.sun;
-  u.uBounceWay.value = slot.way;
-  u.uBounceSize.value.set(b.half, b.levels);
+  u.uBounce.value = b.texture;
+  u.uBounceSize.value.set(b.half, b.levels, BLOCKS, time === 'golden' ? 3 : 1);
   u.uBounceScale.value.set(...b.scale);
 }
 
 export function disposeBounce(b: BounceLight) {
-  for (const t of [b.sky, b.day.sun, b.day.way, b.evening.sun, b.evening.way]) t.dispose();
+  b.texture.dispose();
 }

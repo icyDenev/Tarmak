@@ -4,7 +4,7 @@ import { clamp, makeRng, type Rng } from '../util';
 /**
  * Every texture in the game is drawn here at start-up, so nothing has to be downloaded.
  * Surfaces are packed in two texture arrays: `albedo` (rgb colour, a mask) and
- * `detail` (rg normal, b roughness, a metalness).
+ * `detail` (rg normal, b roughness, a height).
  */
 export interface SurfaceSet {
   albedo: THREE.DataArrayTexture;
@@ -56,7 +56,6 @@ interface Layer {
   color: Uint8ClampedArray;
   height: Float32Array;
   rough: Float32Array;
-  metal: Float32Array;
   mask: Float32Array;
   bump: number;
 }
@@ -66,7 +65,6 @@ const newLayer = (size: number, bump: number): Layer => ({
   color: new Uint8ClampedArray(size * size * 3),
   height: new Float32Array(size * size),
   rough: new Float32Array(size * size).fill(0.9),
-  metal: new Float32Array(size * size),
   mask: new Float32Array(size * size),
 });
 
@@ -76,6 +74,8 @@ function packLayers(layers: Layer[]): SurfaceSet {
   const d = new Uint8Array(n * n * 4 * layers.length);
   layers.forEach((l, li) => {
     const base = li * n * n * 4;
+    let top = 0.001;
+    for (const h of l.height) top = Math.max(top, h);
     for (let y = 0; y < n; y++)
       for (let x = 0; x < n; x++) {
         const i = y * n + x;
@@ -92,7 +92,7 @@ function packLayers(layers: Layer[]): SurfaceSet {
         d[o] = (nx * k * 0.5 + 0.5) * 255;
         d[o + 1] = (ny * k * 0.5 + 0.5) * 255;
         d[o + 2] = clamp(l.rough[i], 0, 1) * 255;
-        d[o + 3] = clamp(l.metal[i], 0, 1) * 255;
+        d[o + 3] = clamp(l.height[i] / top, 0, 1) * 255;
       }
   });
   const make = (data: Uint8Array<ArrayBuffer>, srgb: boolean) => {
@@ -130,7 +130,7 @@ export function makeGroundTextures(size: number): SurfaceSet {
     return l;
   };
 
-  const asphalt = newLayer(n, 3.2);
+  const asphalt = newLayer(n, 2);
   // Cracks: a few random walks that wrap around the tile.
   const cracks = new Float32Array(n * n);
   for (let k = 0; k < 7; k++) {
@@ -141,30 +141,39 @@ export function makeGroundTextures(size: number): SurfaceSet {
       dir += (rng() - 0.5) * 0.7;
       x = (x + Math.cos(dir) + n) % n;
       y = (y + Math.sin(dir) + n) % n;
-      cracks[Math.floor(y) * n + Math.floor(x)] = 0.6;
+      // They open and close along the way.
+      cracks[Math.floor(y) * n + Math.floor(x)] = 0.6 * clamp(Math.sin(s * 0.045 + k) + 0.5, 0, 1);
     }
   }
+  // The stones themselves are too small for this picture; see micro.ts.
+  const speckle = new Float32Array(n * n).map(() => rng());
   each(asphalt, (i) => {
-    const speck = fine[i];
-    asphalt.height[i] = speck * 0.9 - cracks[i] * 0.6;
-    asphalt.rough[i] = 0.82 + speck * 0.16;
+    asphalt.height[i] = 0.7 + soft[i] * 0.2 + fine[i] * 0.1 - cracks[i] * 0.35;
+    asphalt.rough[i] = 0.8 + fine[i] * 0.12;
     asphalt.mask[i] = mid[i];
-    const v = 66 + speck * 40 + (soft[i] - 0.5) * 26 - cracks[i] * 26;
+    const v = 74 + speckle[i] * 14 + fine[i] * 10 + (soft[i] - 0.5) * 26 - cracks[i] * 60;
     return [v, v, v * 1.03];
   });
 
+  /** Height of a block with rounded edges, 0 in the joint; `e` is the distance to its edge in metres. */
+  const block = (e: number, joint: number, round: number) => {
+    const t = clamp((e - joint) / round, 0, 1);
+    return Math.sqrt(t * (2 - t));
+  };
   const sidewalk = newLayer(n, 4);
   const slabs = 4;
   const tone = new Float32Array(slabs * slabs).map(() => rng());
+  // No slab lies quite level with its neighbours.
+  const tip = new Float32Array(slabs * slabs * 2).map(() => rng() - 0.5);
   each(sidewalk, (i, x, y) => {
-    const u = (x / n) * slabs;
-    const v = (y / n) * slabs;
-    const e = Math.min(u % 1, 1 - (u % 1), v % 1, 1 - (v % 1));
-    const joint = e < 0.018 ? 1 : 0;
-    sidewalk.height[i] = joint ? 0 : 0.7 + fine[i] * 0.25;
-    sidewalk.rough[i] = 0.86;
+    const u = (x / n) * slabs, v = (y / n) * slabs;
+    const k = Math.floor(v) * slabs + Math.floor(u);
+    const e = Math.min(u % 1, 1 - (u % 1), v % 1, 1 - (v % 1)) * 1.2;
+    const up = block(e, 0.012, 0.022);
+    sidewalk.height[i] = up * (0.8 + ((u % 1) - 0.5) * tip[k * 2] * 0.5 + ((v % 1) - 0.5) * tip[k * 2 + 1] * 0.5 + (fine[i] - 0.5) * 0.08);
+    sidewalk.rough[i] = 0.92 - up * 0.12;
     sidewalk.mask[i] = mid[i];
-    const c = 132 + tone[Math.floor(v) * slabs + Math.floor(u)] * 18 + (mid[i] - 0.5) * 40 + fine[i] * 14 - joint * 60;
+    const c = 132 + tone[k] * 18 + (mid[i] - 0.5) * 40 + fine[i] * 14 - (1 - up) * 62;
     return [c, c * 0.985, c * 0.955];
   });
 
@@ -175,13 +184,15 @@ export function makeGroundTextures(size: number): SurfaceSet {
     const v = (y / n) * rows;
     const row = Math.floor(v);
     const u = ((x / n) * rows + (row % 2) * 0.5) % rows;
-    const fx = (u % 1) - 0.5;
-    const fy = (v % 1) - 0.5;
+    const stone = stones[row * rows + Math.floor(u)];
+    const fx = (u % 1) - 0.5 + (fine[i] - 0.5) * 0.05;
+    const fy = (v % 1) - 0.5 + (mid[i] - 0.5) * 0.08;
     const dome = clamp(1 - (Math.abs(fx * 2.15) ** 5 + Math.abs(fy * 2.15) ** 5), 0, 1);
-    cobble.height[i] = Math.sqrt(dome) * 1.4 + fine[i] * 0.2;
-    cobble.rough[i] = 0.7 + (1 - dome) * 0.3;
+    cobble.height[i] = Math.sqrt(dome) * (1.15 + stone * 0.25) + fine[i] * 0.12;
+    // Feet and tyres polish the crowns.
+    cobble.rough[i] = 0.95 - Math.sqrt(dome) * (0.32 + stone * 0.12);
     cobble.mask[i] = mid[i];
-    const c = (dome > 0.05 ? 108 + stones[row * rows + Math.floor(u)] * 54 : 58) + fine[i] * 16;
+    const c = (dome > 0.05 ? 108 + stone * 54 : 58) + fine[i] * 16;
     return [c * 1.02, c * 0.95, c * 0.82];
   });
 
@@ -221,17 +232,19 @@ export function makeGroundTextures(size: number): SurfaceSet {
     return [10, 34, 44];
   });
   // Flat rectangular stones in a running bond; the shader gives them their colour.
-  const pavers = newLayer(n, 3);
+  const pavers = newLayer(n, 4);
   const across = 8, courses = 16;
   const shade = new Float32Array(across * courses).map(() => rng());
   each(pavers, (i, x, y) => {
     const v = (y / n) * courses, row = Math.floor(v);
     const u = ((x / n) * across + (row % 2) * 0.5) % across;
-    const joint = Math.min(u % 1, 1 - (u % 1)) < 0.022 || Math.min(v % 1, 1 - (v % 1)) < 0.044;
-    pavers.height[i] = joint ? 0 : 0.7 + fine[i] * 0.25;
-    pavers.rough[i] = 0.85;
+    const stone = shade[row * across + Math.floor(u)];
+    // 2.6 m to a tile, so the stones are 33 by 16 cm.
+    const up = block(Math.min(Math.min(u % 1, 1 - (u % 1)) * 0.325, Math.min(v % 1, 1 - (v % 1)) * 0.1625), 0.004, 0.012);
+    pavers.height[i] = up * (0.7 + stone * 0.25 + (fine[i] - 0.5) * 0.06);
+    pavers.rough[i] = 0.92 - up * (0.12 + stone * 0.1);
     pavers.mask[i] = mid[i];
-    const c = joint ? 88 : 126 + shade[row * across + Math.floor(u)] * 30 + (mid[i] - 0.5) * 34 + fine[i] * 14;
+    const c = 88 + up * (38 + stone * 30) + (mid[i] - 0.5) * 34 + fine[i] * 14;
     return [c, c, c];
   });
   return packLayers([asphalt, sidewalk, cobble, grass, sand, concrete, water, pavers]);

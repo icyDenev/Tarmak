@@ -90,7 +90,7 @@ Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://ww
 
 ## Bounced light
 
-Every district has 45,835 light probes, most of them along the streets at 1, 4, 12, 28 and 60 metres above the ground. From each one 512 rays were followed for two bounces to find how much sky it sees and what sunlit walls, streets and the pools of light under the lamps throw back. That is done ahead of time, so the game only looks the answer up (`src/engine/bounce.ts`): three small 3D textures, read once per pixel, in place of one light for the whole city. The probes fade out over the last 80 metres of the square they cover. Beyond it, and without a light file, a district looks as it would without probes.
+Every district has 45,835 light probes, most of them along the streets at 1, 4, 12, 28 and 60 metres above the ground. From each one 512 rays were followed for two bounces to find how much sky it sees and what sunlit walls, streets and the pools of light under the lamps throw back. That is done ahead of time, so the game only looks the answer up (`src/engine/bounce.ts`): one small 3D texture, read three times per pixel, in place of one light for the whole city. The probes fade out over the last 80 metres of the square they cover. Beyond it, and without a light file, a district looks as it would without probes.
 
 After changing a map, the buildings, the trees, the lamps or the position of the sun, run `npm run light:bake`, or `npm run light:bake -- varna` for one district (about a minute each), and commit `src/world/cities/*.light.bin`. The light is worked out from the shapes the game itself builds (`scripts/light/`). Cars, signs, balconies and awnings are left out of it, and headlights and police lights do not bounce.
 
@@ -112,6 +112,12 @@ Settings, Graphics has a speed readout for trying the game on a phone. "Game" is
 
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
+
+## Surfaces
+
+The coarse pictures of the ground (`src/world/textures.ts`) and of the walls (`src/world/facade/`) hold colour, slope and roughness. On top lies a shared grain a few millimetres high (`src/world/micro.ts`): stones in the asphalt, pores, plaster, turf, sand. Lamps, headlights and police lights leave highlights as well as light (`cityLight` in `src/engine/cityMaterial.ts`).
+
+How much of this is worked out depends on `bumps` in the quality settings, and it is compiled into the shaders (`BUMPS`), so Low does not carry the code for the rest. Use `texture()` rather than `textureGrad()` for anything drawn everywhere; the latter made Low about half as slow again.
 
 ## Credits
 
