@@ -6,6 +6,7 @@ import { makeRng } from '../util';
 import type { CollisionWorld } from './collision';
 import { type Building, type CityMap, pointInArea } from './osmLoader';
 import { box, cyl, part } from './propModels';
+import { buildSofia, prepareSofia, sofiaScenery } from './sofia';
 import { groundAt } from './terrain';
 
 /**
@@ -53,7 +54,11 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
 };
 
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
-export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas'>, id: CityId) {
+/** Ground outside the district that a landmark needs for itself. */
+export const isScenery = (id: CityId, x: number, z: number) => id === 'sofia' && sofiaScenery(x, z);
+
+export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas' | 'roads'>, id: CityId) {
+  if (id === 'sofia') prepareSofia(map);
   if (id !== 'varna') return;
   const hotel = map.details.shops.find((s) => s.trade === 'hotel' && Math.hypot(s.x - 116, s.z + 94) < 40);
   if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: 'ХОТЕЛ ЧЕРНО МОРЦЕ', back: '#23303f', letters: '#f0d58a' });
@@ -83,8 +88,9 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
   return n;
 }
 
-export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water'>, world: CollisionWorld): Places {
+export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water' | 'roads' | 'graph' | 'terrain'>, world: CollisionWorld): Places {
   const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [] }, lamps: [] };
+  if (id === 'sofia') buildSofia(out, map, world);
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
     const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && pointInArea(x, z, b));

@@ -50,6 +50,7 @@ export const skyUniforms = {
   uClouds: { value: 0 },
   uStars: { value: 0 },
   uGlow: { value: new THREE.Color() },
+  uRidge: { value: 0 },
 };
 
 /** GLSL: the sky without sun disc and stars. Needs uSunDir, uNoise and uTime. */
@@ -73,7 +74,7 @@ vec3 raySky(vec3 d) {
 export function makeSky(): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: true,
-    uniforms: { ...skyUniforms, uTime: cityUniforms.uTime, uSunDir: cityUniforms.uSunDir, uNoise: cityUniforms.uNoise },
+    uniforms: { ...skyUniforms, uTime: cityUniforms.uTime, uSunDir: cityUniforms.uSunDir, uSnow: cityUniforms.uSnow, uNoise: cityUniforms.uNoise },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
@@ -84,7 +85,7 @@ export function makeSky(): THREE.Mesh {
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
       uniform vec3 uTop, uHorizon, uSun, uSunDir, uGlow;
-      uniform float uDisc, uClouds, uStars, uTime;
+      uniform float uDisc, uClouds, uStars, uTime, uRidge, uSnow;
       uniform sampler2D uNoise;
       float hash(vec3 p) { p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yzx + 19.19); return fract((p.x + p.y) * p.z); }
       void main() {
@@ -108,6 +109,27 @@ export function makeSky(): THREE.Mesh {
           vec3 lit = uHorizon * 0.9 + uSun * (0.16 + 0.5 * pow(s, 4.0)) + uGlow * 0.8;
           c = mix(c, lit, cov);
           disc *= 1.0 - cov;
+        }
+        if (uRidge > 0.0 && d.y < 0.2) {
+          // The mountains round Sofia: Vitosha broad and high in the south, the Balkan range low in the north.
+          float az = atan(d.x, d.z), back = 3.14159 - abs(az);
+          vec2 way = normalize(d.xz);
+          float rough = texture2D(uNoise, way * 0.31).g - 0.5, fine = texture2D(uNoise, way * 1.7).b - 0.5;
+          float ridge = 0.142 * exp(-pow(abs(az + 0.33) / 0.62, 2.6));
+          ridge = max(ridge, 0.040 * exp(-pow((az - 0.95) / 0.40, 2.0)));
+          ridge = max(ridge, 0.040 * exp(-pow((az + 1.30) / 0.32, 2.0)));
+          ridge = max(ridge, 0.040 * exp(-pow(back / 1.05, 4.0)));
+          ridge = ridge * (1.0 + 0.34 * rough) + 0.007 * fine;
+          float height = d.y / max(ridge, 0.001);
+          float solid = 1.0 - smoothstep(-0.0012, 0.0012, d.y - ridge);
+          // Dark woods below, meadows and scree above, all of it blue with distance.
+          float folds = texture2D(uNoise, vec2(az * 1.9 + height * 0.25, d.y * 5.0)).r;
+          vec3 land = uHorizon * mix(vec3(0.27, 0.37, 0.46), vec3(0.44, 0.52, 0.60), smoothstep(0.55, 1.0, height + (folds - 0.5) * 0.5));
+          land = mix(land, uHorizon * vec3(0.98, 1.0, 1.04), uSnow * smoothstep(0.25, 0.7, height + (folds - 0.5) * 0.6));
+          land *= 0.86 + 0.28 * folds;
+          land = mix(uHorizon * 0.92, land, 0.55 + 0.42 * smoothstep(0.0, 0.5, height));
+          c = mix(c, land + uGlow * 0.5, solid);
+          disc *= 1.0 - solid;
         }
         c += uSun * disc * uDisc;
         gl_FragColor = vec4(c, 1.0);
@@ -156,6 +178,7 @@ export function applyTime(t: TimePreset, city: CityConfig | null) {
   skyUniforms.uDisc.value = t.disc;
   skyUniforms.uClouds.value = t.clouds;
   skyUniforms.uStars.value = t.stars;
+  skyUniforms.uRidge.value = city?.mountains ? 1 : 0;
   const lamp = new THREE.Color(city?.lamp ?? '#ffc890');
   skyUniforms.uGlow.value.copy(lamp).multiplyScalar(0.09 * t.night);
   const b = bounceUniforms;
