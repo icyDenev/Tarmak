@@ -32,12 +32,12 @@ interface Shared {
 /** Junctions are added to long roads, so that each piece lies in one tile. */
 const LONGEST = 200;
 
-const unpack = (p: Packed) => {
+const unpack = (p: Packed, unit = 10) => {
   const out: number[] = new Array(p.length);
   let x = 0, z = 0;
   for (let i = 0; i < p.length; i += 2) {
-    out[i] = (x += p[i]) / 10;
-    out[i + 1] = (z += p[i + 1]) / 10;
+    out[i] = (x += p[i]) / unit;
+    out[i + 1] = (z += p[i + 1]) / unit;
   }
   return out;
 };
@@ -86,7 +86,7 @@ export class Region {
     for (const n of graph.nodes) push(this.nodes, this.keyAt(n.x, n.z), n.id);
     this.map = {
       center: head.center, half: Math.max(...box.map(Math.abs)), bounds: box, box, attribution: head.attribution, roads, signals, graph, terrain,
-      water: shared.water.map(([p, rings]) => ({ rings: rings.map(unpack), level: (p.lv as number) ?? 0 })),
+      water: shared.water.map(([p, rings]) => ({ rings: rings.map((r) => unpack(r)), level: (p.lv as number) ?? 0 })),
       buildings: [], parks: [], beaches: [], plazas: [], edges: graph.edges, nodes: graph.nodes, details: noDetails(), region: this,
     };
   }
@@ -209,7 +209,7 @@ function parseTile(raw: RawFeature[]): TileFeatures {
   const out: TileFeatures = { buildings: [], parks: [], beaches: [], plazas: [], details: noDetails(), scenery: { woods: [], scrub: [], orchards: [], fields: [], yards: [], masts: [], boards: [] } };
   const { details: d, scenery: s } = out;
   for (const [p, packed] of raw) {
-    const rings = packed.map(unpack);
+    const rings = packed.map((r) => unpack(r));
     const [pts] = rings;
     switch (p.t) {
       case 'building':
@@ -240,7 +240,10 @@ function parseTile(raw: RawFeature[]): TileFeatures {
   return out;
 }
 
-/** Heights are zigzag steps in centimetres, the low bytes of all points before the high ones. */
+/**
+ * Heights in centimetres, each as its zigzag distance from the plane through its three neighbours to the north-west;
+ * the low bytes of all points before the high ones.
+ */
 function parseHeights(b: Uint8Array, h: Header): Terrain {
   const [n, rows] = h.size;
   const count = n * rows;
@@ -248,12 +251,13 @@ function parseHeights(b: Uint8Array, h: Header): Terrain {
   const cm = new Uint16Array(count);
   for (let k = 0; k < count; k++) {
     const z = b[k] | (b[count + k] << 8);
-    cm[k] = (k % n ? cm[k - 1] : k ? cm[k - n] : 0) + ((z >>> 1) ^ -(z & 1));
+    const west = k % n > 0, north = k >= n;
+    cm[k] = (west ? cm[k - 1] : 0) + (north ? cm[k - n] : 0) - (west && north ? cm[k - n - 1] : 0) + ((z >>> 1) ^ -(z & 1));
     v[k] = cm[k] / 100;
   }
   const half = Math.max(...h.box.map(Math.abs));
   const grid = new HeightGrid(half, h.step, null, { x0: h.box[0], z0: h.box[1], n, rows, v });
-  return { grid, far: grid.coarser(4), half: grid.coarser(2), flat: false };
+  return { grid, far: grid.coarser(8), half: grid.coarser(4), flat: false };
 }
 
 /** Where a motorway leaves the map its two carriageways are joined, so that traffic can turn round and come back. */
@@ -284,7 +288,7 @@ export async function openRegion(bytes: Uint8Array<ArrayBuffer>, url: string): P
   const part = (name: string) => inflate(body.slice(head.index[name][0], head.index[name][0] + head.index[name][1]));
   const [heights, built, shared] = await Promise.all([part('heights'), part('built'), part('shared').then((b) => JSON.parse(new TextDecoder().decode(b)) as Shared)]);
   const roads = shared.roads.map(([p, [pts]]): Road => ({
-    pts: unpack(pts), kind: p.k as RoadKind, width: p.w as number, lanes: p.l as number, oneway: !!p.o, parking: !!p.p, cobble: !!p.c,
+    pts: unpack(pts, 100), kind: p.k as RoadKind, width: p.w as number, lanes: p.l as number, oneway: !!p.o, parking: !!p.p, cobble: !!p.c,
     name: (p.n as string) ?? '', localName: (p.nl as string) ?? '', ys: (p.ys as number[] | undefined)?.map((y) => y / 100),
   }));
   roads.push(...turnRounds(roads, head.box));

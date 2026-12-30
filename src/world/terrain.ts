@@ -67,7 +67,7 @@ export class HeightGrid {
 export interface Terrain {
   grid: HeightGrid;
   far: HeightGrid;
-  /** The grid with every other point, for tiles seen from afar. */
+  /** The grid with only some of its points, for tiles seen from afar. */
   half?: HeightGrid;
   /** True where there is nothing to climb, which allows cheaper drawing. */
   flat: boolean;

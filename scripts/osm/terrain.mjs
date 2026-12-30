@@ -69,7 +69,7 @@ export class Grid {
 }
 
 /** Give water nodes heights that carry on from the land around them, so bridge decks run level across. */
-export function fillWater(grid, wet) {
+export function fillWater(grid, wet, passes = 200) {
   const { n, rows, v } = grid;
   const known = Array.from(wet, (w) => !w);
   if (!known.some(Boolean)) return;
@@ -97,9 +97,9 @@ export function fillWater(grid, wet) {
     }
     open = next;
   }
-  for (let pass = 0; pass < 200; pass++)
-    for (const k of wet.keys()) {
-      if (!wet[k]) continue;
+  const all = [...wet.keys()].filter((k) => wet[k]);
+  for (let pass = 0; pass < passes; pass++)
+    for (const k of all) {
       const i = k % n;
       const j = (k - i) / n;
       if (!i || !j || i === n - 1 || j === rows - 1) continue;

@@ -6,6 +6,8 @@ const CLEAR = 6;
 const SHIPS = 46;
 /** Steepest ramps, by class of road. */
 const GRADE = { m: 0.045, p: 0.06, s: 0.065, t: 0.075, r: 0.09, w: 0.09 };
+/** From the ground down to a road in a tunnel, with the roof, and the steepest ramp down. */
+const DEPTH = 5.7, DIVE = 0.08;
 const SPACING = 8;
 const key = ([x, y]) => `${Math.round(x * 10)},${Math.round(y * 10)}`;
 
@@ -24,7 +26,8 @@ function crossing(a, b, c, d) {
  * ramp allowed, so the approaches climb as well. Whatever ends up above the ground becomes a deck of its own.
  *
  * `roads`: [{ pts, props }]; `rails`: lines that need room as well; `ground(x, y)`; `wet(x, y)`: level of the water there, or null.
- * Returns the roads, some cut in pieces; decks carry `props.ys`, a height for every point.
+ * Roads with `tu` run through a cutting or a tunnel (1) and are lowered in the same way.
+ * Returns the roads, some cut in pieces; decks and cuttings carry `props.ys`, a height for every point.
  */
 export function liftRoads(roads, rails, ground, wet) {
   // ---- samples along every road, shared where roads meet
@@ -36,7 +39,7 @@ export function liftRoads(roads, rails, ground, wet) {
     const k = key(p);
     if (joint && shared.has(k)) return shared.get(k);
     const id = nodes.length;
-    nodes.push({ p, g: ground(...p), need: -Infinity, links: [], bridge: false });
+    nodes.push({ p, g: ground(...p), need: -Infinity, low: Infinity, links: [], bridge: false, road: null });
     if (joint) shared.set(k, id);
     return id;
   };
@@ -57,6 +60,7 @@ export function liftRoads(roads, rails, ground, wet) {
       a.links.push([ids[i], len, grade]);
       b.links.push([ids[i - 1], len, grade]);
       if (r.props.br) a.bridge = b.bridge = true;
+      if (r.props.tu === 1) [a, b].forEach((q) => (q.low = q.g - DEPTH));
     }
     return ids;
   });
@@ -154,26 +158,70 @@ export function liftRoads(roads, rails, ground, wet) {
       if (w) h[i] = Math.max(nodes[i].need, nodes[i].g, s / w);
     }
   const up = nodes.map((n, i) => h[i] - n.g > 0.35);
+  // Tunnels, and the ramps down to them.
+  const queue = nodes.map((_, i) => i).filter((i) => nodes[i].low < Infinity);
+  while (queue.length) {
+    const i = queue.pop();
+    for (const [j, len] of nodes[i].links) {
+      const l = nodes[i].low + len * DIVE;
+      if (up[j] || l > nodes[j].g - 0.02 || l >= nodes[j].low - 1e-6) continue;
+      nodes[j].low = l;
+      queue.push(j);
+    }
+  }
+  const down = nodes.map((n, i) => !up[i] && n.low < n.g - 0.12);
+  nodes.forEach((n, i) => down[i] && (h[i] = n.low));
+  // Where a ramp still overlaps the bridge that it leaves, both lie in one plane.
+  const lanes = new Cells(40);
+  roads.forEach((r, ri) => {
+    const ids = chains[ri];
+    for (let k = 1; k < ids.length; k++) {
+      if (!up[ids[k]] && !up[ids[k - 1]]) continue;
+      const [a, b] = [nodes[ids[k - 1]].p, nodes[ids[k]].p];
+      lanes.add((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, { ri, i: ids[k - 1], j: ids[k], a, b, hw: r.props.w / 2 });
+    }
+  });
+  const beside = nodes.map(() => null);
+  roads.forEach((r, ri) => {
+    for (const id of chains[ri]) {
+      if (!up[id]) continue;
+      const { p } = nodes[id];
+      let best = r.props.w / 2 + 2.5;
+      for (const s of lanes.near(...p)) {
+        if (s.ri === ri || s.i === id || s.j === id) continue;
+        const [dx, dy] = [s.b[0] - s.a[0], s.b[1] - s.a[1]], l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - s.a[0]) * dx + (p[1] - s.a[1]) * dy) / l2));
+        const d = Math.hypot(p[0] - s.a[0] - dx * t, p[1] - s.a[1] - dy * t) - s.hw;
+        if (d < best) [best, beside[id]] = [d, [s.i, s.j, t]];
+      }
+    }
+  });
   // Round off the kinks between ramp and level.
-  for (let pass = 0; pass < 12; pass++) {
+  for (let pass = 0; pass < 40; pass++) {
     const was = h.slice();
     for (let i = 0; i < nodes.length; i++) {
-      if (!up[i] || nodes[i].links.length < 2) continue;
+      if (!(up[i] || down[i]) || nodes[i].links.length < 2) continue;
       let s = was[i] * 2, w = 2;
+      const o = beside[i], there = o && was[o[0]] + (was[o[1]] - was[o[0]]) * o[2];
+      if (o && Math.abs(there - was[i]) < 2.8) {
+        s += there * 6;
+        w += 6;
+      }
       for (const [j] of nodes[i].links) {
         s += was[j];
         w++;
       }
-      h[i] = Math.max(nodes[i].g, s / w);
+      h[i] = down[i] ? Math.min(nodes[i].g, s / w) : Math.max(nodes[i].g, s / w);
     }
   }
   const out = [];
   let decks = 0, highest = 0;
   roads.forEach((r, ri) => {
     const ids = chains[ri];
-    const { br, ...props } = r.props;
+    const { br, tu, ...props } = r.props;
+    if (tu === 1) props.tu = 1;
     // Runs of samples on the ground and above it. A deck reaches one sample further, down to the ground.
-    const high = ids.map((id) => up[id]);
+    const high = ids.map((id) => up[id] || down[id]);
     const deck = high.map((v, i) => v || high[i - 1] || high[i + 1] || false);
     if (!deck.some(Boolean)) {
       out.push({ pts: r.pts, props });
@@ -188,7 +236,7 @@ export function liftRoads(roads, rails, ground, wet) {
       if (isDeck(from)) {
         decks++;
         for (const id of part) highest = Math.max(highest, h[id] - nodes[id].g);
-        out.push({ pts: part.map((id) => nodes[id].p), props: { ...props, ys: part.map((id) => (up[id] ? h[id] : null)) } });
+        out.push({ pts: part.map((id) => nodes[id].p), props: { ...props, ys: part.map((id) => (up[id] || down[id] ? h[id] : null)) } });
       } else {
         const originals = new Set(r.pts.map(key));
         out.push({ pts: part.filter((id, k) => !k || k === part.length - 1 || originals.has(key(nodes[id].p))).map((id) => nodes[id].p), props });

@@ -4,7 +4,7 @@
  */
 export const TILE = 512;
 /** Spacing of the height grid in metres. */
-export const STEP = 16;
+export const STEP = 8;
 
 /** The box in degrees, `margin` metres wider on every side: south, west, north, east. */
 export function degrees({ center: [lat, lon], box: [w, s, e, n] }, margin = 0) {

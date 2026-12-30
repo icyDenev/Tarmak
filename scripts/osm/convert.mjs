@@ -252,6 +252,8 @@ export function convert(city, district, water) {
     // In a whole city a short underpass stays, level with the ground, so that no street is cut in two.
     if (city.box ? under && lengthOf(line(w.geometry)) > 160 : under || num(tags.layer) < 0) continue;
     const bridge = !!city.box && !under && tags.bridge && tags.bridge !== 'no';
+    // 1 runs under something, 2 is the open cutting that leads there.
+    const sunk = !city.box || bridge ? 0 : under ? 1 : num(tags.layer) < 0 ? 2 : 0;
     if (cls === 'motorway' && num(tags.layer) > 0 && !city.box) continue; // elevated expressways do not fit a flat district
     if (['private', 'no'].includes(tags.access) && cls !== 'pedestrian') continue;
     const link = tags.highway.endsWith('_link');
@@ -297,6 +299,7 @@ export function convert(city, district, water) {
       const props = { t: 'road', k: def.k, w: +fit.toFixed(1), l: fit < lanes * 2.5 ? Math.max(1, Math.floor(fit / 2.7)) : lanes };
       if (oneway) props.o = 1;
       if (bridge) props.br = Math.max(1, num(tags.layer) || 1);
+      if (sunk) props.tu = sunk;
       if (def.park && fit > lanes * 3.25 + 3.5) props.p = 1;
       const name = tags['name:en'] || tags.name;
       if (name) props.n = name;

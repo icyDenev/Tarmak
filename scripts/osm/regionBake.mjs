@@ -4,7 +4,8 @@ import { convert } from './convert.mjs';
 import { convertDetail } from './detail.mjs';
 import { clipLine, clipRing, projector, ringArea } from './geo.mjs';
 import { STEP, TILE } from './region.mjs';
-import { fillWater, gradeRoads, Grid, sampler, smooth } from './terrain.mjs';
+import { layStreets, shapeLand } from './streets.mjs';
+import { fillWater, Grid, sampler, smooth } from './terrain.mjs';
 
 /** Paint polygons (rings with holes) into a grid: fn(index of the grid point). Points are the grid's own corners. */
 function paint(grid, rings, fn) {
@@ -66,10 +67,9 @@ export function bakeRegion(region, raw) {
         if (i >= 0 && j >= 0 && i < grid.n && j < grid.rows) grid.v[j * grid.n + i] = mid;
   }
   const wet = Uint8Array.from(owner, (o) => (o ? 1 : 0));
-  fillWater(grid, wet);
+  fillWater(grid, wet, 40);
   const roads = of('road').map((f) => ({ pts: local(f.geometry.coordinates), props: f.properties }));
-  const grounded = roads.filter((r) => !r.props.br).map((r) => ({ pts: r.pts, width: r.props.w }));
-  for (let pass = 0; pass < 3; pass++) gradeRoads(grid, grounded);
+  shapeLand(grid, layStreets(roads, (x, y) => grid.at(x, y)));
 
   // ---- bridges ---------------------------------------------------------------------------------
   /** Height on the triangles that the game draws. */
@@ -109,17 +109,17 @@ export function bakeRegion(region, raw) {
   const tiles = Array.from({ length: cols * rows }, () => []);
   const indexAt = ([x, y]) => Math.max(0, Math.min(cols - 1, Math.floor((x - west) / TILE))) + cols * Math.max(0, Math.min(rows - 1, Math.floor((north - y) / TILE)));
   /** Whole decimetres, each as the difference from the one before; x east, z south. */
-  const pack = (pts) => {
+  const pack = (pts, unit = 10) => {
     const out = [];
     let [px, pz] = [0, 0];
     for (const [x, y] of pts) {
-      const [qx, qz] = [Math.round(x * 10), Math.round(-y * 10)];
+      const [qx, qz] = [Math.round(x * unit), Math.round(-y * unit)];
       out.push(qx - px, qz - pz);
       [px, pz] = [qx, qz];
     }
     return out;
   };
-  const put = (i, props, rings) => tiles[i].push([props, rings.map(pack)]);
+  const put = (i, props, rings) => tiles[i].push([props, rings.map((r) => pack(r))]);
   for (const g of groups.values()) {
     const y = +(g.hi + 0.05).toFixed(1);
     for (const f of g.fs) put(indexAt(g.at), { ...f.properties, y }, f.geometry.coordinates.map((r) => local(r).slice(0, -1)));
@@ -194,7 +194,9 @@ export function bakeRegion(region, raw) {
   // The low and the high bytes of each step pack better apart.
   const heights = new Uint8Array(cm.length * 2);
   for (let k = 0; k < cm.length; k++) {
-    const d = (cm[k] - (k % grid.n ? cm[k - 1] : k ? cm[k - grid.n] : 0)) & 0xffff;
+    // What is left of each height after carrying on the slope between its neighbours.
+    const [left, up, both] = [k % grid.n ? cm[k - 1] : 0, k >= grid.n ? cm[k - grid.n] : 0, k % grid.n && k >= grid.n ? cm[k - grid.n - 1] : 0];
+    const d = (cm[k] - left - up + both) & 0xffff;
     const z = ((d << 1) ^ (d & 0x8000 ? 0xffff : 0)) & 0xffff;
     heights[k] = z & 255;
     heights[cm.length + k] = z >> 8;
@@ -225,10 +227,10 @@ export function bakeRegion(region, raw) {
     spare,
     roads: lifted.roads.map(({ pts, props }) => {
       const { ys, t, ...rest } = props;
-      return [ys ? { ...rest, ys: ys.map((h, i) => Math.round((h ?? ground(...pts[i])) * 100)) } : rest, [pack(pts)]];
+      return [ys ? { ...rest, ys: ys.map((h, i) => Math.round((h ?? ground(...pts[i])) * 100)) } : rest, [pack(pts, 100)]];
     }),
     signals: of('signal').map((f) => pack([toLocal(...f.geometry.coordinates)])),
-    water: waters.map(({ f, rings }) => [{ lv: f.properties.lv ?? 0 }, rings.map(pack)]),
+    water: waters.map(({ f, rings }) => [{ lv: f.properties.lv ?? 0 }, rings.map((r) => pack(r))]),
     names: [...new Set(of('shop').map((f) => f.properties.n))],
     places, exits,
   };
@@ -246,7 +248,7 @@ export function bakeRegion(region, raw) {
   add('shared', JSON.stringify(shared));
   tiles.forEach((t, i) => t.length && add(`${i % cols},${Math.floor(i / cols)}`, JSON.stringify(t)));
   const head = Buffer.from(JSON.stringify({
-    version: 1, center: region.center, box: [west, -north, east, -south], tile: TILE, step: STEP, size: [grid.n, grid.rows],
+    version: 2, center: region.center, box: [west, -north, east, -south], tile: TILE, step: STEP, size: [grid.n, grid.rows],
     attribution: '© OpenStreetMap contributors, ODbL 1.0', elevation: 'Elevation: GEDTM30 © OpenGeoHub, CC BY 4.0, smoothed', index,
   }));
   const start = Buffer.alloc(8);
