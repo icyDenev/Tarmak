@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GROUND_GLSL, terrainUniforms } from '../world/terrain';
+import { shadowUniforms, SUN_SHADOW_GLSL } from './sunShadow';
 
 /**
  * Lighting shared by every material in the city. Hundreds of street lamps are baked in one
@@ -36,6 +37,7 @@ export const cityUniforms = {
   /** Fine grain of surfaces; see world/micro.ts. */
   uMicro: { value: null as THREE.DataArrayTexture | null },
   ...terrainUniforms,
+  ...shadowUniforms,
 };
 
 /**
@@ -65,14 +67,18 @@ uniform vec3 uHaze;
 uniform float uHazeDensity;
 uniform vec3 uSunDir;
 uniform vec3 uSunHaze;
-vec3 applyHaze(vec3 color, vec3 pos) {
+/** rgb: colour of the haze; a: how much of what lies behind it still comes through. */
+vec4 hazeAt(vec3 pos) {
   vec3 ray = pos - cameraPosition;
   float dist = length(ray);
   // Haze thins with height, so towers rise out of it.
   float lift = exp(-max(pos.y, 0.0) * 0.006);
-  float f = 1.0 - exp(-dist * uHazeDensity * mix(0.45, 1.0, lift));
   float toward = pow(max(dot(ray / max(dist, 0.001), uSunDir), 0.0), 8.0);
-  return mix(color, uHaze + uSunHaze * toward, f);
+  return vec4(uHaze + uSunHaze * toward, exp(-dist * uHazeDensity * mix(0.45, 1.0, lift)));
+}
+vec3 applyHaze(vec3 color, vec3 pos) {
+  vec4 haze = hazeAt(pos);
+  return mix(haze.rgb, color, haze.a);
 }
 `;
 const FRAG_PARS = /* glsl */ `
@@ -120,6 +126,8 @@ void shine(vec3 light, vec3 n, vec3 nCoat, vec3 l, vec3 v, vec2 a2) {
 #else
 #define shine(light, n, nCoat, l, v, a2)
 #endif
+/** Light of the lamps around, which comes from many sides, so that nearby things block a part of it. */
+vec3 lampLight = vec3(0.0);
 vec3 cityLight(vec3 p, vec3 n, vec3 nCoat, vec2 rough) {
   cityGloss = cityCoat = vec3(0.0);
   vec3 v = normalize(cameraPosition - p);
@@ -144,7 +152,8 @@ vec3 cityLight(vec3 p, vec3 n, vec3 nCoat, vec2 rough) {
     shine(uLampColor * glow * 1.1, n, nCoat, l, v, a2);
   }
   #endif
-  sum += uLampColor * glow * facing;
+  lampLight = uLampColor * glow * facing;
+  sum += lampLight;
   if (uHeadPower > 0.0) {
     vec3 d = p - uHeadPos;
     float r = length(d);
@@ -186,10 +195,25 @@ const SNOW = (cover: string) => /* glsl */ `
   }`;
 const SNOW_LIES = 'smoothstep(0.35, 0.72, snowUp + (texture2D(uNoise, vCityPos.xz * 0.31 + vCityPos.y * 0.17).g - 0.5) * 0.7)';
 
-/** The shadow map covers a square round the car. Shadows fade out towards its border, which would otherwise sweep over the walls as the car turns. */
-const SHADOW_PARS = THREE.ShaderChunk.shadowmap_pars_fragment.replace('return mix( 1.0, shadow, shadowIntensity );', `
-  vec2 rim = abs(shadowCoord.xy - 0.5);
-  return mix(1.0, shadow, shadowIntensity * (1.0 - smoothstep(0.4, 0.49, max(rim.x, rim.y))));`);
+/** The sun uses its own cascades. A surface that faces away from it is dark anyway and needs no look at the map. */
+const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(/getShadow\( directionalShadowMap\[ i \].*?vDirectionalShadowCoord\[ i \] \)/, (plain) => `( uCascadeOn < 0.5 ? ${plain}
+    : dot(geometryNormal, directLight.direction) <= 0.0 ? 0.0 : sunShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize.x, vCityPos, inverseTransformDirection(nonPerturbedNormal, viewMatrix) ) )`);
+
+/**
+ * Alpha of solid things tells the occlusion pass which share of the picture's light it must leave alone (see
+ * src/engine/occlusion.ts): nearby walls and wheels block the light of the sky and the lamps, but not that of the
+ * sun, of headlights or of haze. Whatever else is drawn over it, such as smoke, raises alpha towards 1 by itself.
+ */
+const HAZE_AND_OPENNESS = /* glsl */ `
+  vec4 haze = hazeAt(vCityPos);
+  #ifdef OPAQUE
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    float around = dot(reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular * 0.6 + material.diffuseColor * lampLight * 0.6, LUMA) * haze.a;
+    gl_FragColor.rgb = mix(haze.rgb, gl_FragColor.rgb, haze.a);
+    gl_FragColor.a = 1.0 - clamp(around / max(dot(gl_FragColor.rgb, LUMA), 0.0001), 0.0, 1.0);
+  #else
+    gl_FragColor.rgb = mix(haze.rgb, gl_FragColor.rgb, haze.a);
+  #endif`;
 
 /**
  * Bumps smaller than a pixel turn into roughness instead (after Kaplanyan 2016); otherwise their highlights
@@ -244,7 +268,8 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
     if (o.beginNormal) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', o.beginNormal);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n#define BUMPS ${surfaceDetail.bumps}\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)
-      .replace('#include <shadowmap_pars_fragment>', SHADOW_PARS)
+      .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${SUN_SHADOW_GLSL}`)
+      .replace('#include <lights_fragment_begin>', LIGHTS)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${o.roughness ?? ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
@@ -266,7 +291,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <lights_physical_fragment>', `${STEADY}\n#include <lights_physical_fragment>\n${o.physical ?? ''}`)
       .replace('#include <aomap_fragment>', o.occlusion ? OCCLUSION.replace('AO', o.occlusion) : '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', `${o.output ?? ''}\n#include <opaque_fragment>`)
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyHaze(gl_FragColor.rgb, vCityPos);');
+      .replace('#include <fog_fragment>', HAZE_AND_OPENNESS);
   };
   mat.customProgramCacheKey = () => `${o.key}/${surfaceDetail.bumps}`;
   return mat;

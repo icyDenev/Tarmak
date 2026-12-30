@@ -131,6 +131,7 @@ export class BrokenTrees {
       im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(KEEP * 3).fill(1), 3);
       im.count = 0;
       im.castShadow = im.receiveShadow = true;
+      im.customDepthMaterial = mat.userData.depth;
       im.frustumCulled = false;
       this.group.add(im);
       return im;

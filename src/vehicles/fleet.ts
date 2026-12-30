@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
-import { CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
+import { cascadeOf, CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
+import { CASCADES, movedDepth } from '../engine/sunShadow';
 import { groundAt, groundPose } from '../world/terrain';
 import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { type CarBody, carById } from '../config';
@@ -24,17 +25,34 @@ export function randomModel(r: number, parked = false): ModelId {
   return r < 0.3 ? 'hatch' : r < 0.44 ? 'classic' : r < 0.59 ? 'coupe' : r < 0.69 ? 'muscle' : r < 0.95 || parked ? 'suv' : 'camper';
 }
 
+const FOLD_PARS = 'varying float vDent;';
+/** GLSL that folds in the sides that were struck, for the car and for its shadow. */
+const FOLD = /* glsl */ `
+  // Struck sides fold in: most at the very end, with a buckle in the metal behind it.
+  vDent = 0.0;
+  if (!isWheel && dot(iHurt, vec4(1.0)) > 0.0) {
+    float lump = 0.72 + 0.28 * sin(position.x * 7.3 + position.y * 5.1 + iCar.w * 9.0) * cos(position.z * 6.1 + position.y * 3.0);
+    vec4 near = smoothstep(vec4(0.5, 0.5, 0.35, 0.35), vec4(1.0), vec4(aEnds.x, -aEnds.x, aEnds.y, -aEnds.y));
+    // Crumpling gets weaker towards the stiff cabin roof, and along the doors away from the middle.
+    vec4 push = iHurt * near * lump * vec4(vec2(1.0 - 0.45 * smoothstep(0.7, 1.3, position.y)), vec2((1.0 - aEnds.x * aEnds.x * 0.8) * (1.0 - 0.7 * smoothstep(0.9, 1.4, position.y))));
+    transformed.z += (push.y - push.x) * 0.62;
+    transformed.x += (push.w - push.z) * 0.34;
+    transformed.y += (push.x + push.y) * (1.0 - max(near.x, near.y)) * 0.9 * step(0.55, position.y) - (push.x + push.y) * 0.05;
+    vDent = clamp(dot(iHurt, near), 0.0, 1.0);
+  }`;
+
 /** Draws every car that is not the player's: one InstancedMesh per body shape. */
 export class Fleet {
   readonly group = new THREE.Group();
   private meshes = {} as Record<ModelId, THREE.InstancedMesh>;
   private info = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
   private hurt = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
-  /** How many cars of each kind, at the front of the list, throw a shadow into view. */
-  private casters = {} as Record<ModelId, number>;
+  /** How many cars of each kind, at the front of the list, each shadow cascade draws. */
+  private casters = {} as Record<ModelId, number[]>;
   private view: View | null = null;
   private shadow: THREE.InstancedMesh;
   private material: THREE.MeshStandardMaterial;
+  private depth = movedDepth({ key: 'fleet', pars: `attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; ${FOLD_PARS}`, main: `bool isWheel = aSurf.x > 99.0; ${FOLD}` });
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private tip = new THREE.Quaternion();
@@ -57,18 +75,8 @@ export class Fleet {
           vec2 r = transformed.yz - aSurf.yz;
           transformed.yz = aSurf.yz + vec2(r.x * spinC - r.y * spinS, r.x * spinS + r.y * spinC);
         }
-        // Struck sides fold in: most at the very end, with a buckle in the metal behind it.
-        vDent = 0.0; vLampOut = iHurt.xy;
-        if (!isWheel && dot(iHurt, vec4(1.0)) > 0.0) {
-          float lump = 0.72 + 0.28 * sin(position.x * 7.3 + position.y * 5.1 + iCar.w * 9.0) * cos(position.z * 6.1 + position.y * 3.0);
-          vec4 near = smoothstep(vec4(0.5, 0.5, 0.35, 0.35), vec4(1.0), vec4(aEnds.x, -aEnds.x, aEnds.y, -aEnds.y));
-          // Crumpling gets weaker towards the stiff cabin roof, and along the doors away from the middle.
-          vec4 push = iHurt * near * lump * vec4(vec2(1.0 - 0.45 * smoothstep(0.7, 1.3, position.y)), vec2((1.0 - aEnds.x * aEnds.x * 0.8) * (1.0 - 0.7 * smoothstep(0.9, 1.4, position.y))));
-          transformed.z += (push.y - push.x) * 0.62;
-          transformed.x += (push.w - push.z) * 0.34;
-          transformed.y += (push.x + push.y) * (1.0 - max(near.x, near.y)) * 0.9 * step(0.55, position.y) - (push.x + push.y) * 0.05;
-          vDent = clamp(dot(iHurt, near), 0.0, 1.0);
-        }
+        vLampOut = iHurt.xy;
+        ${FOLD}
         #ifdef USE_INSTANCING_COLOR
           // Only the paintwork takes the instance colour.
           if (vSurf > 0.5) vColor.rgb = color;
@@ -125,7 +133,8 @@ export class Fleet {
       geo.setAttribute('aEnds', new THREE.BufferAttribute(ends, 2));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      limitCasters(mesh, () => this.casters[id]);
+      mesh.customDepthMaterial = this.depth;
+      limitCasters(mesh, (c) => this.casters[id][c]);
       this.meshes[id] = mesh;
       this.group.add(mesh);
     }
@@ -145,7 +154,10 @@ export class Fleet {
   /** Start a new list of cars. Those that `view` cannot see are left out. */
   begin(view: View | null) {
     this.view = view;
-    for (const id of Object.keys(this.meshes) as ModelId[]) this.meshes[id].count = this.casters[id] = 0;
+    for (const id of Object.keys(this.meshes) as ModelId[]) {
+      this.meshes[id].count = 0;
+      this.casters[id] = new Array(CASCADES).fill(0);
+    }
     this.shadow.count = 0;
   }
 
@@ -166,10 +178,13 @@ export class Fleet {
     if (!sees) return;
     mesh.count++;
     if (sees & CASTS) {
-      // Make room at the front.
-      const first = this.casters[id]++;
-      if (first < i) for (const a of [mesh.instanceMatrix, mesh.instanceColor!, this.info[id], this.hurt[id]]) a.copyAt(i, a, first);
-      i = first;
+      // Make room at the end of its own cascade: the first car of every later group moves to the end of that group.
+      const ends = this.casters[id];
+      for (let c = CASCADES - 1; c >= cascadeOf(sees); c--) {
+        const first = ends[c]++;
+        if (first < i) for (const a of [mesh.instanceMatrix, mesh.instanceColor!, this.info[id], this.hurt[id]]) a.copyAt(i, a, first);
+        i = first;
+      }
     }
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q);
     this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
@@ -199,6 +214,7 @@ export class Fleet {
     (this.shadow.material as THREE.Material).dispose();
     this.shadow.dispose();
     this.material.dispose();
+    this.depth.dispose();
     this.group.removeFromParent();
   }
 }
