@@ -19,45 +19,48 @@ async function get(url) {
   return null;
 }
 async function query(q) {
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 2; i++) {
     const d = (await (await get(API + q))?.json()) ?? {};
     if (d.query || d.batchcomplete) return d;
     console.log('answer without results', JSON.stringify(d).slice(0, 200));
-    await sleep(20000 * (i + 1));
+    await sleep(5000);
   }
   return {};
 }
-/** What to look for, and how many photos each may take. */
-const TOPICS = [
-  ['ocean-drive', 26, 'Ocean Drive Miami Beach'], ['ocean-night', 14, 'Ocean Drive Miami Beach night neon'], ['deco', 24, 'Art Deco Historic District Miami Beach hotel'],
-  ['colony', 6, 'Colony Hotel Miami Beach'], ['breakwater', 6, 'Breakwater Hotel Miami Beach'], ['clevelander', 5, 'Clevelander Hotel Miami Beach'], ['carlyle', 6, 'Carlyle Miami Beach Ocean Drive'],
-  ['cardozo', 5, 'Cardozo Hotel Miami Beach'], ['leslie', 5, 'Leslie Hotel Ocean Drive'], ['tides', 4, 'Tides Hotel Miami Beach'], ['avalon', 4, 'Avalon Hotel Miami Beach'], ['park-central', 5, 'Park Central Hotel Miami Beach'],
-  ['beacon', 4, 'Beacon Hotel Miami Beach'], ['waldorf', 5, 'Waldorf Towers Miami Beach'], ['pelican', 4, 'Pelican Hotel Miami Beach'], ['congress', 5, 'Congress Hotel Miami Beach'], ['edison', 4, 'Edison Hotel Miami Beach'],
-  ['victor', 5, 'Hotel Victor Miami Beach'], ['betsy', 5, 'Betsy Hotel Miami Beach'], ['winter-haven', 5, 'Winter Haven Hotel Miami Beach'], ['crescent', 5, 'Crescent McAlpin Hotel Miami Beach'], ['essex', 4, 'Essex House Miami Beach'],
-  ['news-cafe', 4, 'News Cafe Miami Beach'], ['casuarina', 6, 'Casa Casuarina Versace mansion'], ['lifeguard', 12, 'lifeguard tower Miami Beach'], ['patrol', 6, 'Beach Patrol Headquarters Miami Beach'], ['lummus', 8, 'Lummus Park Miami Beach'],
-  ['old-hall', 5, 'Old City Hall Miami Beach'], ['espanola', 12, 'Espanola Way Miami Beach'],
-  ['brickell', 20, 'Brickell Avenue Miami'], ['brickell-key', 5, 'Brickell Key Miami'], ['bcc', 8, 'Brickell City Centre'], ['icon', 7, 'Icon Brickell'], ['500', 4, '500 Brickell'], ['mover', 14, 'Metromover Miami station'], ['rail', 6, 'Metrorail Miami Brickell station'],
-  ['tower', 7, 'Miami Tower'], ['court', 6, 'Dade County Courthouse Miami'], ['bridge', 8, 'Brickell Avenue Bridge Miami River'], ['downtown', 14, 'Downtown Miami street'], ['bayfront', 8, 'Bayfront Park Miami torch'], ['four', 4, 'Four Seasons Hotel Miami Brickell'],
-];
-const BAD = /\bmap\b|postcard|portrait|logo|diagram|\bplan\b|interior|lobby|concert|parade|protest|police|bird|iguana|fish|aircraft|wedding|festival|1[89]\d\d|carlyle group/i;
-const NEAR = /miami|brickell|south beach|ocean drive|lummus|espa/i;
+const BAD = /\bmap\b|postcard|portrait|logo|diagram|\bplan\b|interior|lobby|concert|parade|protest|police|bird|iguana|fish|aircraft|wedding|festival|1[89]\d\d|saks|marker|women/i;
+const SKIP = /cc-|license|self-published|upload|flickr|taken (with|on)|photograph|images|files|media|pages|\bby\b|people|\d{4}|unsplash|quality|user|gfdl|location|coordinates|structured|cars|automobiles|chevrolet|sashes|saks|signs|markers|births/i;
 const credits = JSON.parse(await readFile(`${out}/credits.json`, 'utf8').catch(() => '[]'));
-const usable = [], taken = new Set(credits.map((c) => c.title)), done = new Set(credits.map((c) => c.topic));
-for (const [topic, quota, words] of TOPICS) {
-  if (done.has(topic)) continue;
-  const d = await query(`generator=search&gsrnamespace=6&gsrlimit=50&gsrsearch=${encodeURIComponent(`${words} filetype:bitmap`)}&prop=imageinfo|coordinates&colimit=max&iiprop=url|size|mime|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal`);
-  let n = 0;
-  for (const p of (d.query?.pages ?? []).sort((a, b) => a.index - b.index)) {
-    const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-    const licence = txt('LicenseShortName'), about = `${p.title} ${txt('ImageDescription')}`, c = p.coordinates?.[0];
-    if (n >= quota || taken.has(p.title) || !v || v.mime !== 'image/jpeg' || v.width < 700) continue;
-    if (!/^(cc0|cc by)/i.test(licence) || /\b(nc|nd)\b/i.test(licence) || !NEAR.test(about) || BAD.test(p.title)) continue;
-    if (c && Math.hypot((c.lat - 25.772) * 110574, (c.lon + 80.16) * 100300) > 9000) continue;
-    taken.add(p.title); n++;
-    usable.push({ topic, url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
+const taken = new Set(credits.map((c) => c.title)), usable = [];
+// The search is overloaded, so walk the categories instead, from those of the photos found so far.
+const queue = ['Category:Ocean Drive (Miami Beach)', 'Category:Art Deco architecture in Miami Beach, Florida', 'Category:Miami Beach Architectural District', 'Category:Española Way', 'Category:Lummus Park (Miami Beach)', 'Category:Lifeguard towers in Miami Beach, Florida', 'Category:Lifeguard towers in Miami Beach', 'Category:Colony Hotel (Miami Beach)', 'Category:Metromover', 'Category:Metromover stations', 'Category:Miami Tower', 'Category:Brickell City Centre', 'Category:Bayfront Park', 'Category:Bayfront Park, Miami', 'Category:Downtown Miami', 'Category:Brickell'].map((t) => [t, 0]);
+for (let i = 0; i < credits.length; i += 40) {
+  const d = await query(`prop=categories&cllimit=500&clshow=!hidden&titles=${encodeURIComponent(credits.slice(i, i + 40).map((c) => c.title).join('|'))}`);
+  for (const p of d.query?.pages ?? []) for (const c of p.categories ?? []) if (!SKIP.test(c.title)) queue.push([c.title, 0]);
+  await sleep(1500);
+}
+const seen = new Set(), t1 = Date.now();
+while (queue.length && seen.size < 150 && Date.now() - t1 < 9 * 60000) {
+  const [cat, depth] = queue.shift();
+  if (seen.has(cat)) continue;
+  seen.add(cat);
+  if (depth < 2) {
+    const d = await query(`list=categorymembers&cmlimit=100&cmtype=subcat&cmtitle=${encodeURIComponent(cat)}`);
+    for (const p of d.query?.categorymembers ?? []) if (!SKIP.test(p.title)) queue.push([p.title, depth + 1]);
+    await sleep(700);
   }
-  console.log(topic, d.query?.pages?.length, n);
-  await sleep(5000);
+  const d = await query(`generator=categorymembers&gcmlimit=40&gcmtype=file&gcmtitle=${encodeURIComponent(cat)}&prop=imageinfo|coordinates&colimit=max&iiprop=url|size|mime|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal`);
+  let n = 0;
+  for (const p of d.query?.pages ?? []) {
+    const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const licence = txt('LicenseShortName'), c = p.coordinates?.[0];
+    if (n >= 6 || taken.has(p.title) || !v || v.mime !== 'image/jpeg' || v.width < 700) continue;
+    if (!/^(cc0|cc by)/i.test(licence) || /\b(nc|nd)\b/i.test(licence) || BAD.test(p.title)) continue;
+    if (c && Math.hypot((c.lat - 25.772) * 110574, (c.lon + 80.16) * 100300) > 6000) continue;
+    taken.add(p.title); n++;
+    usable.push({ topic: cat.slice(9), url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
+  }
+  console.log(cat, d.query?.pages?.length ?? 0, n);
+  await sleep(700);
 }
 console.log('usable', usable.length);
 async function save() {
@@ -66,13 +69,13 @@ async function save() {
 }
 const t0 = Date.now();
 for (const { url, ...u } of usable.slice(0, LIMIT - credits.length)) {
-  if (Date.now() - t0 > 60 * 60000) break;
+  if (Date.now() - t0 > 18 * 60000) break;
   const r = await get(url);
   if (!r) continue;
   const file = `${String(credits.length).padStart(3, '0')}.jpg`;
   await writeFile(`${out}/img/${file}`, Buffer.from(await r.arrayBuffer()));
   credits.push({ file, ...u });
-  if (credits.length % 100 === 0) await save();
+  if (credits.length % 50 === 0) await save();
   await sleep(1500);
 }
 await save();
