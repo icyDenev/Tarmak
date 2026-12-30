@@ -13,6 +13,8 @@ const SYNAGOGUE = { ...BATHS, wall: '#efe9de', roof: '#45494c' } as const;
 const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
 const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
 const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
+const SEVEN = { ...BRICK, columns: ['sevenArch', 'sevenBlank'], ground: ['sevenArch', 'sevenBlank'], roof: LEAD } as const;
+const SEVEN_ROW = { style: 'church', wall: '#e4dccd', columns: ['churchRow'], ground: ['churchRow'], shops: false, storeys: 1, roof: LEAD } as const;
 const PARLIAMENT = { style: 'old', wall: '#fffdf6', columns: ['oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
 const ACADEMY = { style: 'old', wall: '#f8e2ac', columns: ['oldArchWhite'], balcony: null, shops: false, roof: '#8a4a3a' } as const;
@@ -87,10 +89,20 @@ export const SOFIA_PIECES: readonly Piece[] = [
   { of: [448, 27, 14.2], ...ACADEMY, top: 21, rise: 5, storeys: 3, roof: '#46484c' },
   { of: [464, -42, 14.2], ...ACADEMY, top: 21, rise: 5, storeys: 3, roof: '#46484c' },
   { of: [461, -8, 10.9], ...ACADEMY, top: 18.6, storeys: 3, flat: true },
-  // Holy Seven church: round, with bands of brick.
-  { of: [91, 505, 10.9], storeys: 1, ...BATHS, top: 21, rise: 8, roof: LEAD },
-  { of: [91, 505, 17.5], storeys: 1, ...BATHS, top: 10.5, flat: true, roof: LEAD },
-  { of: [78, 491, 18], storeys: 2, ...BATHS, top: 21, rise: 3, roof: LEAD },
+  // Holy Seven church: brown brick with a wide low dome, a turret on each corner and a tall belfry over the door.
+  { of: [91, 505, 10.9], gone: true, ...SEVEN },
+  { of: [91, 505, 17.5], ...SEVEN, storeys: 1, top: 11.6, add: [
+    domed(91.3, 505.4, 17.6, 11.4, 15.6, 5, SEVEN_ROW),
+    domed(90.4, 518.5, 4.8, 11.4, 17.6, 1.9, SEVEN_ROW),
+    domed(78.2, 504.5, 4.8, 11.4, 17.6, 1.9, SEVEN_ROW),
+    domed(104.4, 506.3, 4.8, 11.4, 17.6, 1.9, SEVEN_ROW),
+    domed(92.2, 492.3, 4.8, 11.4, 17.6, 1.9, SEVEN_ROW),
+    { at: [80.8, 493.3], size: [17.5, 7.6], turn: -41, from: 0, to: 7.2, storeys: 1, ...SEVEN },
+    domed(75.6, 497.4, 6.4, 7, 10.6, 2.4, SEVEN_ROW),
+    domed(85.5, 488.7, 6.4, 7, 10.6, 2.4, SEVEN_ROW),
+    domed(99.7, 515.1, 11, 0, 8.6, 3.2, { ...SEVEN_ROW, storeys: 1, ground: ['sevenBlank'] }),
+  ] },
+  { of: [78, 491, 18], ...SEVEN, storeys: 2, columns: ['sevenBlank'], ground: ['sevenBlank'], top: 14.4, add: [domed(78.4, 491, 6.6, 14.2, 19.4, 2.8, SEVEN_ROW)] },
   // The towers over the crossing of St Sofia, and the small parts of the rotunda.
   { of: [411, -222, 14.2], storeys: 1, ...BRICK, top: 14.5 },
   { of: [411, -222, 17.5], storeys: 1, ...BRICK, top: 17 },

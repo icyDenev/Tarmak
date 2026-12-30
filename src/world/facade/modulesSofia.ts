@@ -1,6 +1,6 @@
 import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
 
-export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
+export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade' | 'terrace' | 'sevenArch' | 'sevenBlank';
 
 const OWN = 0.5, GLASS = 1;
 /** Outline of an opening with a round top: middle, half width, foot and springing line. */
@@ -18,6 +18,12 @@ const bands = (p: ModulePainter) => {
   }
 };
 
+/** Courses of brown brick between courses of grey-brown stone. */
+const courses = (p: ModulePainter) => {
+  p.bricks(0, 0, BAY, FLOOR, [158, 116, 92]);
+  for (let y = 0.3; y < FLOOR; y += 0.66) p.rect(0, y, BAY, 0.24, '#a3988a', { z: 0.02, k: OWN });
+};
+
 /** Walls that only Sofia has: Byzantine churches and baths, red brick, and the stone fronts of the 1950s. */
 export const SOFIA_MODULES: ModuleSpec[] = [
   { name: 'churchTwin', cities: ['sofia'], draw: (p) => { // three tall lights under one great arch
@@ -29,6 +35,25 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     for (const x of [1.23, 1.97]) p.rect(x - 0.06, 0.4, 0.12, 1.6, '#f3efe4', { z: 0.08 });
     p.rect(0, 3.16, BAY, 0.14, '#f6f2e8', { z: 0.14 });
     p.shade(0, 3.0, BAY, 0.16, -0.3, 0);
+  } },
+  { name: 'sevenArch', cities: ['sofia'], draw: (p) => { // a round window under a white hood
+    courses(p);
+    p.poly(arch(1.6, 1, 0.9, 1.95), '#ddd7ca', { z: 0.1, k: OWN });
+    p.poly(arch(1.6, 0.66, 0.6, 1.9), '#94806c', { z: 0.02, k: OWN });
+    p.poly(arch(1.6, 0.52, 0.6, 1.9), '#1b2329', { z: -0.14, r: 0.1, k: GLASS });
+  } },
+  { name: 'sevenBlank', cities: ['sofia'], draw: courses },
+  { name: 'terrace', cities: ['sofia'], draw: (p) => { // glazed café pavilion: black frame, warm light, tables inside
+    p.rect(0, 0, BAY, FLOOR, '#1d1e20', { r: 0.5, k: OWN });
+    for (const x of [0.06, 1.63]) {
+      p.rect(x, 0.72, 1.51, 2.02, '#57402c', { z: -0.06, r: 0.25, k: OWN });
+      p.rect(x, 0.72, 1.51, 0.62, '#33271d', { z: -0.06, r: 0.25, k: OWN });
+      p.rect(x + 0.2, 1.2, 0.5, 0.06, '#8a6a48', { z: -0.06, k: OWN });
+      for (const c of [0.08, 0.62, 1.1]) p.rect(x + c, 0.86, 0.2, 0.62, '#1f1915', { z: -0.06, k: OWN });
+      p.rect(x + 0.42, 2.3, 0.14, 0.16, '#ffd796', { z: -0.06, k: OWN });
+      p.rect(x + 1.06, 2.3, 0.14, 0.16, '#ffd796', { z: -0.06, k: OWN });
+    }
+    p.rect(0, 2.82, BAY, 0.3, '#2b2c2e', { z: 0.1, k: OWN });
   } },
   { name: 'churchRow', cities: ['sofia'], draw: (p) => { // one round window to a bay, its arch resting on small columns
     p.wall('#fdfaf2', 0.86);

@@ -74,7 +74,7 @@ export function prepareSofia(map: Pick<CityMap, 'buildings' | 'details' | 'roads
     const [x, z] = middle(b.rings[0]);
     if (b.portrait || b.base > 0 || b.height > 4.6 || !onVitosha(map, x, z)) continue;
     b.height = 3.1;
-    b.portrait = { at: [x, z], style: 'glass', wall: '#ffffff', flat: true, shops: false };
+    b.portrait = { at: [x, z], style: 'glass', wall: '#ffffff', columns: ['terrace'], ground: ['terrace'], flat: true, roof: '#3a3b3d', shops: false };
   }
   if (gone.size) map.buildings = map.buildings.filter((b) => !gone.has(b));
   map.buildings.push(...more);
@@ -322,6 +322,36 @@ function churches(out: Places, world: CollisionWorld) {
   const west = stand(out, -440.5, -246.9, -0.994, -0.11);
   west(box(3, 4, 0.12, 0, 2, 0.2), '#54341f');
   for (const [x, z, h, s] of [[-416, -245, 27.2, 1.4], [-436.5, -247, 20.2, 1]]) cross(stand(out, x, z, 1, 0, 26.1), 0, h, 0, s);
+  // Holy Seven: a great round gable with a domed porch on both sides, a round gable over the door below the belfry.
+  for (const [k, side] of [[1, [0.754, -0.656]], [-1, [-0.754, 0.656]]] as [number, Spot][]) {
+    const wall = stand(out, 91.3 + k * 0.754 * 12.7, 505.4 - k * 0.656 * 12.7, ...side);
+    const half = (r: number, len: number, z: number) => new THREE.CylinderGeometry(r, r, len, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 8.4, z);
+    wall(box(10.4, 8.4, 0.5, 0, 4.2, 0.1), '#8d6f58');
+    wall(half(5.2, 7, -3.2), '#8d6f58');
+    for (const r of [4.9, 3.8]) wall(new THREE.TorusGeometry(r, 0.34, 6, 22, Math.PI).translate(0, 8.4, 0.4), '#d9d3c6');
+    for (const s of [-1, 1]) wall(cyl(0.34, 0.3, 4, s * 4.4, 4.4, 0.55, 10), '#d9d3c6');
+    for (const s of [-1.3, 0, 1.3]) wall(box(0.9, s ? 3.4 : 4.6, 0.12, s, s ? 8 : 8.6, 0.4), DARK, GILT);
+    wall(arches(5, 4.8, 0.5, 3, [[0, 3, 4]]), '#cfc8ba');
+    for (const s of [-1, 1]) wall(arches(3, 4.8, 0.5, 0, [[0, 1.8, 3.6]]).rotateY((Math.PI / 2) * s).translate(s * 2.3, 0, 1.6), '#cfc8ba');
+    wall(new THREE.SphereGeometry(2.3, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 0.8).translate(0, 4.8, 1.5), '#858b8c');
+  }
+  const belfry = stand(out, 78.4 - 0.656 * 3.3, 491 - 0.754 * 3.3, -0.656, -0.754);
+  belfry(arches(4.6, 4.6, 0.7, 0.4, [[0, 2.4, 3.7]]), '#cfc8ba');
+  belfry(box(2.4, 3.6, 0.12, 0, 1.8, 0.1), '#3a2a1f');
+  belfry(new THREE.TorusGeometry(2.2, 0.32, 6, 20, Math.PI).translate(0, 9.6, 0.1), '#d9d3c6');
+  for (const s of [-0.9, 0, 0.9]) belfry(box(0.6, s ? 2.6 : 3.4, 0.12, s, s ? 8.7 : 9, 0.1), DARK, GILT);
+  for (const [x, z, h, s] of [[78.4, 491, 22, 1.2], [91.3, 505.4, 20.4, 1.1]]) cross(stand(out, x, z, 1, 0), 0, h, 0, s);
+  // Open arches of the belfry and the corner turrets, too narrow for a window of the usual walls.
+  for (const [k, o, r, y, h] of [[-9.3, -9.3, 2.34, 13, 2.9], [9.3, -9.3, 2.34, 13, 2.9], [-9.3, 9.3, 2.34, 13, 2.9], [9.3, 9.3, 2.34, 13, 2.9], [0, 19.3, 3.22, 15, 3.1]]) {
+    const ring = stand(out, 91.3 + 0.754 * k - 0.656 * o, 505.4 - 0.656 * k - 0.754 * o, -0.656, -0.754);
+    for (let i = 0; i < 8; i++) {
+      const turn = (i / 8) * Math.PI * 2, w = r * 0.42;
+      ring(box(w, h - w / 2, 0.16, 0, y + (h - w / 2) / 2, r).rotateY(turn), DARK, 0.1);
+      ring(new THREE.CylinderGeometry(w / 2, w / 2, 0.16, 12).rotateX(Math.PI / 2).translate(0, y + h - w / 2, r).rotateY(turn), DARK, 0.1);
+      ring(new THREE.TorusGeometry(w / 2 + 0.16, 0.13, 5, 12, Math.PI).translate(0, y + h - w / 2, r + 0.06).rotateY(turn), '#e4dfd3');
+      ring(cyl(0.15, 0.13, h - w / 2, 0, y, r + 0.06, 7).rotateY(turn + Math.PI / 8), '#e4dfd3');
+    }
+  }
   // Mosque: three small domes over the porch.
   const south = stand(out, -335.5, -556, -0.95, 0.2, 13.9);
   for (const x of [-9, -3, 3, 9]) south(cyl(0.24, 0.2, 4.4, x, 0, 3.4, 10), PALE);
