@@ -16,9 +16,12 @@ import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
 import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
+import { buildNyc, clearNyc } from './nyc/places';
+import { buildScreens, coversPoint } from './nyc/screens';
+import { buildSteam, meshBin, NYC_PROPS, placeStreet, type StreetProp } from './nyc/street';
 import { separateOverlaps } from './overlaps';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
-import { signMaterial, type Board, type SignAtlas } from './shops';
+import { signMaterial, type Board, SignAtlas } from './shops';
 import { groundAt, useTerrain } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
@@ -70,6 +73,12 @@ export function signalState(node: number, group: number, time: number): 0 | 1 | 
 /** Approaches that point roughly the same way share a green light. */
 export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number) => (Math.abs(dx * axisX + dz * axisZ) > 0.707 ? 0 : 1);
 
+interface SignField {
+  f: InstanceField;
+  attrs: THREE.InstancedBufferAttribute[];
+  looks: number[][][];
+}
+
 /** Everything that stands still in a district. */
 export class City {
   readonly group = new THREE.Group();
@@ -112,6 +121,7 @@ export class City {
     clearPlaces(map, config.id);
     applyPortraits(map, PORTRAITS[config.id] ?? []);
     lowerBeachBars(map, config.id);
+    if (config.id === 'nyc') clearNyc(map);
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
@@ -120,6 +130,13 @@ export class City {
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.world.tag = 0;
     const places = buildPlaces(config.id, map, this.world);
+    const nyc = config.id === 'nyc' ? buildNyc(map) : null;
+    if (nyc) {
+      places.parts.push(...nyc.parts);
+      for (const solid of nyc.solids) solid(this.world);
+      // Balconies and fire escapes make way for the screens.
+      for (const list of Object.values(built.fixtures)) list.splice(0, list.length, ...list.filter((f) => !nyc.screens.some((s) => coversPoint(s, f.x, f.y, f.z))));
+    }
     this.group.add(this.ground, ...built.meshes);
     this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
 
@@ -155,7 +172,7 @@ export class City {
     field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true, 'tree');
     if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false, 'tree');
     field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false, 'bollard');
-    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false, 'bin');
+    field(nyc ? meshBin() : smallProps.bin(), propMat, street.bins, 110, 70, false, false, 'bin');
     field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false, config.american ? 'hydrant' : 'bench');
     field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
     field(smallProps.railing(), propMat, shore, 260, 420, false, false);
@@ -172,6 +189,19 @@ export class City {
     for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
       const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
       field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
+    }
+    if (nyc) {
+      const kerb = placeStreet(map, this.world, street.signals, this.signalInfo.map((i) => i.node));
+      kerb.props.flag.push(...nyc.flags);
+      for (const [kind, p] of Object.entries(NYC_PROPS) as [StreetProp, (typeof NYC_PROPS)[StreetProp]][]) field(p.model(), propMat, kerb.props[kind], p.reach * k, Math.round(p.cap * k), p.shadow, false, p.breaks);
+      const screens = buildScreens(nyc.screens), steam = buildSteam(kerb.props.steam);
+      steam.mesh.layers.set(NO_REFLECT);
+      this.group.add(screens.mesh, steam.mesh);
+      this.disposables.push(...screens.disposables, ...steam.disposables);
+      const boards = [...nyc.boards, ...kerb.names], atlas = new SignAtlas(boards.map((b) => b.shop.name));
+      // Large letters are read from far away, and name signs only from nearby.
+      this.addSigns(boards.filter((b) => b.height >= 1.5), atlas, 900, 60);
+      this.addSigns(boards.filter((b) => b.height < 1.5), atlas, 150, 160);
     }
     for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
       if (!geometry) continue;
@@ -193,7 +223,7 @@ export class City {
     this.disposables.push(this.coneMesh, this.coneMesh.geometry, this.coneMesh.material as THREE.Material);
 
     const old = cityUniforms.uLampMap.value;
-    cityUniforms.uLampMap.value = this.bakeLampMap(street.lamps);
+    cityUniforms.uLampMap.value = this.bakeLampMap(street.lamps, nyc?.glows);
     cityUniforms.uMapHalf.value = map.half;
     old?.dispose();
   }
@@ -424,7 +454,7 @@ export class City {
     return { conifers, statues, fountains, lamps, trees, parkTrees, signals, bollards, bins, extras, barriers };
   }
 
-  private addSigns(boards: Board[], atlas: SignAtlas) {
+  private addSigns(boards: Board[], atlas: SignAtlas, radius = 260, cap = 320) {
     if (!boards.length) return;
     const geo = new THREE.BoxGeometry(1, 1, 0.14);
     geo.translate(0, 0, 0.07);
@@ -432,21 +462,22 @@ export class City {
     const color = new THREE.Color();
     const looks = boards.map((b) => [atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()]);
     const mat = signMaterial(atlas);
-    const f = new InstanceField(geo, mat, items, 260 * this.q.propScale, 320);
+    const f = new InstanceField(geo, mat, items, radius * this.q.propScale, cap);
     const attrs = ['iRect', 'iBack', 'iInk'].map((name, i) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count * (i ? 3 : 4)), i ? 3 : 4);
       geo.setAttribute(name, a);
       return a;
     });
-    this.signField = { f, attrs, looks };
-    f.onList = () => this.showLooks();
+    const signs: SignField = { f, attrs, looks };
+    this.signFields.push(signs);
+    f.onList = () => this.showLooks(signs);
     this.group.add(f.mesh);
     this.disposables.push(atlas.texture, geo, mat, f.mesh);
   }
-  private signField: { f: InstanceField; attrs: THREE.InstancedBufferAttribute[]; looks: number[][][] } | null = null;
+  private signFields: SignField[] = [];
 
   /** Top-down map of the district: street-lamp light in red, darkening beside walls in green, water in blue. */
-  private bakeLampMap(lamps: Placement[]): THREE.Texture {
+  private bakeLampMap(lamps: Placement[], glows: Placement[] = []): THREE.Texture {
     const n = this.q.lampMap;
     const k = n / (this.map.half * 2);
     const c = document.createElement('canvas');
@@ -497,6 +528,10 @@ export class City {
       const z = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
       g.drawImage(spot, x - R, z - R, R * 2, R * 2);
     }
+    // Lit screens throw a wider and weaker light than a lamp.
+    g.globalAlpha = 0.36;
+    for (const l of glows) g.drawImage(spot, (l.x + this.map.half) * k - R * 1.5, (l.z + this.map.half) * k - R * 1.5, R * 3, R * 3);
+    g.globalAlpha = 1;
     this.lampCanvas = c;
     this.lampSpot = spot;
     const t = new THREE.CanvasTexture(c);
@@ -533,30 +568,32 @@ export class City {
   /** Let whatever was hit fall, and switch off the lamps among it. */
   breakThings(dt: number): Snapped[] {
     const hit = this.breakables.collect();
-    for (const s of hit) if (s.kind === 'lamp') this.douse(s.item);
+    for (const s of hit) {
+      if (s.kind === 'lamp') this.douse(s.item);
+      // The street names come down with their pole.
+      if (s.kind === 'signal' && s.broken) this.dropSigns(s.item.x, s.item.z, 0, 0, 99, 0.6);
+    }
     if (hit.length) this.showStates();
     this.breakables.update(dt);
     return hit;
   }
 
   /** Shake down the shop signs above a wall that was hit at `x`, `z`. */
-  dropSigns(x: number, z: number, nx: number, nz: number, strength: number) {
-    const f = this.signField?.f;
-    if (!f || strength < 8) return;
-    for (const i of f.near) {
+  dropSigns(x: number, z: number, nx: number, nz: number, strength: number, room = 1.5) {
+    if (strength < 8) return;
+    for (const signs of this.signFields) for (const i of signs.f.near) {
+      const { f, looks } = signs;
       const it = f.items[i];
-      if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + 1.5) continue;
+      if (it.pose || Math.hypot(it.x - x, it.z - z) > it.sx / 2 + room || it.y > groundAt(it.x, it.z) + 9) continue;
       this.breakables.drop(f, i, new THREE.Vector3(it.sx / 2, it.sy / 2, it.sx * 0.07), new THREE.Vector3(0, 0, 0.07), new THREE.Vector3(nx * 1.6, 0, nz * 1.6));
       // A negative height keeps the lettering and cuts the light.
-      const looks = this.signField!.looks;
       const [u, v, w, h] = looks[i][0];
       looks[i] = [[u, v, w, -h], looks[i][1], looks[i][2]];
-      this.showLooks();
+      this.showLooks(signs);
     }
   }
 
-  private showLooks() {
-    const { f, attrs, looks } = this.signField!;
+  private showLooks({ f, attrs, looks }: SignField) {
     attrs.forEach((a, n) => {
       f.live.forEach((i, k) => a.set(looks[i][n], k * a.itemSize));
       a.needsUpdate = true;
@@ -592,7 +629,7 @@ export class City {
     leafTime.uTimeV.value = time;
     this.time = time;
     for (const f of this.fields) f.update(cam.x, cam.z);
-    this.signField?.f.update(cam.x, cam.z);
+    for (const s of this.signFields) s.f.update(cam.x, cam.z);
     this.showSignals();
     const night = cityUniforms.uNight.value;
     if (night !== this.lastNight || Math.hypot(cam.x - this.coneAt.x, cam.z - this.coneAt.y) > CONE_STEP) this.placeCones(cam, night);
@@ -602,7 +639,7 @@ export class City {
   /** Draw only the props that can be seen. */
   cull(view: View) {
     for (const f of this.fields) f.cull(view);
-    this.signField?.f.cull(view);
+    for (const s of this.signFields) s.f.cull(view);
   }
 
   private time = 0;

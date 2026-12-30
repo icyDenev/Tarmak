@@ -507,7 +507,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
   }
   capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
-  if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
+  if (area > 160 && b.base < 40 && b.height - b.base > 3 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
 }
 
 /** The ring without corners closer than d to the one before. */
