@@ -96,7 +96,15 @@ export function setCone(mesh: THREE.InstancedMesh, i: number, from: THREE.Vector
   a[i * 3 + 2] = color.b * power;
 }
 
+/** Something see-through that fills space, drawn at the same reduced resolution: colour, and cover in the alpha channel. */
+export interface Fog {
+  readonly active: boolean;
+  draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget): void;
+}
+
 export class VolumetricPass extends Pass {
+  /** Drawn behind the light cones, over everything else. */
+  fog: Fog | null = null;
   readonly lights = new THREE.Scene();
   shaftColor = new THREE.Color();
   shafts = true;
@@ -107,6 +115,8 @@ export class VolumetricPass extends Pass {
   private quad: THREE.Mesh;
   private shaftMat: THREE.ShaderMaterial;
   private addMat: THREE.ShaderMaterial;
+  private fogTarget: THREE.WebGLRenderTarget;
+  private fogMat: THREE.ShaderMaterial;
   private sun = new THREE.Vector3();
   private w = 1;
   private h = 1;
@@ -147,6 +157,36 @@ export class VolumetricPass extends Pass {
       vertexShader,
       fragmentShader: 'varying vec2 vUv; uniform sampler2D uMap; void main() { gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0); }',
     });
+    // Tiny until there is any fog.
+    this.fogTarget = new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false });
+    this.fogMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { ...volumeUniforms, uMap: { value: this.target.texture }, uFog: { value: this.fogTarget.texture } },
+      vertexShader,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        uniform sampler2D uMap, uFog;
+        ${DEPTH_GLSL}
+        void main() {
+          // Fog behind an edge must not bleed onto what stands in front of it, so of the big pixels around
+          // this one, those at another distance count for little.
+          float own = sceneDistance(vUv);
+          vec2 at = vUv / uTexel - 0.5, f = fract(at);
+          vec2 first = (floor(at) + 0.5) * uTexel;
+          vec4 fog = vec4(0.0);
+          float sum = 0.0;
+          for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+            vec2 o = vec2(float(x), float(y)), uv = first + o * uTexel;
+            vec2 d = max(1.0 - abs(o - f) * 0.5, 0.0);
+            float w = d.x * d.y / (0.02 + abs(sceneDistance(uv) - own) / max(own, 0.5)) + 1e-5;
+            fog += texture2D(uFog, uv) * w;
+            sum += w;
+          }
+          fog /= sum;
+          gl_FragColor = vec4(fog.rgb + texture2D(uMap, vUv).rgb, fog.a);
+        }`,
+    });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.addMat);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -167,13 +207,15 @@ export class VolumetricPass extends Pass {
     this.setSize(this.w, this.h);
   }
 
-  /** Build the shader of the sun's rays before the sun first comes into view. */
+  /** Build the shaders of the sun's rays and the fog before either first comes into view. */
   prepare(renderer: THREE.WebGLRenderer) {
-    if (!this.shafts) return;
     const old = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
-    this.quad.material = this.shaftMat;
-    renderer.compile(this.quadScene, this.quadCam);
+    for (const m of [this.shafts && this.shaftMat, this.fog && this.fogMat]) {
+      if (!m) continue;
+      this.quad.material = m;
+      renderer.compile(this.quadScene, this.quadCam);
+    }
     this.quad.material = this.addMat;
     renderer.setRenderTarget(old);
   }
@@ -196,13 +238,19 @@ export class VolumetricPass extends Pass {
         renderer.render(this.quadScene, this.quadCam);
       }
     }
-    this.quad.material = this.addMat;
+    const { fog } = this;
+    if (fog?.active) {
+      if (this.fogTarget.width !== this.target.width || this.fogTarget.height !== this.target.height) this.fogTarget.setSize(this.target.width, this.target.height);
+      fog.draw(renderer, cam, this.fogTarget);
+    }
+    this.quad.material = fog?.active ? this.fogMat : this.addMat;
     renderer.setRenderTarget(inputBuffer);
     renderer.render(this.quadScene, this.quadCam);
   }
 
   override dispose() {
     this.target.dispose();
+    this.fogTarget.dispose();
     super.dispose();
   }
 }

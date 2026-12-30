@@ -10,6 +10,7 @@ import { Breaches } from './engine/breach';
 import { WallScars } from './engine/scars';
 import { Scrap, type ScrapKind } from './engine/scrap';
 import { Smoke } from './engine/smoke';
+import { TyreSmoke, type Solid } from './engine/tyreSmoke';
 import { Spray, WaterSheets } from './engine/spray';
 import { Ripples, TraceField, TraceLog, traceUniforms } from './engine/traces';
 import { makeSnowfall, overcastGrade, withWeather } from './engine/weather';
@@ -24,6 +25,7 @@ import { getCarModel, getStreetModels, PARTS } from './vehicles/carFormat';
 import { Fleet, randomModel } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
+import { SmokingTyres } from './vehicles/tyreHeat';
 import { Weathering } from './vehicles/weathering';
 import type { Snapped } from './world/breakables';
 import { WheelWork } from './vehicles/wheelwork';
@@ -68,6 +70,10 @@ export class Game {
   private breaches!: Breaches;
   private scrap!: Scrap;
   private smoke = new Smoke();
+  /** Null where the graphics chip cannot draw to the kind of picture it needs. */
+  private tyreSmoke: TyreSmoke | null = null;
+  private tyres = new SmokingTyres();
+  private policeTyres = new WeakMap<object, SmokingTyres>();
   private leaves = new Leaves(floorAt);
   private spray!: Spray;
   private sheets = new WaterSheets();
@@ -170,6 +176,7 @@ export class Game {
     g.render(1 / 60);
     progress(0.94, 'Warming up the engine');
     await nextFrame();
+    g.useSmoke(quality);
     g.city.breakables.prepare();
     g.scrap.prepare();
     for (const t of [...g.traces, g.ripples, pipeline.volumetrics]) t?.prepare(pipeline.renderer);
@@ -205,6 +212,20 @@ export class Game {
     this.shadowSize = QUALITY[id].shadow;
     traceUniforms.uTraceFine.value.y = QUALITY[id].relief;
     this.setTime(this.time);
+    this.useSmoke(id);
+  }
+
+  private useSmoke(id: QualityId) {
+    const { renderer, camera, volumetrics, hdr } = this.pipeline;
+    this.tyreSmoke?.dispose();
+    this.tyreSmoke = volumetrics.fog = hdr ? new TyreSmoke(QUALITY[id].smoke) : null;
+    this.tyreSmoke?.prepare(renderer, this.session.player, this.sun, camera.position);
+  }
+
+  /** Called with the frame rate every two seconds: smoke takes smaller steps on phones that fall behind while there is some. */
+  easeSmoke(fps: number) {
+    const s = this.tyreSmoke;
+    if (s?.active && fps < 42) s.thrift = Math.min(2, s.thrift + 1);
   }
 
   /** `dt` is game time (slowed when busted); `real` is wall-clock time. */
@@ -259,7 +280,8 @@ export class Game {
     const dry = this.work.surface === 'paved' ? (1 - 0.7 * cityUniforms.uWet.value) * (1 - cityUniforms.uSnow.value) : 0;
     this.marks.update(v, track, rear, dry);
     const h = this.pipeline.renderer.domElement.height;
-    this.particles.update(dt, v, track, rear + 0.2, dry, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
+    this.smokeTyres(dt, dry);
+    this.particles.update(dt, v, track, rear + 0.2, this.tyreSmoke ? 0 : dry, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
 
     // The sun follows the car and the view; snapping to texels keeps shadow edges still.
     const range = SHADOW_RANGE;
@@ -280,6 +302,35 @@ export class Game {
       sc.far = 800;
       sc.updateProjectionMatrix();
     }
+  }
+
+  /** Warm the tyres that slide, the player's and those of the closest police cars. */
+  private smokeTyres(dt: number, dry: number) {
+    if (!this.tyreSmoke) return;
+    this.sinceSmoke += dt;
+    const { player: v, police, damage } = this.session;
+    const upright = !v.free || this.d.set(0, 1, 0).applyQuaternion(v.free.quaternion).y > 0.6;
+    this.tyres.update(dt, v, this.car.body.wheelbase / 2, dry, (i) => upright && !damage.wheels[i].gone);
+    this.plumes = [...this.tyres.plumes];
+    for (const u of police.units) {
+      if (Math.hypot(u.car.x - v.x, u.car.z - v.z) > 22) continue;
+      let t = this.policeTyres.get(u);
+      if (!t) this.policeTyres.set(u, (t = new SmokingTyres()));
+      t.update(dt, u.car, u.car.hl * 0.6, dry, () => true);
+      this.plumes.push(...t.plumes);
+    }
+  }
+  private plumes: SmokingTyres['plumes'] = [];
+  /** Game time that the smoke has yet to live through. */
+  private sinceSmoke = 0;
+
+  /** Move the smoke on the graphics chip: the closest cars push it about. */
+  private drawSmoke() {
+    const { player: v, traffic, police } = this.session;
+    const near = (o: Solid) => Math.abs(o.x - v.x) + Math.abs(o.z - v.z);
+    const others = [...traffic.cars, ...police.units.map((u) => u.car)].filter((o) => near(o) < 16).sort((a, b) => near(a) - near(b));
+    this.tyreSmoke?.update(this.pipeline.renderer, this.sinceSmoke, this.plumes, [v, ...others], this.car.body.wheelbase / 2, this.sun, this.pipeline.camera.position);
+    this.sinceSmoke = 0;
   }
 
   /** Let the wheels work the ground, and what they throw up settle on the car. */
@@ -513,6 +564,7 @@ export class Game {
 
   render(dt: number) {
     this.drawTraces(dt);
+    this.drawSmoke();
     const cam = this.pipeline.camera.position;
     const { reflection } = this.pipeline;
     const v = this.session.player;
@@ -543,6 +595,8 @@ export class Game {
     this.breaches.dispose();
     this.scrap.dispose();
     this.smoke.dispose();
+    this.tyreSmoke?.dispose();
+    this.pipeline.volumetrics.fog = null;
     this.leaves.dispose();
     this.spray.dispose();
     this.sheets.dispose();
