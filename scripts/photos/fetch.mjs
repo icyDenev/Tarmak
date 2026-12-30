@@ -1,6 +1,6 @@
 // Temporary: finds openly licensed photos of Ocean Drive and Brickell on Wikimedia Commons and saves small copies, with their credits, for study.
 import { execSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const UA = { 'user-agent': 'street-photo-survey/1.0 (one-off, low volume)' };
 const API = 'https://commons.wikimedia.org/w/api.php?format=json&formatversion=2&action=query&';
 const out = process.argv[2], LIMIT = 300;
@@ -18,7 +18,15 @@ async function get(url) {
   }
   return null;
 }
-const query = async (q) => (await (await get(API + q))?.json()) ?? {};
+async function query(q) {
+  for (let i = 0; i < 5; i++) {
+    const d = (await (await get(API + q))?.json()) ?? {};
+    if (d.query || d.batchcomplete) return d;
+    console.log('answer without results', JSON.stringify(d).slice(0, 200));
+    await sleep(20000 * (i + 1));
+  }
+  return {};
+}
 /** What to look for, and how many photos each may take. */
 const TOPICS = [
   ['ocean-drive', 26, 'Ocean Drive Miami Beach'], ['ocean-night', 14, 'Ocean Drive Miami Beach night neon'], ['deco', 24, 'Art Deco Historic District Miami Beach hotel'],
@@ -33,8 +41,10 @@ const TOPICS = [
 ];
 const BAD = /\bmap\b|postcard|portrait|logo|diagram|\bplan\b|interior|lobby|concert|parade|protest|police|bird|iguana|fish|aircraft|wedding|festival|1[89]\d\d|carlyle group/i;
 const NEAR = /miami|brickell|south beach|ocean drive|lummus|espa/i;
-const usable = [], taken = new Set();
+const credits = JSON.parse(await readFile(`${out}/credits.json`, 'utf8').catch(() => '[]'));
+const usable = [], taken = new Set(credits.map((c) => c.title)), done = new Set(credits.map((c) => c.topic));
 for (const [topic, quota, words] of TOPICS) {
+  if (done.has(topic)) continue;
   const d = await query(`generator=search&gsrnamespace=6&gsrlimit=50&gsrsearch=${encodeURIComponent(`${words} filetype:bitmap`)}&prop=imageinfo|coordinates&colimit=max&iiprop=url|size|mime|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal`);
   let n = 0;
   for (const p of (d.query?.pages ?? []).sort((a, b) => a.index - b.index)) {
@@ -47,15 +57,15 @@ for (const [topic, quota, words] of TOPICS) {
     usable.push({ topic, url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
   }
   console.log(topic, d.query?.pages?.length, n);
-  await sleep(2000);
+  await sleep(5000);
 }
 console.log('usable', usable.length);
 async function save() {
   await writeFile(`${out}/credits.json`, JSON.stringify(credits, null, 1));
   execSync('bash scripts/photos/commit.sh', { stdio: 'inherit' });
 }
-const credits = [], t0 = Date.now();
-for (const { url, ...u } of usable.slice(0, LIMIT)) {
+const t0 = Date.now();
+for (const { url, ...u } of usable.slice(0, LIMIT - credits.length)) {
   if (Date.now() - t0 > 60 * 60000) break;
   const r = await get(url);
   if (!r) continue;
