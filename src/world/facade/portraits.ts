@@ -193,7 +193,7 @@ export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]
     if (p.height) b.height = p.height;
     for (const m of p.add ?? []) {
       const [roof, rise] = m.cap ?? [undefined, 0];
-      parts.push({ rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } });
+      parts.push({ rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined }, guest: b.guest });
     }
   }
   map.buildings.push(...parts);

@@ -2,7 +2,8 @@ import type { CityId } from '../config';
 import type { Trade } from './facade/goods';
 import type { Portrait } from './facade/portraits';
 import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
-import { RoadGraph, type Road, type RoadKind } from './roadGraph';
+import { type GraphEdge, type GraphNode, RoadGraph, type Road, type RoadKind } from './roadGraph';
+import { openRegion, type Region } from './region';
 
 /** Rings are flat x, z arrays without a repeated end point. */
 export interface Area {
@@ -27,6 +28,8 @@ export interface Building extends Area {
   color?: string;
   /** What photos show of it; see facade/portraits.ts. */
   portrait?: Portrait;
+  /** Stands in the next tile and is drawn with that; here it is only in the way. */
+  guest?: boolean;
 }
 export interface Path {
   pts: number[];
@@ -62,7 +65,38 @@ export interface Details {
   pools: Pool[];
   shops: Shop[];
 }
+/** Left, top, right and bottom edge in metres. */
+export type Bounds = readonly [x0: number, z0: number, x1: number, z1: number];
+export const inBounds = (b: Bounds, x: number, z: number, margin = 0) => x > b[0] + margin && x < b[2] - margin && z > b[1] + margin && z < b[3] - margin;
+
+/** Open land outside the town. */
+export interface Scenery {
+  /** `kind` 1 for conifers. */
+  woods: (Area & { kind: number })[];
+  scrub: Area[];
+  /** `kind` 1 for vines. */
+  orchards: (Area & { kind: number })[];
+  /** `kind` picks the crop. */
+  fields: (Area & { kind: number })[];
+  /** Paved yards; `kind` 1 for car parks. */
+  yards: (Area & { kind: number })[];
+  masts: { x: number; z: number; kind: 'pylon' | 'water' | 'chimney' | 'light' | 'crane'; height?: number }[];
+  /** Big signs over the motorway. */
+  boards: { x: number; z: number; yaw: number; text: string; edge: number }[];
+}
+/** The part of a map that is built in one go: all of a small district, or one tile of a whole city. */
 export interface CityMap {
+  /** Where a car can get to. */
+  bounds: Bounds;
+  /** What this part covers. */
+  box: Bounds;
+  /** Streets and junctions of this part. The graph itself is that of the whole map. */
+  edges: GraphEdge[];
+  nodes: GraphNode[];
+  /** Set for a tile of a whole city. */
+  scenery?: Scenery;
+  /** Set for a whole city, which is loaded tile by tile. */
+  region?: Region;
   /** Latitude and longitude of the origin. */
   center: [number, number];
   half: number;
@@ -101,8 +135,11 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
     return out;
   };
   const rings = (coords: unknown) => (coords as Position[][]).map((r) => flat(r.slice(0, -1)));
-  const map: Omit<CityMap, 'graph' | 'terrain'> = {
-    center: [lat0, lon0], half: geo.properties.size / 2, attribution: geo.properties.attribution,
+  const half = geo.properties.size / 2;
+  const box: Bounds = [-half, -half, half, half];
+  const map: Omit<CityMap, 'graph' | 'terrain' | 'edges' | 'nodes'> = {
+    box, bounds: box,
+    center: [lat0, lon0], half, attribution: geo.properties.attribution,
     roads: [], buildings: [], water: [], parks: [], beaches: [], plazas: [], signals: [],
     details: { trees: [], conifers: [], jets: [], statues: [], paths: [], walls: [], pools: [], shops: [] },
   };
@@ -155,14 +192,22 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
         b.y = Math.max(b.y, terrain.grid.at(r[i], r[i + 1]) + 0.05, terrain.grid.at((r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2) + 0.05);
       }
   }
-  return { ...map, terrain, graph: new RoadGraph(map.roads, map.signals) };
+  const graph = new RoadGraph(map.roads, map.signals);
+  return { ...map, terrain, graph, edges: graph.edges, nodes: graph.nodes };
 }
 
 const files = import.meta.glob<string>('./cities/*.geojson', { query: '?url', import: 'default', eager: true });
 const heights = import.meta.glob<string>('./cities/*.terrain.json', { query: '?url', import: 'default', eager: true });
+const regions = import.meta.glob<string>('./cities/*.region', { query: '?url', import: 'default', eager: true });
 const cache = new Map<CityId, Promise<CityMap>>();
 
-export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files;
+export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files || `./cities/${id}.region` in regions;
+
+async function fetchBytes(url: string, id: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`The ${id} map could not be loaded (${res.status}).`);
+  return new Uint8Array(await res.arrayBuffer());
+}
 
 /** Load a bundled district. After the first visit it comes from the service worker's cache. */
 export function loadCity(id: CityId): Promise<CityMap> {
@@ -173,7 +218,8 @@ export function loadCity(id: CityId): Promise<CityMap> {
       if (!res.ok) throw new Error(`The ${id} map could not be loaded (${res.status}).`);
       return (await res.json()) as T;
     };
-    job = Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
+    const whole = regions[`./cities/${id}.region`];
+    job = whole ? fetchBytes(whole, id).then((b) => openRegion(b, new URL(whole, location.href).href)).then((r) => r.map) : Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
       .then(([geo, terrain]) => parseCity(geo, parseTerrain(terrain)));
     job.catch(() => cache.delete(id));
     cache.set(id, job);

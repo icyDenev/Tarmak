@@ -5,10 +5,12 @@ import { CAMERA_NAMES } from '../engine/cameraRig';
 import { isTouch } from '../settings';
 import { clamp } from '../util';
 import type { CarDamage } from '../vehicles/damage';
+import type { City } from '../world/city';
+import { landAt } from '../world/terrain';
 import type { CityMap } from '../world/osmLoader';
 import { ConditionView } from './conditionView';
 import { h, icon } from './dom';
-import { drawCityMap } from './mapDrawing';
+import { drawCityMap, drawing, type MapView } from './mapDrawing';
 
 export interface HudHooks {
   input: InputManager;
@@ -25,6 +27,8 @@ const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', 
 const write = (el: HTMLElement, text: string) => {
   if (el.textContent !== text) el.textContent = text;
 };
+
+const SHEET = { land: '#15181b', water: '#17456b', park: '#1d3324', building: '#22262a', casing: '#0c0e10', road: '#a9aaa3', walk: '#5d5a68', minWidth: 3 };
 
 /** In-game overlay: speed, map, street name, heat, busted bar and touch controls. */
 export class Hud {
@@ -52,9 +56,16 @@ export class Hud {
   private noteTimer = 0;
   private wheelTurn = 0;
 
-  constructor(private map2: CityMap, city: CityConfig, private o: HudHooks, wanted: boolean, damage: CarDamage, open: boolean) {
+  constructor(private map2: CityMap, private outlines: Pick<City, 'outlines' | 'outlineVersion'>, city: CityConfig, private o: HudHooks, wanted: boolean, damage: CarDamage, open: boolean) {
     this.condition = new ConditionView(damage, open, o.onCondition);
-    this.sheet = drawCityMap(map2, 1600, { land: '#15181b', water: '#17456b', park: '#1d3324', building: '#22262a', casing: '#0c0e10', road: '#a9aaa3', walk: '#5d5a68', minWidth: 3 });
+    if (map2.region) {
+      this.sheet = document.createElement('canvas');
+      this.spare = document.createElement('canvas');
+      for (const c of [this.sheet, this.spare]) c.width = c.height = 1024;
+    } else {
+      this.sheet = drawCityMap(map2, 1600, SHEET);
+      this.window = { x: 0, z: 0, half: map2.half };
+    }
     this.pips = [1, 2, 3, 4, 5].map(() => h('i'));
     this.heat = h('div.heat', { hidden: !wanted, role: 'img', ariaLabel: 'Heat level 1' }, h('span', {}, 'Heat'), h('div', {}, ...this.pips), this.clock);
     this.busted = h('div.busted', { role: 'progressbar', ariaLabel: 'Busted', 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', {}, 'BUSTED'), h('div', {}, this.bustedFill));
@@ -174,7 +185,7 @@ export class Hud {
     this.streetTimer -= dt;
     if (this.streetTimer <= 0) {
       this.streetTimer = 0.35;
-      const p = this.map2.graph.nearest(v.x, v.z, 22, (e) => !!e.road.name);
+      const p = this.map2.graph.nearest(v.x, v.z, 22, (e) => !!e.road.name && this.map2.graph.sameFloor(e, v.h, landAt(v.x, v.z)));
       const r = p && this.map2.graph.edges[p.edge].road;
       const name = r ? r.localName || r.name : '';
       if (name && name !== this.lastStreet) this.street.textContent = this.lastStreet = name;
@@ -202,11 +213,36 @@ export class Hud {
     this.drawMap(s);
   }
 
+  /** What the sheet shows, and the version of the city that it was drawn from. */
+  private window: MapView = { x: Infinity, z: Infinity, half: 640 };
+  private version = -1;
+  /** A new sheet in the making, a little of it in every frame. */
+  private spare: HTMLCanvasElement | null = null;
+  private job: { steps: Generator<void>; view: MapView; version: number } | null = null;
+  private moveSheet(x: number, z: number) {
+    const { outlines, window: w } = this;
+    const first = w.x === Infinity;
+    if (!this.job && (Math.hypot(x - w.x, z - w.z) > 180 || this.version !== outlines.outlineVersion)) {
+      const view = { x: Math.round(x), z: Math.round(z), half: 640 };
+      this.job = { view, version: outlines.outlineVersion, steps: drawing(this.map2, this.spare!, SHEET, view, outlines.outlines()) };
+    }
+    if (!this.job) return;
+    let done = false;
+    do done = !!this.job.steps.next().done;
+    while (first && !done);
+    if (!done) return;
+    [this.sheet, this.spare] = [this.spare!, this.sheet];
+    this.window = this.job.view;
+    this.version = this.job.version;
+    this.job = null;
+  }
+
   private drawMap(s: Session) {
     const g = this.map.getContext('2d')!;
     const n = this.map.width;
     const v = s.player;
-    const { half } = this.map2;
+    if (this.map2.region) this.moveSheet(v.x, v.z);
+    const { x: mx, z: mz, half } = this.window;
     // Pixels per metre: zoom out with speed.
     const z = 0.95 - clamp(v.speed / 60, 0, 1) * 0.35;
     const k = this.sheet.width / (half * 2);
@@ -217,7 +253,7 @@ export class Hud {
     // Heading is up. Screen y grows to the south, as z does.
     g.rotate(v.yaw - Math.PI);
     g.scale(z / k, z / k);
-    g.drawImage(this.sheet, -(v.x + half) * k, -(v.z + half) * k);
+    g.drawImage(this.sheet, -(v.x - mx + half) * k, -(v.z - mz + half) * k);
     const dot = (x: number, zz: number, color: string, r: number) => {
       g.fillStyle = color;
       g.beginPath();

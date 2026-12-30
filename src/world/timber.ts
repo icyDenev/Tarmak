@@ -157,6 +157,12 @@ export class BrokenTrees {
     this.tops.setMatrixAt(i, pose);
     this.tops.instanceMatrix.needsUpdate = true;
   }
+  hide(i: number) {
+    for (const im of [this.stumps, this.tops]) {
+      im.setMatrixAt(i, NOWHERE);
+      im.instanceMatrix.needsUpdate = true;
+    }
+  }
   dispose() {
     for (const im of [this.stumps, this.tops]) {
       im.geometry.dispose();
@@ -167,6 +173,7 @@ export class BrokenTrees {
 }
 const UP = new THREE.Vector3(0, 1, 0);
 const WHITE = new THREE.Color(1, 1, 1);
+const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
 const LEAVES = 340;
 /** Leaves that flutter down, settle, and are blown up again by passing cars. */

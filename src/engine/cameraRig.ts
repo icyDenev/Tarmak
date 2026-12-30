@@ -35,7 +35,7 @@ export class CameraRig {
     this.yaw = this.heading = v.yaw;
     this.look.reset();
     this.orbit = 0;
-    this.ground = groundAt(v.x, v.z);
+    this.ground = groundAt(v.x, v.z, v.h);
   }
   bump(strength: number) {
     this.shake = Math.min(1, this.shake + strength * 0.06);
@@ -47,9 +47,9 @@ export class CameraRig {
     look.update(real, speed);
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
     this.shake = damp(this.shake, 0, 5, real);
-    this.ground = damp(this.ground, groundAt(v.x, v.z), 16, dt);
+    this.ground = damp(this.ground, groundAt(v.x, v.z, v.h), 16, dt);
     const g = this.ground;
-    const hill = groundSlope(v.x, v.z);
+    const hill = groundSlope(v.x, v.z, v.h);
     const climb = hill.x * s + hill.z * c;
     const portrait = cam.aspect < 1;
     let fov: number;
@@ -102,7 +102,7 @@ export class CameraRig {
       const hood = this.mode === 1;
       const f = hood ? body.cowl.z - 0.2 : body.length / 2 + 0.12;
       const y = hood ? body.cowl.y + 0.36 : 0.62;
-      const base = groundAt(v.x, v.z) + y;
+      const base = groundAt(v.x, v.z, v.h) + y;
       cam.position.set(v.x + s * f, base + climb * f + v.heave, v.z + c * f);
       this.heading = v.yaw + look.yaw;
       // The car's own nodding tips the view ahead, and the other way behind.

@@ -208,7 +208,7 @@ async function drive() {
     return;
   }
   game.rig.mode = settings.camera;
-  hud = new Hud(game.city.map, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
+  hud = new Hud(game.city.map, game.city, cfg, { input, onPause: pause, onCamera: nextCamera, onTime: nextTime, onUnits: switchUnits, onTow: repair, onCondition: showCondition }, settings.mode === 'wanted', game.session.damage, settings.condition);
   hud.setSteering(settings.steering);
   hud.setMeter(settings.meter);
   ui.replaceChildren(hud.el);

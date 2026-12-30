@@ -3,16 +3,15 @@ import type { CityConfig } from '../config';
 import { makeRng, pick, type Rng } from '../util';
 import type { CollisionWorld } from './collision';
 import { flatArea, triangulate } from './ground';
-import { groundAt } from './terrain';
+import { landAt as groundAt } from './terrain';
 import { pointInArea, type Building, type CityMap, type Shop } from './osmLoader';
 import { TRADES } from './facade/goods';
 import { housePlan, pictureOf, shopOpen, shopSlide } from './facade/interiors';
 import { emptyFixtures, type Fixtures } from './facade/furniture';
-import { buildingMaterial, ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
+import { ROOF_FLAT, ROOF_METAL, ROOF_TILE } from './facade/material';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR, type ModuleName } from './facade/modules';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
-import type { FacadeSet } from './facade/textures';
-import { findTenants, SignAtlas, type Board } from './shops';
+import { findTenants, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
 const CHUNK = 250;
@@ -59,17 +58,44 @@ class ChunkBuilder {
       l > 0.05 ? (q[0] * n.z - q[2] * n.x) / l : q[0], l > 0.05 ? q[1] / Math.max(l, 0.3) : q[2], f, c));
     for (let i = 1; i < ids.length - 1; i++) this.idx.push(ids[0], ids[i], ids[i + 1]);
   }
-  geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('aUv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('aFac', new THREE.Float32BufferAttribute(this.fac, 4));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setIndex(this.idx);
-    g.computeBoundingSphere();
-    return g;
+  arrays(): WallArrays {
+    return { position: new Float32Array(this.pos), normal: new Float32Array(this.nor), aUv: new Float32Array(this.uv), aFac: new Float32Array(this.fac), color: new Float32Array(this.col), index: new Uint32Array(this.idx), ball: ballAround(this.pos) };
   }
+}
+
+/** The buildings of one square as plain data, so that another thread can make them. */
+export interface WallArrays {
+  position: Float32Array;
+  normal: Float32Array;
+  aUv: Float32Array;
+  aFac: Float32Array;
+  color: Float32Array;
+  index: Uint32Array;
+  /** Middle and radius of a ball around it all. */
+  ball: [number, number, number, number];
+}
+function ballAround(p: number[]): WallArrays['ball'] {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i++) {
+    const k = i % 3;
+    if (p[i] < lo[k]) lo[k] = p[i];
+    if (p[i] > hi[k]) hi[k] = p[i];
+  }
+  const [x, y, z] = lo.map((v, k) => (v + hi[k]) / 2);
+  return [x, y, z, Math.hypot(hi[0] - x, hi[1] - y, hi[2] - z)];
+}
+export function wallMesh(a: WallArrays, material: THREE.Material): THREE.Mesh {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(a.normal, 3));
+  g.setAttribute('aUv', new THREE.BufferAttribute(a.aUv, 2));
+  g.setAttribute('aFac', new THREE.BufferAttribute(a.aFac, 4));
+  g.setAttribute('color', new THREE.BufferAttribute(a.color, 3));
+  g.setIndex(new THREE.BufferAttribute(a.index, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...a.ball.slice(0, 3)), a.ball[3]);
+  const m = new THREE.Mesh(g, material);
+  m.matrixAutoUpdate = false;
+  return m;
 }
 
 /** Smallest box around a ring that is aligned with one of its edges. */
@@ -128,44 +154,39 @@ export interface RoofSpot {
   area: number;
 }
 export interface BuiltBuildings {
-  meshes: THREE.Mesh[];
-  material: THREE.Material;
+  walls: WallArrays[];
+  /** Blocks beyond the edge of a district, which throw no shadow. */
+  backdrop: WallArrays | null;
   signs: Board[];
-  atlas: SignAtlas;
   roofs: RoofSpot[];
   fixtures: Fixtures;
 }
 
-export function buildBuildings(map: CityMap, city: CityConfig, tex: FacadeSet, interiors: boolean, world: CollisionWorld): BuiltBuildings {
+/** `aspect` tells how wide the sign with a name is for its height. With `far`, only plain walls and roofs for a tile that is seen from afar. */
+export function buildBuildings(map: CityMap, city: CityConfig, world: CollisionWorld, aspect: (name: string) => number, spare: Shop[] | null = null, far = false): BuiltBuildings {
   const chunks = new Map<string, ChunkBuilder>();
   const signs: Board[] = [];
-  const tenants = findTenants(map);
-  const atlas = new SignAtlas(map.details.shops.map((s) => s.name));
+  const tenants = far ? new Map<number, Shop[]>() : findTenants(map);
   const roofs: RoofSpot[] = [];
   const chunkAt = (x: number, z: number) => {
-    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    const size = !map.scenery ? CHUNK : far ? 1e5 : 256;
+    const k = map.scenery ? `${Math.floor(clampTo(x, map.box[0], map.box[2]) / size)},${Math.floor(clampTo(z, map.box[1], map.box[3]) / size)}` : `${Math.floor(x / size)},${Math.floor(z / size)}`;
     let c = chunks.get(k);
     if (!c) chunks.set(k, (c = new ChunkBuilder()));
     return c;
   };
-  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, atlas, roofs, fixtures: emptyFixtures(), spare: spareNames(map) };
-  map.buildings.forEach((b, i) => addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, i, site, makeRng(i * 7919 + 13), tenants.get(i) ?? []));
-  const backdrop = new ChunkBuilder();
-  addBackdrop(backdrop, map, city);
-  const material = buildingMaterial(tex, interiors);
-  const meshes = [...chunks.values()].filter((c) => c.idx.length).map((c) => {
-    const m = new THREE.Mesh(c.geometry(), material);
-    m.castShadow = m.receiveShadow = true;
-    m.matrixAutoUpdate = false;
-    return m;
+  const site: Site = { map, city, world, index: new BuildingIndex(map), signs, aspect, roofs, fixtures: emptyFixtures(), spare: spare ?? spareNames(map), far };
+  // Each house looks the same whatever stands around it, and near as well as far.
+  map.buildings.forEach((b, i) => {
+    if (b.guest) return;
+    const seed = map.scenery ? Math.round(b.rings[0][0] * 10) * 31 + Math.round(b.rings[0][1] * 10) * 7919 : i * 7919 + 13;
+    addBuilding(chunkAt(b.rings[0][0], b.rings[0][1]), b, i, site, makeRng(seed), tenants.get(i) ?? []);
   });
-  if (backdrop.idx.length) {
-    const m = new THREE.Mesh(backdrop.geometry(), material);
-    m.matrixAutoUpdate = false;
-    meshes.push(m);
-  }
-  return { meshes, material, signs, atlas, roofs, fixtures: site.fixtures };
+  const backdrop = new ChunkBuilder();
+  if (!map.scenery) addBackdrop(backdrop, map, city);
+  return { walls: [...chunks.values()].filter((c) => c.idx.length).map((c) => c.arrays()), backdrop: backdrop.idx.length ? backdrop.arrays() : null, signs, roofs, fixtures: site.fixtures };
 }
+const clampTo = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi - 0.01, v));
 
 /** Everything a building needs to know about its surroundings, and where its parts are collected. */
 interface Site {
@@ -174,7 +195,8 @@ interface Site {
   world: CollisionWorld;
   index: BuildingIndex;
   signs: Board[];
-  atlas: SignAtlas;
+  aspect(name: string): number;
+  far: boolean;
   roofs: RoofSpot[];
   fixtures: Fixtures;
   /** Ordinary shops to fill gaps in the survey with. */
@@ -252,14 +274,31 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const radius = Math.sqrt(area / Math.PI);
   const roofH = domed ? Math.min(b.roofHeight ?? radius * (b.roof === 'd' ? 1 : 0.9), total - b.base - 0.5) : 0;
   const wallTop = total - Math.max(0, roofH);
-  const near = Math.abs(cx) < map.half && Math.abs(cz) < map.half;
+  const near = !site.far && (!!map.scenery || (Math.abs(cx) < map.half && Math.abs(cz) < map.half));
+  world.hi = b.y + total;
   const grounded = b.base < 1;
   const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near;
+
+  if (site.far) {
+    const name = motif[Math.min(1, motif.length - 1)];
+    const f = [layerOf(name === 'loggia' ? 'flatWindow' : name), seed, city.litWindows * 0.9, 0], blank = [layerOf(style.blank), seed, 0, 0];
+    for (const r of rings)
+      for (let i = 0; i < r.length; i += 2) {
+        const j = (i + 2) % r.length;
+        const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.05) continue;
+        const k = [-(bz - az) / len, 0, (bx - ax) / len];
+        const low = grounded ? Math.min(groundAt(ax, az), groundAt(bx, bz)) - b.y - 1 : b.base;
+        const bays = Math.round(len / BAY), v = Math.max(1, Math.round((wallTop - Math.max(0, b.base)) / FLOOR));
+        c.wall(ax, az, bx, bz, low, wallTop, k, 0, Math.max(1, bays), (low * v) / (wallTop || 1), v, bays ? f : blank, tint);
+      }
+  }
 
   // ---- which walls face a street, a yard or a neighbour
   const sides: Side[] = [];
   let u = 0;
-  for (const r of rings)
+  for (const r of site.far ? [] : rings)
     for (let i = 0; i < r.length; i += 2) {
       const j = (i + 2) % r.length;
       const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
@@ -422,7 +461,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
     if (near && s.bays && s.kind !== 'party') furnish(s, cols, { id, style, upper: b.y + upper, rise, floors, tint }, fixtures, rng);
   }
-  if (style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
+  if (!site.far && style.cornice && !domed && total > 4 && b.landmark !== 'festival') cornice(c, outer, wallTop, style.cornice, [layerOf('plain'), seed, 0, 0], tint, (i) => sides.some((s) => s.kind === 'party' && s.ax === outer[i * 2] && s.az === outer[i * 2 + 1]));
 
   if (b.roof === 'd') {
     const gold = new THREE.Color(b.color ?? '#c9992e');
@@ -633,11 +672,11 @@ function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof ST
 
 /** Sign, awning and whatever a shop puts outside. */
 function dressShop(shop: Shop, s: Side, k: number, w: number, y: number, site: Site, rng: Rng, tall: boolean) {
-  const { fixtures, atlas, map } = site;
+  const { fixtures, map } = site;
   const wide = s.len / s.bays;
   const at = (i: number, out: number) => ({ x: s.ax + ((s.bx - s.ax) * i) / s.bays + s.nx * out, z: s.az + ((s.bz - s.az) * i) / s.bays + s.nz * out });
   const yaw = Math.atan2(s.nx, s.nz);
-  const aspect = atlas.aspect(shop.name);
+  const aspect = site.aspect(shop.name);
   const width = Math.min(w * wide - 0.3, 0.62 * aspect);
   site.signs.push({ ...at(k + w / 2, 0.15), y: y + 3.38, yaw, width, height: width / aspect, shop });
   const color = new THREE.Color(shop.back);

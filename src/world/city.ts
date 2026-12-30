@@ -1,28 +1,28 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
-import { makeRng } from '../util';
 import type { ModelId } from '../vehicles/fleet';
-import { Breakables, POST_RULES, type Snapped } from './breakables';
+import { Breakables, type Snapped } from './breakables';
 import { LooseThings } from './loose';
-import { girth, TRUNK, treeRule } from './timber';
-import { buildBuildings } from './buildings';
-import { CollisionWorld, type PostKind } from './collision';
-import { buildGround, offsetSides, type Bank } from './ground';
-import { buildLandmarks, completeMap } from './landmarks';
-import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
-import { separateOverlaps } from './overlaps';
-import { applyPortraits, PORTRAITS } from './facade/portraits';
-import { signMaterial, type Board, type SignAtlas } from './shops';
-import { groundAt, useTerrain } from './terrain';
-import { pointInArea, type Area, type CityMap } from './osmLoader';
+import { wallMesh } from './buildings';
+import { type CanopyArrays, canopyMaterial, canopyMesh, canopyUniforms } from './canopy';
+import { type Adopted, CollisionWorld, type PostKind } from './collision';
+import { type GroundArrays, buildWater, groundMaterials, groundMeshes, seaUniforms } from './ground';
+import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
+import { HOTEL_NAME, placeProps, type PlaceProp } from './places';
+import { signMaterial, type Board, SignAtlas } from './shops';
+import { type Footings, SurfaceMap, surfaceKind } from './surfaces';
+import { onDeck, useTerrain } from './terrain';
+import { TileMaker } from './tileMaker';
+import type { Region } from './region';
+import { type Bounds, type CityMap, inBounds } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
-import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind } from './facade/furniture';
+import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind, type PavementKind } from './facade/furniture';
+import { buildingMaterial } from './facade/material';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
 import { makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
@@ -66,24 +66,97 @@ export function signalState(node: number, group: number, time: number): 0 | 1 | 
   const t = (time + ((node * 7.3) % (HALF_CYCLE * 2)) + group * HALF_CYCLE) % (HALF_CYCLE * 2);
   return t < SIGNAL_GREEN ? 2 : t < SIGNAL_GREEN + SIGNAL_AMBER ? 1 : 0;
 }
-/** Approaches that point roughly the same way share a green light. */
-export const signalGroup = (dx: number, dz: number, axisX: number, axisZ: number) => (Math.abs(dx * axisX + dz * axisZ) > 0.707 ? 0 : 1);
+export { signalGroup };
 
-/** Everything that stands still in a district. */
-export class City {
+const SIGNS = 'signs';
+/** Tiles are made by this many threads at once. */
+const WORKERS = 2;
+/** Every kind of prop that a whole city may have. */
+const KINDS = ['lamp', 'signal', 'tree', 'parkTree', 'conifer', 'bollard', 'bin', 'extra', 'barrier', 'railing', 'aircon', 'statue', 'fountain', 'chair', ...Object.keys(placeProps), ...Object.keys(FIXTURE_REACH)];
+
+const signItem = (b: Board): Placement => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, sx: b.width, sy: b.height });
+
+function unpackGeometry(p: PackedGeometry) {
+  const g = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(p)) g.setAttribute(name, new THREE.BufferAttribute(a.array, a.itemSize));
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** Fill areas on a canvas, each with its holes. */
+function trace(g: CanvasRenderingContext2D, areas: number[][][]) {
+  for (const rings of areas) {
+    g.beginPath();
+    for (const r of rings) {
+      for (let i = 0; i < r.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r[i], r[i + 1]);
+      g.closePath();
+    }
+    g.fill('evenodd');
+  }
+}
+
+/** One kind of prop: its shape and material, how far away it is drawn and how many at most. */
+interface PropSpec {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  radius: number;
+  cap: number;
+  shadow?: boolean;
+  mirror?: boolean;
+  post?: PostKind;
+  coloured?: boolean;
+}
+/** What was put in the scene for one patch. */
+interface Placed {
+  patch: Patch;
+  meshes: THREE.Mesh[];
+  geometries: THREE.BufferGeometry[];
+  solids: Adopted | null;
+  props: [kind: string, indices: number[]][];
+  parked: number[];
+  lamps: Placement[];
+}
+/** One square of a whole city. The far version stays while the near one is there, but is hidden. */
+interface Tile {
+  col: number;
+  row: number;
+  box: Bounds;
+  near: Placed | null;
+  far: Placed | null;
+  /** Asked for or being put up. */
+  busy: { near: boolean; far: boolean };
+  failed: number;
+  /** Tiles whose lamps shine into this one on the light map. */
+  lit: Set<Tile>;
+}
+
+/** A tile is built in full when it comes this close, by the scale of the props, and let go this much further out. */
+const nearReach = (q: QualityConfig) => 220 + 240 * q.propScale;
+const LET_GO = 100;
+/** Side of the ground that the light map of a whole city covers, in tiles. It repeats from there. */
+const LIT_TILES = 4;
+/** Copies that are unpacked in one go. */
+const BATCH = 400;
+/** Milliseconds of each frame that putting up new tiles may take. */
+const BUDGET = 1.5;
+
+/** Everything that stands still in a city. Districts are built at once, whole cities tile by tile around the player. */
+export class City implements Footings {
   readonly group = new THREE.Group();
   readonly world: CollisionWorld;
   /** Pictures shared by the walls and by the rooms behind them. */
   readonly facade: FacadeSet;
-  readonly ground: THREE.Group;
+  readonly ground = new THREE.Group();
   readonly parked: ParkedCar[] = [];
+  /** Picks a model and colour for each car that is parked somewhere. */
+  dressParked: ((car: ParkedCar) => void) | null = null;
   readonly coneMesh: THREE.InstancedMesh;
   /** Reference direction of each signalled node, used to split approaches in two groups. */
   readonly axes = new Map<number, [number, number]>();
   readonly breakables: Breakables;
   /** Everything that lies or flies about: parts, poles, trees, rubble. */
   readonly loose: LooseThings;
-  private fields: InstanceField[] = [];
+  private fields = new Map<string, InstanceField>();
   private lamps!: InstanceField;
   private signals!: InstanceField;
   private signalInfo: { node: number; group: number }[] = [];
@@ -96,365 +169,458 @@ export class City {
   private coneReach = 0;
   private coneAt = new THREE.Vector2(Infinity, Infinity);
   /** Shoreline samples as x, z, water level. */
-  private shorePoints: number[] = [];
+  private shores: number[][] = [];
+  private groundMats: THREE.Material[];
+  private wallMat: THREE.Material;
+  private canopyMat: THREE.Material | null = null;
+  private propMat = makePropMaterial();
+  private fixtureMat = makePropMaterial(true);
+  private leafMat = makeLeafMaterial();
+  private atlas: SignAtlas;
+  private surfaces: SurfaceMap | null = null;
 
   constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
-    this.world = new CollisionWorld(map.half);
+    const { region } = map;
+    this.world = new CollisionWorld(map.bounds);
     this.loose = new LooseThings(this.world);
     this.breakables = new Breakables(this.world, this.loose, config.american);
-    this.group.add(this.breakables.group);
+    this.group.add(this.ground, this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q);
     this.facade = tex.facade;
     useTerrain(map.terrain);
-    completeMap(map);
-    clearPlaces(map, config.id);
-    applyPortraits(map, PORTRAITS[config.id] ?? []);
-    lowerBeachBars(map, config.id);
-    separateOverlaps(map);
-    const banks: Bank[] = [];
-    const shore = this.placeShore(banks);
-    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving);
-    this.ground = land.group;
-    const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
-    this.world.tag = 0;
-    const places = buildPlaces(config.id, map, this.world);
-    this.group.add(this.ground, ...built.meshes);
-    this.disposables.push(...land.disposables, built.material, ...built.meshes.map((m) => m.geometry));
-
-    const propMat = makePropMaterial();
-    const wallMat = makePropMaterial(true);
-    const leafMat = makeLeafMaterial();
-    this.disposables.push(propMat, wallMat, leafMat, leafMat.map!);
-    const street = this.placeStreet();
-    for (const l of places.lamps) street.lamps.push({ ...l, post: this.world.addPost(l.x, l.z, 0.13, POST_RULES.lamp) });
-    const k = q.propScale;
-    const field = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], radius: number, cap: number, shadow: boolean, mirror: boolean, kind?: PostKind | 'roof') => {
-      if (kind !== 'roof') for (const it of items) it.y += groundAt(it.x, it.z);
-      const f = new InstanceField(geo, mat, items, radius, cap, kind === 'lamp' || kind === 'signal');
-      // Every prop shares one shader, which reads a per-instance state.
-      geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
-      f.mesh.castShadow = shadow;
-      f.mesh.receiveShadow = true;
-      if (!mirror) f.mesh.layers.set(NO_REFLECT);
-      this.group.add(f.mesh);
-      this.fields.push(f);
-      if (kind && kind !== 'roof') {
-        // Lamps, signals and trees got their post when they were placed; the small things get one now.
-        if (kind !== 'tree') for (const it of items) it.post ??= this.world.addPost(it.x, it.z, POST_RULES[kind].radius, POST_RULES[kind]);
-        this.breakables.register(f, kind);
-      }
-      this.disposables.push(geo, f.mesh);
-      return f;
-    };
-    this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true, 'lamp');
-    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true, 'signal');
-    this.lamps.onList = () => this.showStates();
-    this.signals.onList = () => this.showSignals(true);
-    field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true, 'tree');
-    if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false, 'tree');
-    field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false, 'bollard');
-    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false, 'bin');
-    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false, config.american ? 'hydrant' : 'bench');
-    field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
-    field(smallProps.railing(), propMat, shore, 260, 420, false, false);
-    const rng = makeRng(88);
-    const roofItems = built.roofs.map((r): Placement => ({ x: r.x, y: r.y, z: r.z, yaw: r.yaw, sx: 0.8 + rng() * 0.9, sy: 0.8 + rng() * 0.8 }));
-    const tanks = config.id === 'nyc' ? roofItems.filter((_, i) => i % 3 === 0) : [];
-    field(smallProps.aircon(), propMat, tanks.length ? roofItems.filter((_, i) => i % 3 !== 0) : roofItems, 380 * k, 260, false, false, 'roof');
-    if (tanks.length) field(smallProps.tank(), propMat, tanks, 420 * k, 160, true, false, 'roof');
-    if (street.conifers.length) field(treeGeometry('conifer'), leafMat, street.conifers, 300 * k, 160, true, false, 'tree');
-    if (street.statues.length) field(smallProps.statue(), propMat, street.statues, 200, 40, true, false);
-    if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
-    const marks = buildLandmarks(map);
-    if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
-    for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
-      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
-      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
-    }
-    for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
-      if (!geometry) continue;
-      const mesh = new THREE.Mesh(geometry, propMat);
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      this.group.add(mesh);
-      this.disposables.push(geometry);
-    }
-    this.addSigns(built.signs, built.atlas);
-    for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
-      if (!items.length) continue;
-      const [radius, cap] = FIXTURE_REACH[kind];
-      field(fixtureGeometry[kind](), ON_PAVEMENT.has(kind) ? propMat : wallMat, items, radius * k, Math.round(cap * k), kind === 'balconySolid' || kind === 'balconyClosed' || kind === 'awning', false, ON_PAVEMENT.has(kind) ? 'bin' : 'roof');
-    }
-
+    this.groundMats = groundMaterials(config.american, tex.ground, reflection);
+    this.wallMat = buildingMaterial(tex.facade, q.interiors);
+    this.disposables.push(...this.groundMats, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);
     this.disposables.push(this.coneMesh, this.coneMesh.geometry, this.coneMesh.material as THREE.Material);
+    seaUniforms.uMapEdge.value = region ? 1e6 : map.half;
+    cityUniforms.uLampReach.value = region ? nearReach(q) - 20 : 1e6;
 
+    if (region) {
+      this.atlas = new SignAtlas([HOTEL_NAME, ...region.shared.names, ...region.spareShops.map((s) => s.name), ...region.shared.exits.map((e) => e.n).filter(Boolean)]);
+      this.startLampMap((region.tile * LIT_TILES) / 2);
+      // Every kind of prop is there from the start, so that its shader is ready before the first one is needed.
+      for (const kind of KINDS) if (kind !== 'parkTree' || config.tree === 'palm') this.fieldFor(kind, null);
+      this.canopyMat = canopyMaterial();
+      this.disposables.push(this.canopyMat);
+      this.addWater(buildWater(map));
+      this.drawSea(region);
+      this.maker = new TileMaker(region, config, Object.fromEntries(this.atlas.names.map((n) => [n, this.atlas.aspect(n)])), WORKERS);
+      this.addSignField([]);
+    } else {
+      this.atlas = new SignAtlas(map.details.shops.map((s) => s.name));
+      this.startLampMap(map.half);
+      const patch = buildPatch(map, config, { aspect: (n) => this.atlas.aspect(n), spare: null });
+      const placed = this.place(patch);
+      this.addSignField(patch.signs);
+      for (const _ of this.fill(placed, map.box)) { /* all at once */ }
+      this.surfaces = SurfaceMap.draw(map);
+    }
+    this.lamps ??= this.fieldFor('lamp', []);
+    this.signals ??= this.fieldFor('signal', []);
+    this.lamps.onList = () => this.showStates();
+    this.signals.onList = () => this.showSignals(true);
     const old = cityUniforms.uLampMap.value;
-    cityUniforms.uLampMap.value = this.bakeLampMap(street.lamps);
-    cityUniforms.uMapHalf.value = map.half;
+    cityUniforms.uLampMap.value = this.lampTexture();
+    cityUniforms.uMapHalf.value = this.lampHalf;
     old?.dispose();
   }
 
-  // ---- placement -------------------------------------------------------------------------------
+  // ---- patches -----------------------------------------------------------------------------------
 
-  /** Sea walls where land meets water, and railings on bridges. Both are solid. */
-  private placeShore(banks: Bank[]): Placement[] {
-    const { map, world } = this;
-    const out: Placement[] = [];
-    const lim = map.half - 1;
-    const add = (x0: number, z0: number, x1: number, z1: number, visible: boolean) => {
-      world.addSegment(x0, z0, x1, z1);
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      if (visible && len > 0.8) out.push({ x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, yaw: Math.atan2(-(z1 - z0), x1 - x0), sx: len / 3, sy: 1 });
-    };
-    const STEP = 3;
-    for (const w of map.water)
-      for (const r of w.rings)
-        for (let i = 0; i < r.length; i += 2) {
-          const j = (i + 2) % r.length;
-          const [x0, z0, x1, z1] = [r[i], r[i + 1], r[j], r[j + 1]];
-          if (Math.min(x0, x1) > lim || Math.max(x0, x1) < -lim || Math.min(z0, z1) > lim || Math.max(z0, z1) < -lim) continue;
-          const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / STEP));
-          for (let k = 0; k < n; k++) {
-            const a = [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n];
-            const b = [x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n];
-            const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
-            if (Math.abs(mx) > lim || Math.abs(mz) > lim) continue;
-            if (k % 5 === 0) this.shorePoints.push(mx, mz, w.level);
-            banks.push({ x0: a[0], z0: a[1], x1: b[0], z1: b[1], foot: w.level - 0.6 });
-            if (map.graph.clearance(mx, mz, 6) < 2.2) continue;
-            const beach = map.beaches.some((q) => pointInArea(mx + 6, mz, q) || pointInArea(mx - 6, mz, q) || pointInArea(mx, mz + 6, q) || pointInArea(mx, mz - 6, q));
-            add(a[0], a[1], b[0], b[1], !beach);
-          }
-        }
-    const wet = (x: number, z: number) => map.water.some((w) => pointInArea(x, z, w));
-    for (const e of map.graph.edges) {
-      const off = e.road.width / 2 + (e.road.kind === 'w' ? 0 : 1.9);
-      const side = offsetSides(e.pts, off);
-      for (let i = 0; i < e.cum.length - 1; i++)
-        for (const s of [0, 2]) {
-          const [x0, z0, x1, z1] = [side[i * 4 + s], side[i * 4 + s + 1], side[i * 4 + 4 + s], side[i * 4 + 5 + s]];
-          const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / STEP));
-          for (let k = 0; k < n; k++) {
-            const mx = x0 + ((x1 - x0) * (k + 0.5)) / n, mz = z0 + ((z1 - z0) * (k + 0.5)) / n;
-            if (!wet(mx, mz) || map.graph.clearance(mx, mz, 4, e.id) < 0.8) continue;
-            banks.push({ x0: x0 + ((x1 - x0) * k) / n, z0: z0 + ((z1 - z0) * k) / n, x1: x0 + ((x1 - x0) * (k + 1)) / n, z1: z0 + ((z1 - z0) * (k + 1)) / n, thick: 0.9 });
-            add(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n, x0 + ((x1 - x0) * (k + 1)) / n, z0 + ((z1 - z0) * (k + 1)) / n, true);
-          }
-        }
+  private propSpec(kind: string): PropSpec {
+    const { config, propMat, leafMat, q: { propScale: k }, map: { region } } = this;
+    // Woods come right up to the road, which takes more trees than a street does.
+    const woods = region ? 1.5 : 1;
+    switch (kind) {
+      case 'lamp': return { geometry: lampGeometry(config.american), material: propMat, radius: 420 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
+      case 'signal': return { geometry: signalGeometry(config.american), material: propMat, radius: 380 * k, cap: 200, mirror: true, post: 'signal' };
+      case 'tree': return { geometry: treeGeometry(config.tree), material: leafMat, radius: 330 * k, cap: 420 * woods, shadow: true, mirror: true, post: 'tree', coloured: true };
+      case 'parkTree': return { geometry: treeGeometry('boulevard'), material: leafMat, radius: 300 * k, cap: 260, shadow: true, post: 'tree', coloured: true };
+      case 'conifer': return { geometry: treeGeometry('conifer'), material: leafMat, radius: 300 * k, cap: 160 * woods, shadow: true, post: 'tree', coloured: true };
+      case 'bollard': return { geometry: smallProps.bollard(), material: propMat, radius: 90, cap: 160, post: 'bollard' };
+      case 'bin': return { geometry: smallProps.bin(), material: propMat, radius: 110, cap: 70, post: 'bin' };
+      case 'extra': return { geometry: config.american ? smallProps.hydrant() : smallProps.bench(), material: propMat, radius: 110, cap: 70, post: config.american ? 'hydrant' : 'bench' };
+      case 'barrier': return { geometry: smallProps.barrier(), material: propMat, radius: 400, cap: 120, mirror: true };
+      case 'railing': return { geometry: smallProps.railing(), material: propMat, radius: 260, cap: 420 };
+      case 'aircon': return { geometry: smallProps.aircon(), material: propMat, radius: 380 * k, cap: 260 };
+      case 'tank': return { geometry: smallProps.tank(), material: propMat, radius: 420 * k, cap: 160, shadow: true };
+      case 'statue': return { geometry: smallProps.statue(), material: propMat, radius: 200, cap: 40, shadow: true };
+      case 'fountain': return { geometry: smallProps.fountain(), material: propMat, radius: 220, cap: 30, shadow: true };
+      case 'chair': return { geometry: smallProps.chair(), material: propMat, radius: 90, cap: 260, post: 'bin' };
     }
-    return out;
+    if (kind in placeProps) {
+      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
+      return { geometry: placeProps[kind as PlaceProp](), material: propMat, radius: (kind === 'lounger' ? 80 : 170) * k, cap: Math.round((beach ? 170 : 90) * k), shadow: kind !== 'lounger', post: beach ? 'bin' : undefined };
+    }
+    const fixture = kind as FixtureKind | PavementKind;
+    const [radius, cap] = FIXTURE_REACH[fixture];
+    const street = ON_PAVEMENT.has(fixture);
+    return { geometry: fixtureGeometry[fixture](), material: street ? propMat : this.fixtureMat, radius: radius * k, cap: Math.round(cap * k), shadow: fixture === 'balconySolid' || fixture === 'balconyClosed' || fixture === 'awning', post: street ? 'bin' : undefined };
   }
 
-  private placeStreet() {
-    const { map, world, config } = this;
-    const { graph } = map;
-    const rng = makeRng(2024);
-    const lamps: Placement[] = [], trees: Placement[] = [], parkTrees: Placement[] = [], signals: Placement[] = [];
-    const bollards: Placement[] = [], bins: Placement[] = [], extras: Placement[] = [], barriers: Placement[] = [];
-    const conifers: Placement[] = [], statues: Placement[] = [], fountains: Placement[] = [];
-    const lim = map.half - 4;
-    const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
-    /** Free spot: not on a road, in a wall or in water. */
-    const free = (x: number, z: number, room: number, roadGap: number) =>
-      Math.abs(x) < lim && Math.abs(z) < lim && !isOpen(config.id, x, z) && graph.clearance(x, z, 8) > roadGap && world.distance(x, z, room + 0.1) > room && !map.water.some((w) => pointInArea(x, z, w));
-    const at = { x: 0, z: 0, dx: 0, dz: 0 };
-    /** A tree with a trunk of its own, which decides whether a car can break it. */
-    const trunks = makeRng(515);
-    const tree = (x: number, z: number, sc: number, stretch: number, old: boolean): Placement => {
-      const thick = config.tree === 'palm' ? 0.75 + trunks() * 0.4 : girth(trunks, old);
-      const sy = sc * (0.9 + rng() * stretch);
-      const rule = treeRule(TRUNK * sc * thick, 7 * sy);
-      return { x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy, color: leafTint(), state: thick, post: world.addPost(x, z, rule.radius, rule) };
-    };
-
-    // Surveyed trees and monuments first; invented ones only fill the gaps between them.
-    const { details } = map;
-    const surveyed = new Set<string>();
-    const cell = (x: number, z: number) => `${Math.floor(x / 24)},${Math.floor(z / 24)}`;
-    const known = (x: number, z: number) => surveyed.has(cell(x, z));
-    const grand = map.parks.find((p) => p.landmark === 'bryant');
-    for (const [list, out] of [[details.trees, trees], [details.conifers, conifers]] as const)
-      for (let i = 0; i < list.length; i += 2) {
-        const [x, z] = [list[i], list[i + 1]];
-        if (!free(x, z, 0.4, 0.3)) continue;
-        const sc = (0.85 + rng() * 0.4) * (grand && pointInArea(x, z, grand) ? 1.75 : 1);
-        out.push(tree(x, z, sc, 0.25, true));
-        surveyed.add(cell(x, z));
-      }
-    for (let i = 0; i < details.statues.length; i += 3) {
-      const [x, z, size] = details.statues.slice(i, i + 3);
-      if (!free(x, z, 1, 0.8)) continue;
-      const sc = size > 1 ? 1.7 : 1;
-      statues.push({ x, y: 0, z, yaw: rng() * 6.28, sx: sc, sy: sc });
-      world.addBox({ x, z, yaw: 0, hl: 0.65 * sc, hw: 0.65 * sc });
+  /** The field that draws a kind of prop. `items` are all there will ever be; null for a field that is filled and emptied later. */
+  private fieldFor(kind: string, items: Placement[] | null): InstanceField {
+    let f = this.fields.get(kind);
+    if (f) return f;
+    const { geometry, material, radius, cap, shadow, mirror, post, coloured } = this.propSpec(kind);
+    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'signal', items ? undefined : { coloured: !!coloured });
+    // Every prop shares one shader, which reads a per-instance state.
+    geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
+    f.mesh.castShadow = !!shadow;
+    f.mesh.receiveShadow = true;
+    if (!mirror) f.mesh.layers.set(NO_REFLECT);
+    this.group.add(f.mesh);
+    this.fields.set(kind, f);
+    if (post) {
+      this.propPosts.set(kind, post);
+      this.breakables.register(f, post);
     }
-    for (let i = 0; i < details.jets.length; i += 2) {
-      const [x, z] = [details.jets[i], details.jets[i + 1]];
-      if (!free(x, z, 1, 1)) continue;
-      fountains.push({ x, y: 0, z, yaw: 0, sx: 1, sy: 1 });
-      world.addPost(x, z, 0.9);
-    }
-    const line = (pts: number[]) => {
-      for (let i = 0; i + 3 < pts.length; i += 2) world.addSegment(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
-    };
-    for (const w of details.walls) line(w.pts);
-    for (const p of details.pools) line([...p.rings[0], p.rings[0][0], p.rings[0][1]]);
-
-    for (const e of graph.edges) {
-      const r = e.road;
-      const hw = r.width / 2;
-      const walk = r.kind === 'w';
-      const off = walk ? hw - 0.8 : hw + 0.75;
-      const cutA = graph.degree(graph.nodes[e.a]) >= 3 ? graph.nodes[e.a].radius + 2 : 2;
-      const cutB = graph.degree(graph.nodes[e.b]) >= 3 ? graph.nodes[e.b].radius + 2 : 2;
-      const spacing = 28;
-      const n = Math.floor((e.len - cutA - cutB) / spacing + 0.6);
-      const wide = hw > 6;
-      for (let i = 0; i < n; i++)
-        for (const s of wide ? [1, -1] : [i % 2 ? 1 : -1]) {
-          graph.at(e, cutA + (i + 0.5) * ((e.len - cutA - cutB) / n), at);
-          const [rx, rz] = [-at.dz * s, at.dx * s];
-          const x = at.x + rx * off, z = at.z + rz * off;
-          if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
-          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: world.addPost(x, z, 0.13, POST_RULES.lamp) });
-        }
-      // Trees and small props share the kerb line, between the lamps.
-      for (let s0 = cutA + 5; s0 < e.len - cutB - 3; s0 += 9.5 + rng() * 5)
-        for (const s of [1, -1]) {
-          graph.at(e, s0, at);
-          const [rx, rz] = [-at.dz * s, at.dx * s];
-          const w = walk ? hw - 1 : hw + 1.15;
-          const x = at.x + rx * w, z = at.z + rz * w;
-          const roll = rng();
-          const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
-          if (roll < (r.kind === 'r' ? 0.3 : 0.52)) {
-            if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
-            const sc = 0.8 + rng() * 0.45;
-            trees.push(tree(x, z, sc, 0.25, false));
-          } else if (roll < 0.62 && free(x, z, 0.5, 0.3)) bins.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
-          else if (roll < 0.72 && free(x, z, 0.9, 0.5)) extras.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
-          else if (roll < 0.8 && r.kind !== 'r') for (let b = 0; b < 4; b++) {
-            const bx = x + at.dx * b * 1.7, bz = z + at.dz * b * 1.7;
-            if (free(bx, bz, 0.3, 0.25)) bollards.push({ x: bx, y: 0, z: bz, yaw: 0, sx: 1, sy: 1 });
-          }
-        }
-      if (r.parking)
-        for (let s0 = cutA + 9; s0 < e.len - cutB - 8; s0 += 6)
-          for (const s of [1, -1]) {
-            if (rng() > 0.52) continue;
-            graph.at(e, s0 + 1.8, at);
-            const [rx, rz] = [-at.dz * s, at.dx * s];
-            const x = at.x + rx * (hw - 1.12), z = at.z + rz * (hw - 1.12);
-            if (Math.abs(x) > lim || Math.abs(z) > lim || world.distance(x, z, 2.6) < 1.2 || graph.clearance(x, z, 4, e.id) < 2.4) continue;
-            const yaw = Math.atan2(at.dx, at.dz) + (!r.oneway && s < 0 ? Math.PI : 0) + (rng() - 0.5) * 0.04;
-            this.parked.push({ x, z, yaw });
-            world.tag = this.parked.length;
-            world.addBox({ x, z, yaw, hl: 2.15, hw: 0.88 });
-            world.tag = 0;
-          }
-    }
-
-    for (const node of graph.nodes) {
-      if (Math.max(Math.abs(node.x), Math.abs(node.z)) > map.half - 0.6 && node.edges.length === 1) {
-        // The road leaves the district here: close it off.
-        const e = graph.edges[node.edges[0]];
-        const end = e.a === node.id;
-        graph.at(e, end ? 3 : e.len - 3, at);
-        const count = Math.ceil((e.road.width + 1) / 3.3);
-        for (let i = 0; i < count; i++) {
-          const o = (i - (count - 1) / 2) * 3.3;
-          const x = at.x - at.dz * o, z = at.z + at.dx * o;
-          const yaw = Math.atan2(at.dx, at.dz);
-          barriers.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
-          world.addBox({ x, z, yaw, hl: 0.35, hw: 1.6 });
-        }
-      }
-      if (!node.signal || graph.degree(node) < 3) continue;
-      let axis: [number, number] | null = null;
-      for (const id of node.edges) {
-        const e = graph.edges[id];
-        if (e.road.kind === 'w') continue;
-        const start = e.a === node.id;
-        const back = Math.min(node.radius + 1.6, e.len * 0.45);
-        graph.at(e, start ? back : e.len - back, at);
-        // Direction of travel for cars arriving at the node.
-        const dx = start ? -at.dx : at.dx, dz = start ? -at.dz : at.dz;
-        axis ??= [dx, dz];
-        this.axes.set(node.id, axis);
-        if (e.road.oneway && start) continue;
-        const o = e.road.width / 2 + 0.8;
-        const x = at.x - dz * o, z = at.z + dx * o;
-        if (graph.clearance(x, z, 6) < 0.15 || Math.abs(x) > lim || Math.abs(z) > lim) continue;
-        this.signalInfo.push({ node: node.id, group: signalGroup(dx, dz, axis[0], axis[1]) });
-        // Local -z faces the traffic, and local +x reaches back over the road.
-        signals.push({ x, y: 0, z, yaw: Math.atan2(dx, dz), sx: 1, sy: 1, post: world.addPost(x, z, 0.16, POST_RULES.signal) });
-      }
-    }
-
-    // Old, tall trees stand close together in some parks.
-    for (const g of GROVES[config.id] ?? [])
-      for (let i = 0; i < g.tries; i++) {
-        const a = rng() * 6.2832, d = Math.sqrt(rng()) * g.r;
-        const x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d;
-        if (g.view(x, z) || !map.parks.some((p) => pointInArea(x, z, p)) || !free(x, z, 2.2, 1.8)) continue;
-        trees.push(tree(x, z, 1.35 + rng() * 0.65, 0.3, true));
-      }
-    const target = config.tree === 'palm' ? parkTrees : trees;
-    const scatter = (a: Area, density: number, cap: number) => {
-      const r = a.rings[0];
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (let i = 0; i < r.length; i += 2) {
-        x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]);
-      }
-      const n = Math.min(cap, (x1 - x0) * (z1 - z0) * density);
-      for (let i = 0; i < n; i++) {
-        const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
-        if (known(x, z) || !pointInArea(x, z, a) || !free(x, z, 1.8, 1.6)) continue;
-        const sc = 0.9 + rng() * 0.75;
-        const it = tree(x, z, sc, 0.3, true);
-        if (config.tree === 'palm' && rng() < 0.45) trees.push(it);
-        else target.push(it);
-      }
-    };
-    for (const p of map.parks) if (p !== grand && !(grand && pointInArea(p.rings[0][0], p.rings[0][1], grand))) scatter(p, 0.0075, 1500);
-    return { conifers, statues, fountains, lamps, trees, parkTrees, signals, bollards, bins, extras, barriers };
+    this.disposables.push(geometry, f.mesh);
+    if (kind === 'lamp') this.lamps = f;
+    if (kind === 'signal') this.signals = f;
+    return f;
   }
 
-  private addSigns(boards: Board[], atlas: SignAtlas) {
-    if (!boards.length) return;
+  private mesh(placed: Placed, m: THREE.Mesh, into = this.group) {
+    into.add(m);
+    placed.meshes.push(m);
+    placed.geometries.push(m.geometry);
+    return m;
+  }
+
+  /** The large shapes of a patch, in the scene. */
+  private place(patch: Patch, far = false): Placed {
+    const placed: Placed = { patch, meshes: [], geometries: [], solids: null, props: [], parked: [], lamps: [] };
+    for (const m of groundMeshes(patch.ground, this.groundMats, far).meshes) this.mesh(placed, m, this.ground);
+    for (const w of patch.walls) {
+      const m = this.mesh(placed, wallMesh(w, this.wallMat));
+      m.castShadow = !far;
+      m.receiveShadow = true;
+    }
+    if (patch.backdrop) {
+      const m = this.mesh(placed, wallMesh(patch.backdrop, this.wallMat));
+      m.receiveShadow = true;
+    }
+    if (patch.canopy) this.mesh(placed, canopyMesh(patch.canopy as CanopyArrays, this.canopyMat!)).layers.set(NO_REFLECT);
+    if (patch.fixed) {
+      const m = this.mesh(placed, new THREE.Mesh(unpackGeometry(patch.fixed), this.propMat));
+      m.castShadow = m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+    }
+    return placed;
+  }
+
+  /** Everything solid, small or movable in a patch, in small steps. */
+  private *fill(placed: Placed, box: Bounds): Generator<void> {
+    const { patch, props, parked, lamps } = placed;
+    const slots = patch.parked.map((p) => {
+      const slot = this.freeSlots.pop() ?? this.parked.length;
+      this.parked[slot] = { ...p };
+      this.dressParked?.(this.parked[slot]);
+      parked.push(slot);
+      return slot;
+    });
+    if (patch.solids) placed.solids = this.world.adopt(patch.solids, (i) => slots[i]);
+    yield;
+    const post = (i: number) => placed.solids!.posts[i];
+    for (const [node, axis] of patch.axes) this.axes.set(node, axis);
+    for (const [kind, packed] of Object.entries(patch.props)) {
+      const known = !!this.map.region;
+      const n = itemCount(packed);
+      if (!n) continue;
+      const mine: number[] = [];
+      props.push([kind, mine]);
+      if (!known) {
+        const items = unpackItems(packed, 0, n, post);
+        for (let i = 0; i < n; i++) mine.push(i);
+        if (kind === 'signal') this.signalInfo = patch.signalInfo;
+        if (kind === 'lamp') lamps.push(...items);
+        this.fieldFor(kind, items);
+        continue;
+      }
+      const f = this.fields.get(kind)!;
+      const rule = this.propPosts.get(kind) ?? null;
+      for (let from = 0; from < n; from += BATCH) {
+        const items = unpackItems(packed, from, from + BATCH, post);
+        const at = f.add(items);
+        if (rule) this.breakables.register(f, rule, at);
+        if (kind === 'signal') at.forEach((i, k) => (this.signalInfo[i] = patch.signalInfo[from + k]));
+        if (kind === 'lamp') lamps.push(...items);
+        for (const i of at) mine.push(i);
+        yield;
+      }
+    }
+    if (this.map.region) this.addSigns(placed);
+    // Unpacked by now.
+    patch.props = {};
+    patch.solids = null;
+    this.shores.push(patch.shore);
+    this.paintCell(box, patch.footprints, lamps);
+    yield;
+  }
+  private freeSlots: number[] = [];
+  private propPosts = new Map<string, PostKind>();
+
+  /** Take a patch out of the scene. */
+  private clear(p: Placed) {
+    for (const m of p.meshes) m.removeFromParent();
+    for (const g of p.geometries) g.dispose();
+    for (const [kind, indices] of p.props) {
+      const f = kind === SIGNS ? this.signField!.f : this.fields.get(kind)!;
+      this.breakables.forget(f, indices);
+      f.remove(indices);
+    }
+    if (p.solids) this.world.drop(p.solids);
+    for (const slot of p.parked) {
+      this.parked[slot].gone = true;
+      this.freeSlots.push(slot);
+    }
+    this.shores = this.shores.filter((s) => s !== p.patch.shore);
+  }
+
+  // ---- whole cities ------------------------------------------------------------------------------
+
+  private tiles = new Map<string, Tile>();
+  private maker: TileMaker | null = null;
+  /** Tiles that are being put up, step by step. */
+  private jobs: Generator<void>[] = [];
+  private askedAt = new THREE.Vector2(Infinity, Infinity);
+
+  /** Build what can be seen from a point. The rest of the city follows while driving. */
+  async load(x: number, z: number, progress: (share: number) => void) {
+    if (!this.map.region) return;
+    this.request(x, z);
+    const all = [...this.tiles.values()].filter((t) => this.gap(t, x, z) < this.farReach);
+    // The streets next door have to be there; those further away may arrive during the first seconds.
+    const wanted = () => all.filter((t) => t.failed < 3 && (this.gap(t, x, z) < 200 ? !t.near : !t.near && !t.far)).length;
+    const total = wanted();
+    for (let left = total; left > 0; left = wanted()) {
+      progress(1 - left / total);
+      await new Promise((r) => setTimeout(r, 8));
+      for (const j of this.jobs) for (const _ of j) { /* nobody is playing yet */ }
+      this.jobs.length = 0;
+      this.request(x, z);
+    }
+    this.lightPatches.length = 0;
+    cityUniforms.uLampMap.value!.needsUpdate = true;
+  }
+
+  private get farReach() {
+    return this.q.viewDistance + 250;
+  }
+  /** Distance from a point to a tile. */
+  private gap({ box: [x0, z0, x1, z1] }: Tile, x: number, z: number) {
+    return Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+  }
+
+  /** Ask for the tiles that have come within reach, and let go of those that are out of it. */
+  private request(x: number, z: number) {
+    const region = this.map.region!;
+    const [bx, bz] = region.map.box;
+    const near = nearReach(this.q), far = this.farReach;
+    const at = (v: number, o: number) => Math.floor((v - o) / region.tile);
+    for (let col = at(x - far, bx); col <= at(x + far, bx); col++)
+      for (let row = at(z - far, bz); row <= at(z + far, bz); row++) {
+        const key = `${col},${row}`;
+        if (!this.tiles.has(key)) this.tiles.set(key, { col, row, box: region.boxOf(col, row), near: null, far: null, busy: { near: false, far: false }, failed: 0, lit: new Set() });
+      }
+    const byGap = [...this.tiles].map(([key, t]) => ({ key, t, d: this.gap(t, x, z) })).sort((a, b) => a.d - b.d);
+    for (const { key, t, d } of byGap) {
+      if (t.near && !t.busy.near && d > near + LET_GO) {
+        this.clear(t.near);
+        t.near = null;
+        t.lit.clear();
+        this.show(t.far, true);
+      }
+      if (d > far + LET_GO) {
+        if (t.far && !t.busy.far) {
+          this.clear(t.far);
+          t.far = null;
+        }
+        if (!t.far && !t.near && !t.busy.far && !t.busy.near) this.tiles.delete(key);
+        continue;
+      }
+      if (t.failed > 2) continue;
+      if (d < near && !t.near && !t.busy.near) this.ask(t, false);
+      else if (d < far && !t.far && !t.busy.far && !t.busy.near) this.ask(t, true);
+    }
+  }
+
+  private ask(t: Tile, far: boolean) {
+    const kind = far ? 'far' : 'near';
+    t.busy[kind] = true;
+    this.maker!.make(t.col, t.row, far).then(
+      (patch) => this.jobs.push(this.putUp(t, patch, far)),
+      (e) => {
+        console.error(`Tile ${t.col}, ${t.row}`, e);
+        t.busy[kind] = false;
+        t.failed++;
+      },
+    );
+  }
+
+  private show(p: Placed | null, on: boolean) {
+    for (const m of p?.meshes ?? []) m.visible = on;
+  }
+
+  /** Bring a finished tile into the scene over several frames, and swap it for its other version once it is complete. */
+  private *putUp(t: Tile, patch: Patch, far: boolean): Generator<void> {
+    const placed = this.place(patch, far);
+    // Sent to the graphics card one by one, without being drawn.
+    const real = placed.meshes.map((m) => ({ m, cull: m.frustumCulled, parent: m.parent! }));
+    for (const { m } of real) {
+      m.removeFromParent();
+      m.frustumCulled = false;
+      m.geometry.setDrawRange(0, 0);
+    }
+    yield;
+    for (const { m, parent } of real) {
+      parent.add(m);
+      this.uploaded = true;
+      yield;
+    }
+    if (far) t.far = placed;
+    else {
+      for (const _ of this.fill(placed, t.box)) yield;
+      this.shareLight(t, placed);
+      t.near = placed;
+      this.outlineVersion++;
+      this.show(t.far, false);
+    }
+    for (const { m, cull } of real) {
+      m.frustumCulled = cull;
+      m.geometry.setDrawRange(0, Infinity);
+    }
+    if (far && t.near) this.show(placed, false);
+    t.busy[far ? 'far' : 'near'] = false;
+  }
+  /** A new shape waits to be sent to the graphics card, which is enough for one frame. */
+  private uploaded = false;
+
+  private stream(x: number, z: number) {
+    if (Math.hypot(x - this.askedAt.x, z - this.askedAt.y) > 12) {
+      this.askedAt.set(x, z);
+      this.request(x, z);
+    }
+    const start = performance.now();
+    this.uploaded = false;
+    while (this.jobs.length && !this.uploaded && performance.now() - start < BUDGET) if (this.jobs[0].next().done) {
+      this.jobs.shift();
+      // There may be one to let go of now.
+      this.askedAt.x = Infinity;
+    }
+  }
+
+  /** What the wheels stand on. */
+  at(x: number, z: number) {
+    if (this.surfaces) return this.surfaces.at(x, z);
+    const region = this.map.region!;
+    const t = this.tiles.get(`${region.col(x)},${region.row(z)}`);
+    const cells = t?.near?.patch.surface;
+    if (!cells || onDeck(x, z)) return 'paved';
+    const n = t.box[2] - t.box[0];
+    const i = Math.floor(x - t.box[0]), j = Math.floor(z - t.box[1]);
+    return i < 0 || j < 0 || i >= n || j >= n ? 'paved' : surfaceKind(cells[j * n + i]);
+  }
+
+  /** Goes up when houses and parks for the small map have come or gone. */
+  outlineVersion = 0;
+  /** Houses and parks around the player, for the small map. */
+  outlines(): { buildings: number[][][]; parks: number[][][] } {
+    const near = [...this.tiles.values()].flatMap((t) => (t.near ? [t.near.patch] : []));
+    return { buildings: near.flatMap((p) => p.footprints), parks: near.flatMap((p) => p.greens) };
+  }
+
+  private addWater(arrays: GroundArrays) {
+    const { meshes, geometries } = groundMeshes(arrays, this.groundMats);
+    this.ground.add(...meshes);
+    this.disposables.push(...geometries);
+  }
+
+  /** A coarse picture of all water, for ground that is seen from afar. */
+  private drawSea(region: Region) {
+    const [x0, z0, x1, z1] = region.map.bounds;
+    const step = 12;
+    const c = document.createElement('canvas');
+    c.width = Math.round((x1 - x0) / step);
+    c.height = Math.round((z1 - z0) / step);
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.setTransform(1 / step, 0, 0, 1 / step, -x0 / step, -z0 / step);
+    g.fillStyle = '#fff';
+    trace(g, region.map.water.map((w) => w.rings));
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    const cells = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < cells.length; i++) cells[i] = px[i * 4 + 3];
+    const t = new THREE.DataTexture(cells, c.width, c.height, THREE.RedFormat);
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    seaUniforms.uSea.value = t;
+    seaUniforms.uSeaAt.value.set(x0, z0, 1 / (x1 - x0), 1 / (z1 - z0));
+    this.disposables.push(t);
+  }
+
+  /** Single trees give way to the closed roof of a wood where the last of them fade out. */
+  private raiseWoods() {
+    if (!this.map.region) return;
+    const reach = Math.max(30, this.fields.get('tree')!.reach);
+    const { value } = canopyUniforms.uWood;
+    // Gently, so that the woods do not jump when more trees come into reach.
+    const to = value.y + (reach - value.y) * 0.05;
+    value.set(to * 0.7, to);
+  }
+
+  // ---- signs -------------------------------------------------------------------------------------
+
+  private looksOf(b: Board): number[][] {
+    const color = new THREE.Color();
+    return [this.atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()];
+  }
+
+  private addSignField(boards: Board[]) {
+    this.disposables.push(this.atlas.texture);
+    const { region } = this.map;
+    if (!boards.length && !region) return;
     const geo = new THREE.BoxGeometry(1, 1, 0.14);
     geo.translate(0, 0, 0.07);
-    const items = boards.map((b): Placement => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, sx: b.width, sy: b.height }));
-    const color = new THREE.Color();
-    const looks = boards.map((b) => [atlas.rect(b.shop.name), color.set(b.shop.back).toArray(), color.set(b.shop.letters).toArray()]);
-    const mat = signMaterial(atlas);
-    const f = new InstanceField(geo, mat, items, 260 * this.q.propScale, 320);
+    const mat = signMaterial(this.atlas);
+    const f = new InstanceField(geo, mat, boards.map(signItem), 260 * this.q.propScale, 320, false, region ? { coloured: false } : undefined);
     const attrs = ['iRect', 'iBack', 'iInk'].map((name, i) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count * (i ? 3 : 4)), i ? 3 : 4);
       geo.setAttribute(name, a);
       return a;
     });
-    this.signField = { f, attrs, looks };
+    this.signField = { f, attrs, looks: boards.map((b) => this.looksOf(b)) };
     f.onList = () => this.showLooks();
     this.group.add(f.mesh);
-    this.disposables.push(atlas.texture, geo, mat, f.mesh);
+    this.disposables.push(geo, mat, f.mesh);
+  }
+  private addSigns(p: Placed) {
+    const { f, looks } = this.signField!;
+    const boards = p.patch.signs;
+    const at = f.add(boards.map(signItem));
+    at.forEach((i, k) => (looks[i] = this.looksOf(boards[k])));
+    p.props.push([SIGNS, at]);
   }
   private signField: { f: InstanceField; attrs: THREE.InstancedBufferAttribute[]; looks: number[][][] } | null = null;
 
-  /** Top-down map of the district: street-lamp light in red, darkening beside walls in green, water in blue. */
-  private bakeLampMap(lamps: Placement[]): THREE.Texture {
-    const n = this.q.lampMap;
-    const k = n / (this.map.half * 2);
+  // ---- light map ---------------------------------------------------------------------------------
+
+  /** Top-down map of the ground: street-lamp light in red, darkening beside walls in green, water in blue. */
+  private startLampMap(half: number) {
+    this.lampHalf = half;
     const c = document.createElement('canvas');
-    c.width = c.height = n;
+    c.width = c.height = this.q.lampMap;
     // Kept out of the graphics chip: fetching a patch back from there holds up the game when a lamp falls.
     const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, c.width, c.height);
     const spot = document.createElement('canvas');
     spot.width = spot.height = 64;
-    const sg = spot.getContext('2d')!;
+    const sg = spot.getContext('2d', { willReadFrequently: true })!;
     const grd = sg.createRadialGradient(32, 32, 0, 32, 32, 32);
     grd.addColorStop(0, 'rgba(255,0,0,0.72)');
     grd.addColorStop(0.25, 'rgba(255,0,0,0.5)');
@@ -462,62 +628,119 @@ export class City {
     grd.addColorStop(1, 'rgba(255,0,0,0)');
     sg.fillStyle = grd;
     sg.fillRect(0, 0, 64, 64);
-    // Occlusion: footprints drawn small and scaled up, which blurs them on every browser.
-    const small = document.createElement('canvas');
-    small.width = small.height = n / 4;
-    const s = small.getContext('2d')!;
-    s.fillStyle = '#0f0';
-    for (const b of this.map.buildings) {
-      if (b.base > 3) continue;
-      s.beginPath();
-      for (const r of b.rings) {
-        for (let i = 0; i < r.length; i += 2) s[i ? 'lineTo' : 'moveTo'](((r[i] + this.map.half) * k) / 4, ((r[i + 1] + this.map.half) * k) / 4);
-        s.closePath();
-      }
-      s.fill('evenodd');
-    }
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, n, n);
-    g.imageSmoothingEnabled = true;
-    g.drawImage(small, 0, 0, n, n);
-    g.globalCompositeOperation = 'lighter';
-    g.fillStyle = '#00f';
-    for (const w of this.map.water) {
-      g.beginPath();
-      for (const r of w.rings) {
-        for (let i = 0; i < r.length; i += 2) g[i ? 'lineTo' : 'moveTo']((r[i] + this.map.half) * k, (r[i + 1] + this.map.half) * k);
-        g.closePath();
-      }
-      g.fill('evenodd');
-    }
-    const R = 17 * k;
-    for (const l of lamps) {
-      const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.map.half) * k;
-      const z = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
-      g.drawImage(spot, x - R, z - R, R * 2, R * 2);
-    }
     this.lampCanvas = c;
     this.lampSpot = spot;
-    const t = new THREE.CanvasTexture(c);
+  }
+  private lampTexture() {
+    const t = new THREE.CanvasTexture(this.lampCanvas);
     t.flipY = false;
     t.colorSpace = THREE.NoColorSpace;
     t.generateMipmaps = false;
     t.minFilter = THREE.LinearFilter;
+    if (this.map.region) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     return t;
+  }
+
+  /** Where the light of a lamp falls on the map, in pixels. */
+  private lampAt(l: Placement): [number, number] {
+    const n = this.lampCanvas.width, k = n / (this.lampHalf * 2);
+    const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.lampHalf) * k, y = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.lampHalf) * k;
+    return this.map.region ? [x - Math.floor(x / n) * n, y - Math.floor(y / n) * n] : [x, y];
+  }
+
+  /** Draw one patch into its place on the light map. */
+  private paintCell(box: Bounds, footprints: number[][][], lamps: Placement[]) {
+    const g = this.lampCanvas.getContext('2d')!;
+    const n = this.lampCanvas.width, k = n / (this.lampHalf * 2);
+    const w = Math.round((box[2] - box[0]) * k);
+    const px = Math.round((box[0] + this.lampHalf) * k), py = Math.round((box[1] + this.lampHalf) * k);
+    const cx = px - Math.floor(px / n) * n, cy = py - Math.floor(py / n) * n;
+    // Occlusion: footprints drawn small and scaled up, which blurs them on every browser.
+    const small = document.createElement('canvas');
+    small.width = small.height = w / 4;
+    const s = small.getContext('2d')!;
+    s.fillStyle = '#0f0';
+    s.setTransform(k / 4, 0, 0, k / 4, (-box[0] * k) / 4, (-box[1] * k) / 4);
+    trace(s, footprints);
+    g.save();
+    g.beginPath();
+    g.rect(cx, cy, w, w);
+    g.clip();
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = '#000';
+    g.fillRect(cx, cy, w, w);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(small, cx, cy, w, w);
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = '#00f';
+    g.setTransform(k, 0, 0, k, cx - box[0] * k, cy - box[1] * k);
+    trace(g, this.map.water.map((a) => a.rings));
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    this.paintLamps(g, lamps, box);
+    g.restore();
+    if (this.map.region && cityUniforms.uLampMap.value) this.sendLight(cx, cy, w, w);
+  }
+  private paintLamps(g: CanvasRenderingContext2D, lamps: Placement[], box: Bounds) {
+    const n = this.lampCanvas.width, k = n / (this.lampHalf * 2), R = 17 * k;
+    const [mx, mz] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+    for (const l of lamps) {
+      const [x, y] = this.lampAt(l);
+      if (!this.map.region) {
+        g.drawImage(this.lampSpot, x - R, y - R, R * 2, R * 2);
+        continue;
+      }
+      if (!inBounds(box, l.x, l.z, -40)) continue;
+      // The copy of the repeating map that lies on the same side as the tile.
+      const cx = (((mx + this.lampHalf) * k) % n + n) % n, cy = (((mz + this.lampHalf) * k) % n + n) % n;
+      const near = (v: number, c: number) => v + Math.round((c - v) / n) * n;
+      g.drawImage(this.lampSpot, near(x, cx) - R, near(y, cy) - R, R * 2, R * 2);
+    }
+  }
+  /** Lamps beside the edge of a tile shine into the next one. */
+  private shareLight(t: Tile, placed: Placed) {
+    const g = this.lampCanvas.getContext('2d')!;
+    const n = this.lampCanvas.width, k = n / (this.lampHalf * 2);
+    const add = (to: Tile, lamps: Placement[], from: Tile) => {
+      if (to.lit.has(from)) return;
+      to.lit.add(from);
+      const [x0, z0, x1, z1] = [Math.max(to.box[0], from.box[0] - 24), Math.max(to.box[1], from.box[1] - 24), Math.min(to.box[2], from.box[2] + 24), Math.min(to.box[3], from.box[3] + 24)];
+      if (!lamps.some((l) => l.x > x0 - 24 && l.x < x1 + 24 && l.z > z0 - 24 && l.z < z1 + 24)) return;
+      const px = (((x0 + this.lampHalf) * k) % n + n) % n, py = (((z0 + this.lampHalf) * k) % n + n) % n;
+      const w = (x1 - x0) * k, h = (z1 - z0) * k;
+      g.save();
+      g.beginPath();
+      g.rect(px, py, w, h);
+      g.clip();
+      g.globalCompositeOperation = 'lighter';
+      this.paintLamps(g, lamps, [x0, z0, x1, z1]);
+      g.restore();
+      this.sendLight(px, py, w, h);
+    };
+    for (const o of this.tiles.values()) {
+      if (o === t || !o.near || Math.abs(o.col - t.col) > 1 || Math.abs(o.row - t.row) > 1) continue;
+      add(o, placed.lamps, t);
+      add(t, o.near.lamps, o);
+    }
+  }
+  /** Have a part of the light map brought up to date on the graphics card. */
+  private sendLight(x: number, y: number, w: number, h: number) {
+    const n = this.lampCanvas.width;
+    const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
+    const [cw, ch] = [Math.min(n, Math.ceil(x + w)) - x0, Math.min(n, Math.ceil(y + h)) - y0];
+    if (cw < 1 || ch < 1) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
+    this.lightPatches.push({ canvas, x: x0, y: y0 });
   }
 
   // ---- per frame -------------------------------------------------------------------------------
 
-  /** On grass or sand, away from any road. */
-  offroad(x: number, z: number) {
-    return (this.map.parks.some((a) => pointInArea(x, z, a)) || this.map.beaches.some((a) => pointInArea(x, z, a))) && this.map.graph.clearance(x, z, 12) > 1.5;
-  }
-
   /** Level of the closest water whose reflections could be seen from here, or null. */
   nearWater(x: number, z: number, r: number): number | null {
-    const s = this.shorePoints;
     let level: number | null = null;
-    for (let i = 0; i < s.length; i += 3) {
+    for (const s of this.shores) for (let i = 0; i < s.length; i += 3) {
       const d = Math.max(Math.abs(s[i] - x), Math.abs(s[i + 1] - z));
       if (d < r) [r, level] = [d, s[i + 2]];
     }
@@ -528,6 +751,8 @@ export class City {
   readonly lightPatches: { canvas: HTMLCanvasElement; x: number; y: number }[] = [];
   private lampCanvas!: HTMLCanvasElement;
   private lampSpot!: HTMLCanvasElement;
+  /** Half the ground that the light map covers. In a whole city it repeats, and shows the tiles around the player. */
+  private lampHalf = 1000;
 
   /** Let whatever was hit fall, and switch off the lamps among it. */
   breakThings(dt: number): Snapped[] {
@@ -565,18 +790,13 @@ export class City {
   /** Subtract one lamp's pool of light from the baked map. */
   private douse(l: Placement) {
     const n = this.lampCanvas.width;
-    const k = n / (this.map.half * 2);
+    const k = n / (this.lampHalf * 2);
     const R = 17 * k;
-    const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.map.half) * k, y = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.map.half) * k;
+    const [x, y] = this.lampAt(l);
     const g = this.lampCanvas.getContext('2d')!;
     g.globalCompositeOperation = 'difference';
     g.drawImage(this.lampSpot, x - R, y - R, R * 2, R * 2);
-    const size = Math.ceil(R * 2) + 2;
-    const px = Math.max(0, Math.min(n - size, Math.floor(x - R) - 1)), py = Math.max(0, Math.min(n - size, Math.floor(y - R) - 1));
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
-    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, px, py, size, size, 0, 0, size, size);
-    this.lightPatches.push({ canvas, x: px, y: py });
+    this.sendLight(x - R - 1, y - R - 1, R * 2 + 3, R * 2 + 3);
     this.lastNight = -1;
   }
 
@@ -588,9 +808,11 @@ export class City {
   }
 
   update(cam: THREE.Vector3, time: number) {
+    if (this.map.region) this.stream(cam.x, cam.z);
     leafTime.uTimeV.value = time;
     this.time = time;
-    for (const f of this.fields) f.update(cam.x, cam.z);
+    for (const f of this.fields.values()) f.update(cam.x, cam.z);
+    this.raiseWoods();
     this.signField?.f.update(cam.x, cam.z);
     this.showSignals();
     const night = cityUniforms.uNight.value;
@@ -600,7 +822,7 @@ export class City {
 
   /** Draw only the props that can be seen. */
   cull(view: View) {
-    for (const f of this.fields) f.cull(view);
+    for (const f of this.fields.values()) f.cull(view);
     this.signField?.f.cull(view);
   }
 
@@ -658,6 +880,8 @@ export class City {
   }
 
   dispose() {
+    this.maker?.dispose();
+    for (const t of this.tiles.values()) for (const l of [t.near, t.far]) l?.geometries.forEach((g) => g.dispose());
     for (const d of this.disposables) d.dispose();
     this.breakables.dispose();
     this.group.removeFromParent();

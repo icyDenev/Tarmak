@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { completeMap } from '../src/world/landmarks';
-import { parseCity } from '../src/world/osmLoader';
 import { findTenants } from '../src/world/shops';
+import { openMaps } from './openMap';
 // @ts-expect-error plain JS build tool
 import { convertDetail } from '../scripts/osm/detail.mjs';
 // @ts-expect-error plain JS build tool
@@ -12,6 +11,8 @@ import { signFor } from '../scripts/osm/parody.mjs';
 import { TOWN, fakeOverpass } from './fakeOverpass.mjs';
 
 const REAL = /starbucks|mcdonald|dunkin'? ?donuts|сиела|ciela|хеликон|unicredit|уникредит|пощенска банка|банка дск|chipotle|walgreens$|sephora|lidl|лидл|kaufland|кауфланд|vivacom|виваком|yettel/i;
+
+const maps = await openMaps();
 
 describe('invented signs', () => {
   it('gives well-known brands a sound-alike and other shops a trade name', () => {
@@ -35,7 +36,7 @@ describe('invented signs', () => {
 });
 
 describe.each(CITIES.map((c) => c.id))('details of %s', (id) => {
-  const map = parseCity(JSON.parse(readFileSync(new URL(`../src/world/cities/${id}.geojson`, import.meta.url), 'utf8')));
+  const map = maps[id];
   completeMap(map);
   it('has surveyed trees and shops, and no real brand names', () => {
     expect(map.details.trees.length / 2).toBeGreaterThan(300);

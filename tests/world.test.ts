@@ -1,19 +1,20 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { HEAT_RULES, HeatMeter } from '../src/gameplay/heat';
 import { Vehicle } from '../src/vehicles/physics';
 import { CollisionWorld } from '../src/world/collision';
-import { parseCity } from '../src/world/osmLoader';
+import { openMaps } from './openMap';
+
+const maps = await openMaps();
 
 describe.each(CITIES.map((c) => c.id))('bundled map: %s', (id) => {
-  const map = parseCity(JSON.parse(readFileSync(new URL(`../src/world/cities/${id}.geojson`, import.meta.url), 'utf8')));
+  const map = maps[id];
   it('has streets, buildings and the OpenStreetMap credit', () => {
     expect(map.attribution).toContain('OpenStreetMap');
-    expect(map.half).toBe(1000);
+    const [x0, z0, x1, z1] = map.bounds;
     expect(map.roads.length).toBeGreaterThan(200);
     expect(map.buildings.length).toBeGreaterThan(400);
-    for (const r of map.roads) for (const v of r.pts) expect(Math.abs(v)).toBeLessThanOrEqual(1000.5);
+    for (const r of map.roads) for (let i = 0; i < r.pts.length; i += 2) expect(r.pts[i] > x0 - 0.5 && r.pts[i] < x1 + 0.5 && r.pts[i + 1] > z0 - 0.5 && r.pts[i + 1] < z1 + 0.5).toBe(true);
   });
   it('has a connected network that traffic can always leave', () => {
     const g = map.graph;

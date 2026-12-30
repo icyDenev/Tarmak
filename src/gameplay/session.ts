@@ -11,8 +11,10 @@ import { SoftCrash } from '../vehicles/softcrash';
 import { bruise, type Bruises } from '../vehicles/bruises';
 import { Traffic, type TrafficCar } from '../vehicles/traffic';
 import type { City } from '../world/city';
-import { type Body, collideBodies, contact, CRUSH_A, CRUSH_B, type Hole, NARROW, obbDistance, type WallHit } from '../world/collision';
+import { type Body, collideBodies, contact, CRUSH_A, CRUSH_B, type Hole, NARROW, obbDistance, sameFloor, type WallHit } from '../world/collision';
 import type { Mover, Struck } from '../world/loose';
+import type { RoadGraph } from '../world/roadGraph';
+import { groundAt, landAt, standAt } from '../world/terrain';
 import { BustedMeter } from './busted';
 import { HEAT_RULES, HeatMeter, type HeatLevel } from './heat';
 
@@ -68,23 +70,8 @@ export class Session {
     if (mode === 'wanted') this.stats.peakHeat = 1;
   }
 
-  /** Start on a wide road near the middle of the district, in the right-hand lane. */
   private placePlayer() {
-    const g = this.city.map.graph;
-    let best = null as { x: number; z: number; yaw: number } | null;
-    let score = -Infinity;
-    const at = { x: 0, z: 0, dx: 0, dz: 0 };
-    for (const e of g.edges) {
-      if (!e.drivable || e.len < 45 || e.road.width < 7) continue;
-      g.at(e, e.len * 0.4, at);
-      const main = e.road.kind === 'p' ? 90 : e.road.kind === 's' ? 70 : e.road.kind === 't' ? 25 : 0;
-      const s = main - (e.road.parking ? 50 : 0) + Math.min(e.road.width, 16) * 6 + Math.min(e.len, 160) * 0.7 - Math.hypot(at.x, at.z) * 0.45;
-      if (s <= score) continue;
-      const r = e.road;
-      const o = r.oneway ? 0.01 : Math.min(r.width / 4, 3.4);
-      score = s;
-      best = { x: at.x - at.dz * o, z: at.z + at.dx * o, yaw: Math.atan2(at.dx, at.dz) };
-    }
+    const best = startOn(this.city.map.graph);
     if (best) this.player.place(best.x, best.z, best.yaw);
   }
 
@@ -94,10 +81,10 @@ export class Session {
     this.damage.repair();
     this.player.handicap = this.damage.handling();
     const g = this.city.map.graph;
-    const p = g.nearest(this.player.x, this.player.z, 400, (e) => e.drivable);
+    const p = g.nearest(this.player.x, this.player.z, 400, (e) => e.drivable && g.sameFloor(e, this.player.h, landAt(this.player.x, this.player.z))) ?? g.nearest(this.player.x, this.player.z, 1500, (e) => e.drivable);
     if (!p) return;
     const at = g.at(g.edges[p.edge], p.s);
-    this.player.place(p.x, p.z, Math.atan2(at.dx, at.dz));
+    this.player.place(p.x, p.z, Math.atan2(at.dx, at.dz), g.deckAt(g.edges[p.edge], p.s) ?? undefined);
   }
 
   /** Advance the simulation by a frame, in fixed steps. */
@@ -115,6 +102,7 @@ export class Session {
   private step(dt: number, input: DriveInput) {
     const { player, police, traffic } = this;
     this.time += dt;
+    standAt(player.h);
     player.road = this.grip;
     for (const u of police.units) u.car.road = this.grip;
     const stopped = this.busted.busted;
@@ -135,6 +123,9 @@ export class Session {
     traffic.honks.length = 0;
     this.collide(dt, cops, pedals);
     this.meetLoose(dt, cops);
+    for (const c of [player, ...cops]) c.h = groundAt(c.x, c.z, c.h);
+    standAt(player.h);
+    this.city.world.level = player.h;
 
     if (wanted) {
       let near = Infinity;
@@ -155,7 +146,7 @@ export class Session {
   private collide(dt: number, cops: Vehicle[], input: DriveInput) {
     const { player, city, soft } = this;
     const cars = this.traffic.cars;
-    this.crash.step(dt, [...cops, ...cars], input);
+    this.crash.step(dt, [...cops, ...cars].filter((c) => sameFloor(player, c)), input);
     const { impact, jerk, breaches, struck } = this.crash;
     if (impact.strength > 1.2) {
       this.report(impact);
@@ -220,7 +211,7 @@ export class Session {
   private meetLoose(dt: number, cops: Vehicle[]) {
     const { player } = this;
     const near: Mover[] = [player];
-    for (const c of [...cops, ...this.traffic.cars]) if (Math.abs(c.x - player.x) + Math.abs(c.z - player.z) < 70) near.push(c);
+    for (const c of [...cops, ...this.traffic.cars]) if (Math.abs(c.x - player.x) + Math.abs(c.z - player.z) < 70 && sameFloor(player, c)) near.push(c);
     this.city.loose.step(dt, near, (c) => (c === player ? this.hurtPlayer : undefined));
   }
   private readonly hurtPlayer: Struck = (x, _y, z, nx, ny, nz, speed, mass) => {
@@ -251,4 +242,23 @@ export class Session {
     player.handicap = damage.handling();
     if (strength > 1.5) this.report({ strength, x, z, nx, nz, kind: 'post', wall: null, post: -1 });
   };
+}
+
+/** Where a run starts: on a wide road near the middle of the map, in the right-hand lane. */
+export function startOn(g: RoadGraph): { x: number; z: number; yaw: number } | null {
+  let best = null as { x: number; z: number; yaw: number } | null;
+  let score = -Infinity;
+  const at = { x: 0, z: 0, dx: 0, dz: 0 };
+  for (const e of g.edges) {
+    if (!e.drivable || e.ys || e.len < 45 || e.road.width < 7) continue;
+    g.at(e, e.len * 0.4, at);
+    const main = e.road.kind === 'p' ? 90 : e.road.kind === 's' ? 70 : e.road.kind === 't' ? 25 : 0;
+    const s = main - (e.road.parking ? 50 : 0) + Math.min(e.road.width, 16) * 6 + Math.min(e.len, 160) * 0.7 - Math.hypot(at.x, at.z) * 0.45;
+    if (s <= score) continue;
+    const r = e.road;
+    const o = r.oneway ? 0.01 : Math.min(r.width / 4, 3.4);
+    score = s;
+    best = { x: at.x - at.dz * o, z: at.z + at.dx * o, yaw: Math.atan2(at.dx, at.dz) };
+  }
+  return best;
 }

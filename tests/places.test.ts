@@ -1,17 +1,16 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CollisionWorld } from '../src/world/collision';
 import { applyPortraits, PORTRAITS } from '../src/world/facade/portraits';
-import { parseCity, pointInArea } from '../src/world/osmLoader';
+import { pointInArea } from '../src/world/osmLoader';
 import { buildPlaces, clearPlaces, isOpen, lowerBeachBars, placeProps, type PlaceProp } from '../src/world/places';
-import { parseTerrain, useTerrain } from '../src/world/terrain';
+import { useTerrain } from '../src/world/terrain';
+import { openMap } from './openMap';
 
-const read = (name: string) => JSON.parse(readFileSync(new URL(`../src/world/cities/${name}`, import.meta.url), 'utf8'));
+const varna = await openMap('varna');
 
 describe('well-known places of Varna', () => {
-  const terrain = parseTerrain(read('varna.terrain.json'));
-  const map = parseCity(read('varna.geojson'), terrain);
-  useTerrain(terrain);
+  const map = varna;
+  useTerrain(map.terrain);
   clearPlaces(map, 'varna');
   clearPlaces(map, 'varna');
   applyPortraits(map, PORTRAITS.varna);

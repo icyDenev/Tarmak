@@ -100,7 +100,7 @@ export const CITIES: CityConfig[] = [
     sign: { bg: '#1450a3', fg: '#ffffff' },
   },
   {
-    id: 'varna', name: 'Varna', district: 'Centre and the Sea Garden', blurb: 'Primorski Blvd above the Black Sea',
+    id: 'varna', name: 'Varna', district: 'The whole city', blurb: 'From Hemus to St. Constantine and Helena',
     american: false, tree: 'boulevard',
     facades: { low: ['old', 'inter', 'new'], mid: ['flats', 'inter', 'new'], tower: ['panel'] },
     paving: { red: ['бул. Княз Борис I'] },

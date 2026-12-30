@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
 import { traceUniforms } from '../engine/traces';
-import { groundAt, groundSlope, type HeightGrid } from './terrain';
+import type { HeightGrid } from './terrain';
+import { deckHalf } from './decks';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { PUDDLE } from './puddles';
 import type { GraphEdge } from './roadGraph';
 import { GROUND, type SurfaceSet } from './textures';
 
-export const sidewalkWidth = (kind: string) => (kind === 'm' ? 1.2 : kind === 'p' || kind === 's' ? 3.2 : 2.3);
+export const sidewalkWidth = (kind: string, rural = false) => (rural ? (kind === 'm' || kind === 'p' ? 1.2 : 0.7) : kind === 'm' ? 1.2 : kind === 'p' || kind === 's' ? 3.2 : 2.3);
 
 /** Signed area in the x/z plane. */
 export function flatArea(r: number[]) {
@@ -61,6 +62,10 @@ const FLAG_CROSSING = 1;
 const FLAG_PARKING = 2;
 const FLAG_EDGE = 4;
 const FLAG_STEPS = 8;
+/** Open land, whose `vR.x` says how built-up it is. */
+const FLAG_WILD = 16;
+/** What grows on the grass layer: 0 is a lawn, and from CROP on it is a field. */
+const WOOD = 1, SCRUB = 2, ORCHARD = 3, CROP = 4;
 
 /**
  * Surfaces are stacked in order without gaps between them. Each step up pulls a surface this
@@ -104,12 +109,18 @@ class GroundBuilder {
   g: number[] = [];
   /** across, along, distance past the junction at the start, same at the end */
   r: number[] = [];
+  /** Triangles that are always drawn. */
+  always: number[] = [];
   /** Triangles by square of the city, so that squares out of view are skipped. */
   chunks = new Map<string, number[]>();
   private seen = new Map<string, number>();
   private slope = { x: 0, z: 0 };
 
-  constructor(private grid: HeightGrid) {}
+  /** `edge` is written as the half-width of plain areas: -1 marks the coarse ground of far tiles. */
+  constructor(private grid: HeightGrid, private chunk = CHUNK, readonly edge = 0) {}
+  y(x: number, z: number) {
+    return this.grid.at(x, z);
+  }
 
   vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, g: number[], r: number[]) {
     this.pos.push(x, y, z);
@@ -123,14 +134,14 @@ class GroundBuilder {
     const key = `${Math.round(c[0] * 200)},${Math.round(c[1] * 200)},${Math.round(c[2] * 50)},${Math.round(c[3] * 20)}`;
     let id = this.seen.get(key);
     if (id === undefined) {
-      Object.assign(this.slope, groundSlope(c[0], c[1]));
-      id = this.vert(c[0], groundAt(c[0], c[1]), c[1], -this.slope.x, 1, -this.slope.z, g, [c[2], c[3], c[4], c[5]]);
+      this.grid.slope(c[0], c[1], this.slope);
+      id = this.vert(c[0], this.y(c[0], c[1]), c[1], -this.slope.x, 1, -this.slope.z, g, [c[2], c[3], c[4], c[5]]);
       this.seen.set(key, id);
     }
     return id;
   }
   bucket(x: number, z: number) {
-    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    const k = `${Math.floor(x / this.chunk)},${Math.floor(z / this.chunk)}`;
     let list = this.chunks.get(k);
     if (!list) this.chunks.set(k, (list = []));
     return list;
@@ -145,9 +156,9 @@ class GroundBuilder {
    * layer lies on exactly the same planes and none can poke through another.
    */
   tri(a: Corner, b: Corner, c: Corner, g: number[]) {
-    const { half, step } = this.grid;
-    const u = (p: Corner) => (p[0] + half) / step;
-    const w = (p: Corner) => (p[1] + half) / step;
+    const { x0, z0, step } = this.grid;
+    const u = (p: Corner) => (p[0] - x0) / step;
+    const w = (p: Corner) => (p[1] - z0) / step;
     const flip = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]) < 0;
     for (const p of slice(flip ? [a, c, b] : [a, b, c], u))
       for (const q of slice(p, w))
@@ -161,7 +172,7 @@ class GroundBuilder {
     const pts: Corner[] = [];
     for (const r of a.rings) for (let i = 0; i < r.length; i += 2) pts.push([r[i], r[i + 1], 99, 0, -1, -1]);
     this.begin();
-    for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, 0, tint, 0]);
+    for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, this.edge, tint, 0]);
   }
   disc(x: number, z: number, radius: number, layer: number, rank: number, tint = 0) {
     const n = 14;
@@ -185,10 +196,10 @@ class GroundBuilder {
     }
   }
   /** Flat polygon at one height; not cut, not draped. */
-  level(a: Area, y: number, layer: number, bucket = this.bucket(1e6, 0), swim = false) {
+  level(a: Area, y: number, layer: number, bucket: number[] | null = null, swim = false) {
     const base = this.pos.length / 3;
     for (const r of a.rings) for (let i = 0; i < r.length; i += 2) this.vert(r[i], y, r[i + 1], 0, 1, 0, [layer, swim ? 1 : 0, 0, 0], [99, 0, -1, -1]);
-    const out = bucket; // the default square is always drawn, for water that reaches past the horizon
+    const out = bucket ?? this.always; // the default square is always drawn, for water that reaches past the horizon
     const p = this.pos;
     for (const t of triangulate(a.rings)) {
       const [i, j, k] = t.map((v) => (base + v) * 3);
@@ -218,7 +229,7 @@ class GroundBuilder {
     for (let i = 0; i + 7 < side.length; i += 4) {
       const [ax, az, bx, bz, cx, cz, dx, dz] = side.slice(i, i + 8);
       const t0 = top((ax + bx) / 2, (az + bz) / 2), t1 = top((cx + dx) / 2, (cz + dz) / 2);
-      for (const [x0, z0, x1, z1] of [[ax, az, cx, cz], [bx, bz, dx, dz]]) this.wall(x0, z0, x1, z1, t0, t1, groundAt(x0, z0) - 0.3, groundAt(x1, z1) - 0.3, layer);
+      for (const [x0, z0, x1, z1] of [[ax, az, cx, cz], [bx, bz, dx, dz]]) this.wall(x0, z0, x1, z1, t0, t1, this.y(x0, z0) - 0.3, this.y(x1, z1) - 0.3, layer);
       const v = this.vert(ax, t0, az, 0, 1, 0, g, r);
       this.vert(bx, t0, bz, 0, 1, 0, g, r);
       this.vert(dx, t1, dz, 0, 1, 0, g, r);
@@ -237,12 +248,12 @@ class GroundBuilder {
         const x = -far.half + i * step, z = -far.half + j * step;
         const rim = Math.max(Math.abs(x), Math.abs(z)) <= half + 0.01;
         far.slope(x, z, this.slope);
-        id = this.vert(x, rim ? groundAt(x, z) : v[k], z, -this.slope.x, 1, -this.slope.z, [GROUND.concrete, 0, 0, 0], [99, 0, -1, -1]);
+        id = this.vert(x, rim ? this.y(x, z) : v[k], z, -this.slope.x, 1, -this.slope.z, [GROUND.concrete, 0, 0, 0], [99, 0, -1, -1]);
         ids.set(k, id);
       }
       return id;
     };
-    const out = this.bucket(1e6, 0);
+    const out = this.always;
     for (let j = 0; j < n - 1; j++)
       for (let i = 0; i < n - 1; i++) {
         const x = -far.half + (i + 0.5) * step, z = -far.half + (j + 0.5) * step;
@@ -256,9 +267,152 @@ class GroundBuilder {
       for (const [x0, z0, x1, z1] of [[0, 0, 1, 0], [0, 1, 1, 1], [0, 0, 0, 1], [1, 0, 1, 1]]) {
         const p = (sx: number, sz: number, t: number) => (z0 === z1 ? [-half + ((i + t) * 2 * half) / m, sz ? half : -half] : [sx ? half : -half, -half + ((i + t) * 2 * half) / m]);
         const [ax, az] = p(x0, z0, 0), [bx, bz] = p(x1, z1, 1);
-        this.wall(ax, az, bx, bz, groundAt(ax, az), groundAt(bx, bz), groundAt(ax, az) - 8, groundAt(bx, bz) - 8, GROUND.concrete);
+        this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 8, this.y(bx, bz) - 8, GROUND.concrete);
       }
   }
+  /** Bare land over a tile, grass in the country and paved in town. `built` tells how built-up a point is; beyond the map `sea` lays water. */
+  land([x0, z0, x1, z1]: readonly number[], built: (x: number, z: number) => number, sea: ((x: number, z: number) => boolean) | null) {
+    const { step } = this.grid;
+    const n = Math.round((x1 - x0) / step), rows = Math.round((z1 - z0) / step);
+    const g = [GROUND.grass, this.edge, 0, FLAG_WILD];
+    const first = this.pos.length / 3;
+    for (let j = 0; j <= rows; j++)
+      for (let i = 0; i <= n; i++) {
+        const x = x0 + i * step, z = z0 + j * step;
+        this.grid.slope(x, z, this.slope);
+        this.vert(x, this.y(x, z), z, -this.slope.x, 1, -this.slope.z, g, [built(x, z), 0, -1, -1]);
+      }
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < n; i++) {
+        const x = x0 + (i + 0.5) * step, z = z0 + (j + 0.5) * step;
+        if (sea?.(x, z)) continue;
+        const a = first + j * (n + 1) + i;
+        this.bucket(x, z).push(a, a + n + 1, a + n + 2, a, a + n + 2, a + 1);
+      }
+    // Where the fine ground of one tile meets the coarse ground of the next, a curtain hides the gap.
+    const curtain = (ax: number, az: number, bx: number, bz: number) => {
+      if (!sea?.((ax + bx) / 2, (az + bz) / 2)) this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 5, this.y(bx, bz) - 5, GROUND.grass);
+    };
+    for (let i = 0; i < n; i++) for (const z of [z0, z1]) curtain(x0 + i * step, z, x0 + (i + 1) * step, z);
+    for (let j = 0; j < rows; j++) for (const x of [x0, x1]) curtain(x, z0 + j * step, x, z0 + (j + 1) * step);
+    if (sea) for (let x = x0; x < x1; x += 64) for (let z = z0; z < z1; z += 64) if (sea(x + 32, z + 32)) this.level({ rings: [[x, z, x + 64, z, x + 64, z + 64, x, z + 64]] }, 0, GROUND.water, this.bucket(x, z));
+  }
+  /** A flat four-sided piece at any height. Corners run round it, seen from the side it faces. */
+  quad(p: number[][], n: number[], g: number[], r: number[][]) {
+    const a = this.vert(p[0][0], p[0][1], p[0][2], n[0], n[1], n[2], g, r[0]);
+    for (let i = 1; i < 4; i++) this.vert(p[i][0], p[i][1], p[i][2], n[0], n[1], n[2], g, r[i % r.length]);
+    this.bucket(p[0][0], p[0][2]).push(a, a + 1, a + 2, a, a + 2, a + 3);
+  }
+  /** A road above the ground: carriageway, kerbs, parapets, its thickness and what carries it. */
+  deck(e: GraphEdge, top: number[], bottom: Bottom[], sides: DeckSide[]) {
+    const hw = e.road.width / 2, out = deckHalf(e.road.width);
+    const [lane, rim] = [offsetSides(e.pts, hw), offsetSides(e.pts, out)];
+    const plain = [[99, 0, -1, -1]];
+    const kerb = [GROUND.sidewalk + 8 * RANK.sidewalk, 0, 0, 0], concrete = [GROUND.concrete + 8 * RANK.path, 0, 0, 0];
+    const ys = e.ys!;
+    for (let i = 0; i + 1 < ys.length; i++) {
+      const [a, b, k, l] = [ys[i], ys[i + 1], i * 4, i * 4 + 4];
+      const rise = (b - a) / (e.cum[i + 1] - e.cum[i] || 1);
+      const [dx, dz] = [(e.pts[i * 2 + 2] - e.pts[i * 2]) / (e.cum[i + 1] - e.cum[i] || 1), (e.pts[i * 2 + 3] - e.pts[i * 2 + 1]) / (e.cum[i + 1] - e.cum[i] || 1)];
+      const up = [-dx * rise, 1, -dz * rise];
+      const lp = (s: number, q: number[], y: number, o: number) => [q[s + o], y, q[s + o + 1]];
+      const at = (across: number, s: number) => [across, s, s, e.len - s];
+      this.quad([lp(k, lane, a, 0), lp(k, lane, a, 2), lp(l, lane, b, 2), lp(l, lane, b, 0)], up, top, [at(-hw, e.cum[i]), at(hw, e.cum[i]), at(hw, e.cum[i + 1]), at(-hw, e.cum[i + 1])]);
+      this.quad([lp(k, rim, a, 0), lp(k, lane, a, 0), lp(l, lane, b, 0), lp(l, rim, b, 0)], up, kerb, plain);
+      this.quad([lp(k, lane, a, 2), lp(k, rim, a, 2), lp(l, rim, b, 2), lp(l, lane, b, 2)], up, kerb, plain);
+      this.quad([lp(k, rim, a - DECK, 2), lp(k, rim, a - DECK, 0), lp(l, rim, b - DECK, 0), lp(l, rim, b - DECK, 2)], [0, -1, 0], concrete, plain);
+    }
+    for (const s of sides) {
+      const { x0, z0, x1, z1, y0, y1, nx, nz, rail } = s;
+      const foot = (x: number, z: number, y: number) => (s.solid ? this.y(x, z) - 0.4 : y - DECK);
+      const face = (h0: number, h1: number, l0: number, l1: number, off: number, side: number) => {
+        const [ax, az, bx, bz] = [x0 - nx * off, z0 - nz * off, x1 - nx * off, z1 - nz * off];
+        const q = [[ax, l0, az], [bx, l1, bz], [bx, h1, bz], [ax, h0, az]];
+        // Left and right edges run the same way, so one of them is seen from the other side.
+        if ((q[1][0] - q[0][0]) * nz - (q[1][2] - q[0][2]) * nx > 0 !== side < 0) q.reverse();
+        this.quad(q, [nx * side, 0, nz * side], concrete, plain);
+      };
+      const h = rail ? PARAPET : 0;
+      face(y0 + h, y1 + h, foot(x0, z0, y0), foot(x1, z1, y1), 0, 1);
+      if (!rail) continue;
+      face(y0 + h, y1 + h, y0 - 0.1, y1 - 0.1, 0.24, -1);
+      const cap = [[x0, y0 + h, z0], [x1, y1 + h, z1], [x1 - nx * 0.24, y1 + h, z1 - nz * 0.24], [x0 - nx * 0.24, y0 + h, z0 - nz * 0.24]];
+      if ((cap[1][2] - cap[0][2]) * (cap[2][0] - cap[0][0]) - (cap[1][0] - cap[0][0]) * (cap[2][2] - cap[0][2]) < 0) cap.reverse();
+      this.quad(cap, [0, 1, 0], concrete, plain);
+    }
+    for (const { x, z, yaw, hl, hw: w, top: t, foot } of bottom) {
+      const [s, c] = [Math.sin(yaw), Math.cos(yaw)];
+      const p = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([f, r]) => [x + s * hl * f + c * w * r, z + c * hl * f - s * w * r]);
+      for (let i = 0; i < 4; i++) {
+        const [[ax, az], [bx, bz]] = [p[i], p[(i + 1) % 4]];
+        this.wall(ax, az, bx, bz, t, t, foot, foot, GROUND.concrete);
+      }
+    }
+  }
+  private boxOf(list: number[]) {
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const i of list)
+      for (let k = 0; k < 3; k++) {
+        const v = this.pos[i * 3 + k];
+        if (v < b[k]) b[k] = v;
+        if (v > b[k + 3]) b[k + 3] = v;
+      }
+    return b;
+  }
+  arrays(): GroundArrays {
+    const parts: GroundPart[] = [];
+    const add = (idx: number[], always: boolean) => byRank(idx, this.g).forEach((list, rank) => list.length && parts.push({ rank, always, index: new Uint32Array(list), box: this.boxOf(list) }));
+    for (const idx of this.chunks.values()) add(idx, false);
+    if (this.always.length) add(this.always, true);
+    return { position: new Float32Array(this.pos), normal: new Int8Array(this.nor), aG: new Float32Array(this.g), aR: new Float32Array(this.r), parts };
+  }
+}
+
+/** Thickness of a bridge deck, and height of the walls along it. */
+/** Land that is this built-up has paving between the houses instead of grass. */
+export const PAVED = 0.68;
+export const DECK = 1.3, PARAPET = 0.95;
+/** One edge of a stretch of deck. */
+export interface DeckSide {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  y0: number;
+  y1: number;
+  /** Away from the road. */
+  nx: number;
+  nz: number;
+  /** Has a wall along it; not where another carriageway joins. */
+  rail: boolean;
+  /** Filled in down to the ground. */
+  solid: boolean;
+}
+/** A pier under a bridge. */
+export interface Bottom {
+  x: number;
+  z: number;
+  yaw: number;
+  hl: number;
+  hw: number;
+  top: number;
+  foot: number;
+}
+/** Ground surfaces as plain data, so that another thread can make them. All parts share one set of corners. */
+export interface GroundArrays {
+  position: Float32Array;
+  normal: Int8Array;
+  aG: Float32Array;
+  aR: Float32Array;
+  parts: GroundPart[];
+}
+interface GroundPart {
+  rank: number;
+  /** Reaches past the horizon. */
+  always: boolean;
+  index: Uint32Array;
+  /** Smallest and largest x, y and z. */
+  box: number[];
 }
 
 /** Cut a convex polygon wherever `f` passes a whole number. */
@@ -301,6 +455,15 @@ function slice(p: Corner[], f: (v: Corner) => number): Corner[][] {
   return out;
 }
 
+/** Where the water is in a whole city: a coarse picture, for ground seen from afar. */
+export const seaUniforms = {
+  uSea: { value: null as THREE.Texture | null },
+  /** North-western corner, and one over its size. */
+  uSeaAt: { value: new THREE.Vector4(0, 0, 1, 1) },
+  /** Beyond this the ground near the car has no water map. */
+  uMapEdge: { value: 1000 },
+};
+
 /** Sort triangles by the rank of their surface. */
 function byRank(idx: number[], g: number[]): number[][] {
   const out: number[][] = Object.values(RANK).map(() => []);
@@ -314,16 +477,38 @@ export interface Paving {
   red: string[];
 }
 
-/**
- * Every surface of a city's ground, draped over its terrain. The meshes share one set of corners
- * and one material; each covers a square of the city.
- */
-export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[], paving?: Paving): { group: THREE.Group; disposables: { dispose(): void }[] } {
+/** What a tile of a whole city adds to its ground. */
+export interface TileGround {
+  /** 0 in the country, 1 in town. */
+  built(x: number, z: number): number;
+  /** Set beyond the edge of the map, where nothing is surveyed: true over the sea. */
+  sea: ((x: number, z: number) => boolean) | null;
+  decks: { edge: GraphEdge; sides: DeckSide[]; piers: Bottom[] }[];
+  /** Crash barriers along motorways, as chains of points. */
+  rails: number[][];
+  /** Seen from afar only: coarse, and without small things. */
+  far: boolean;
+}
+
+/** Every surface of a district's ground, or of one tile of a city, draped over its terrain. */
+export function buildGround(map: CityMap, american: boolean, banks: Bank[], paving?: Paving, tile?: TileGround): GroundArrays {
   const { graph, terrain } = map;
-  const b = new GroundBuilder(terrain.grid);
-  const R = map.half;
-  b.area({ rings: [[-R, -R, R, -R, R, R, -R, R]] }, GROUND.concrete, RANK.land);
-  b.scenery(terrain.far, R);
+  const far = tile?.far ?? false;
+  const b = new GroundBuilder(far ? terrain.half! : terrain.grid, tile ? (far ? 512 : 256) : CHUNK, far ? -1 : 0);
+  const groundAt = (x: number, z: number) => b.y(x, z);
+  if (tile) {
+    b.land(map.box, tile.built, tile.sea);
+    const { woods, scrub, orchards, fields, yards } = map.scenery!;
+    for (const a of fields) b.area(a, GROUND.grass, RANK.green, CROP + a.kind);
+    for (const a of scrub) b.area(a, GROUND.grass, RANK.green, SCRUB);
+    for (const a of orchards) b.area(a, GROUND.grass, RANK.green, ORCHARD);
+    for (const a of woods) b.area(a, GROUND.grass, RANK.green, WOOD);
+    for (const a of yards) b.area(a, a.kind ? GROUND.asphalt : GROUND.concrete, RANK.apron);
+  } else {
+    const R = map.half;
+    b.area({ rings: [[-R, -R, R, -R, R, R, -R, R]] }, GROUND.concrete, RANK.land);
+    b.scenery(terrain.far, R);
+  }
   const special = map.parks.filter((a) => a.landmark);
   for (const a of map.parks) {
     // Gravel court with its lawn on top, or an ordinary lawn.
@@ -332,19 +517,19 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     b.area(a, a.landmark ? GROUND.sand : GROUND.grass, nested ? RANK.plaza : RANK.green);
   }
   for (const a of map.beaches) b.area(a, GROUND.sand, RANK.green);
-  for (const a of map.water) b.level(a, a.level, GROUND.water);
+  if (!tile) for (const a of map.water) b.level(a, a.level, GROUND.water);
   for (const a of map.plazas) b.area(a, paving ? GROUND.pavers : GROUND.cobble, RANK.plaza);
   for (const s of banks) {
     const [h0, h1] = [groundAt(s.x0, s.z0), groundAt(s.x1, s.z1)];
     b.wall(s.x0, s.z0, s.x1, s.z1, h0, h1, s.foot ?? h0 - s.thick!, s.foot ?? h1 - s.thick!, GROUND.concrete);
   }
 
-  for (const p of map.details.paths) {
+  if (!far) for (const p of map.details.paths) {
     const cum = [0];
     for (let i = 2; i < p.pts.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1]));
     b.ribbon({ pts: p.pts, cum, len: cum[cum.length - 1] }, p.width / 2, [GROUND.sidewalk + 8 * RANK.path, 0, 0, p.steps ? FLAG_STEPS : 0], 0, 0);
   }
-  for (const p of map.details.pools) {
+  if (!far) for (const p of map.details.pools) {
     // A basin with a low rim, filled to one level.
     const r = p.rings[0];
     let top = -Infinity;
@@ -360,54 +545,76 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     b.level(p, rim - 0.1, GROUND.water, b.bucket(r[0], r[1]), p.swim);
     b.fence([...r, r[0], r[1]], 0.36, () => rim, GROUND.sidewalk);
   }
-  for (const w of map.details.walls) b.fence(w.pts, w.hedge ? 0.7 : 0.32, (x, z) => groundAt(x, z) + w.height, w.hedge ? GROUND.grass : GROUND.concrete);
+  if (!far) for (const w of map.details.walls) b.fence(w.pts, w.hedge ? 0.7 : 0.32, (x, z) => groundAt(x, z) + w.height, w.hedge ? GROUND.grass : GROUND.concrete);
 
   const inside = (e: GraphEdge) => e.road.kind !== 'w';
-  for (const e of graph.edges) {
+  const level = (e: GraphEdge) => !e.ys;
+  for (const e of map.edges) {
+    if (far || e.ys) continue;
     const hw = e.road.width / 2;
-    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
+    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind, e.rural), [(e.rural ? GROUND.asphalt : GROUND.sidewalk) + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
     else if (paving && (e.road.cobble || e.road.width >= 5)) {
       // Slabs from wall to wall, with the red strip in the middle.
       b.ribbon(e, hw + APRON, [GROUND.pavers + 8 * RANK.apron, 0, 0, 0], 0, 0);
       b.ribbon(e, hw, [GROUND.pavers + 8 * RANK.walk, hw * 0.62, paving.red.includes(e.road.localName) ? 1 : 0, 0], 0, 0);
     } else b.ribbon(e, hw, [(paving ? GROUND.pavers : GROUND.cobble) + 8 * RANK.walk, 0, 0, 0], 0, 0);
   }
-  for (const n of graph.nodes) {
-    const kinds = n.edges.map((i) => graph.edges[i].road).filter((r) => r.kind !== 'w');
+  if (!far) for (const n of map.nodes) {
+    const near = n.edges.map((i) => graph.edges[i]).filter(level);
+    const rural = near.length > 0 && near.every((e) => e.rural);
+    const kinds = near.map((e) => e.road).filter((r) => r.kind !== 'w');
     if (!kinds.length) {
       // One surface where pedestrian streets meet or turn.
-      const walks = n.edges.map((i) => graph.edges[i].road);
+      const walks = near.map((e) => e.road);
       if (paving && walks.length > 1) {
         const red = walks.every((r) => paving.red.includes(r.localName));
         b.disc(n.x, n.z, Math.max(...walks.map((r) => r.width / 2)) * (red ? 0.62 : 1), GROUND.pavers, RANK.sidewalk, red ? 1 : 0);
       }
       continue;
     }
-    b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2 + sidewalkWidth(r.kind))), GROUND.sidewalk, RANK.sidewalk);
+    b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2 + sidewalkWidth(r.kind, rural))), rural ? GROUND.asphalt : GROUND.sidewalk, RANK.sidewalk);
     b.disc(n.x, n.z, Math.max(...kinds.map((r) => r.width / 2)), kinds.every((r) => r.cobble) ? GROUND.cobble : GROUND.asphalt, RANK.corner);
   }
-  for (const e of graph.edges) {
-    if (!inside(e)) continue;
+  for (const e of map.edges) {
+    if (!inside(e) || (far && e.road.kind === 'r' && e.len < 40)) continue;
     const cut = (id: number) => (graph.degree(graph.nodes[id]) >= 3 ? graph.nodes[id].radius + 1.5 : -1000);
     const r = e.road;
     let flags = 0;
-    if (r.kind !== 'r' || american) flags |= FLAG_CROSSING;
+    if ((r.kind !== 'r' || american) && !e.rural) flags |= FLAG_CROSSING;
     if (r.parking) flags |= FLAG_PARKING;
     if (r.kind === 'm' || r.kind === 'p') flags |= FLAG_EDGE;
+    if (e.ys) continue;
     b.ribbon(e, r.width / 2, [(r.cobble ? GROUND.cobble : GROUND.asphalt) + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, flags], cut(e.a), cut(e.b));
   }
+  for (const { edge: { road: r }, edge, sides, piers } of tile?.decks ?? [])
+    b.deck(edge, [GROUND.asphalt + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, r.kind === 'm' || r.kind === 'p' ? FLAG_EDGE : 0], piers, sides);
+  if (!far) for (const pts of tile?.rails ?? [])
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const [x0, z0, x1, z1] = pts.slice(i, i + 4);
+      const [h0, h1] = [groundAt(x0, z0), groundAt(x1, z1)];
+      b.wall(x0, z0, x1, z1, h0 + 0.78, h1 + 0.78, h0 + 0.46, h1 + 0.46, GROUND.sidewalk);
+      const l = Math.hypot(x1 - x0, z1 - z0) || 1;
+      b.wall(x0, z0, x0 + ((x1 - x0) * 0.12) / l, z0 + ((z1 - z0) * 0.12) / l, h0 + 0.72, h0 + 0.72, h0 - 0.1, h0 - 0.1, GROUND.sidewalk);
+    }
+  return b.arrays();
+}
 
-  const position = new THREE.Float32BufferAttribute(b.pos, 3);
-  const normal = new THREE.BufferAttribute(new Int8Array(b.nor), 4, true);
-  const aG = new THREE.Float32BufferAttribute(b.g, 4);
-  const aR = new THREE.Float32BufferAttribute(b.r, 4);
+/** The sea and every lake of a whole city. */
+export function buildWater(map: CityMap): GroundArrays {
+  const b = new GroundBuilder(map.terrain.grid);
+  for (const a of map.water) b.level(a, a.level, GROUND.water);
+  return b.arrays();
+}
 
-  // The surfaces differ only in how far they are pulled forward, so they share one shader program.
+/** One material per rank: they differ only in how far they are pulled forward, so they share one shader program. */
+export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: PlanarReflection): THREE.MeshStandardMaterial[] {
+
   const surface = (rank: number) => cityMaterial(new THREE.MeshStandardMaterial({ polygonOffset: rank > 0, polygonOffsetFactor: -PIXEL_LIFT * rank }), {
     key: `ground-${american}`,
     uniforms: {
       ...reflection.uniforms, ...traceUniforms,
       uGA: { value: tex.albedo }, uGD: { value: tex.detail },
+      uSea: seaUniforms.uSea, uSeaAt: seaUniforms.uSeaAt, uMapEdge: seaUniforms.uMapEdge,
       uCenterLine: { value: new THREE.Color(american ? '#e8a800' : '#e9e9e4') },
       uSkyRef: { value: new THREE.Color() },
     },
@@ -480,6 +687,30 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         return (1.0 - smoothstep(w - f, w + f, abs(x))) * clamp(w * 2.0 / max(f, 0.0001), 0.0, 1.0);
       }
       float box(float x, float a, float b) { float f = fwidth(x) + 0.0001; return smoothstep(a - f, a + f, x) * (1.0 - smoothstep(b - f, b + f, x)); }
+      uniform sampler2D uSea;
+      uniform vec4 uSeaAt;
+      uniform float uMapEdge;
+      // What covers the open land: forest floor, dry scrub, orchards and crops in rows.
+      vec3 growth(vec3 col, float kind, vec2 p, vec4 n) {
+        float light = dot(col, vec3(0.35, 0.5, 0.15));
+        if (kind < 1.5) return mix(col, vec3(0.105, 0.082, 0.05), 0.55 + 0.3 * n.g) * 0.8;
+        if (kind < 2.5) return mix(col, light * vec3(1.9, 1.6, 0.95), 0.35 + 0.5 * n.b);
+        if (kind < 3.5) return mix(col, light * vec3(1.7, 1.45, 0.95), 0.25 * n.g);
+        float crop = kind - 4.0, turn = crop * 2.39996;
+        float across = dot(p, vec2(cos(turn), sin(turn)));
+        float f = fwidth(across), fade = clamp(1.0 - f * 1.4, 0.0, 1.0);
+        float row = 0.5 + 0.5 * sin(across * 8.4 + n.r * 2.0);
+        float tram = smoothstep(0.35, 0.15, abs(abs(mod(across, 21.0) - 10.5) - 0.9)) * clamp(1.0 - f * 0.8, 0.0, 1.0);
+        float which = mod(crop, 5.0);
+        vec3 soil = vec3(0.155, 0.112, 0.072) * (0.8 + 0.4 * n.g);
+        vec3 c = which < 0.5 ? soil * 0.85
+          : which < 1.5 ? mix(soil, vec3(0.10, 0.17, 0.045), 0.62 + 0.3 * n.b)
+          : which < 2.5 ? vec3(0.36, 0.29, 0.155) * (0.8 + 0.35 * n.g)
+          : which < 3.5 ? mix(soil, col, 0.6 + 0.3 * n.b)
+          : mix(vec3(0.27, 0.235, 0.125), col, 0.35 * n.b);
+        c *= 1.0 - 0.38 * row * fade * (which < 1.5 ? 1.0 : 0.6);
+        return mix(c, soil * 0.9, tram * 0.7) * (0.82 + 0.36 * light / 0.12 * 0.5);
+      }
       // Lane paint. Returns white coverage in x and centre-line coverage in y.
       vec2 markings() {
         vec2 m = vec2(0.0);
@@ -518,7 +749,18 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       float layer = vG.x;
       gWater = layer > 5.5 && layer < 6.5;
       bool asphalt = layer < 0.5;
-      if (vRank < ${DRY_RANK}.5 && !gWater && max(abs(vCityPos.x), abs(vCityPos.z)) < uMapHalf && texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).b > 0.5) discard;
+      bool distant = vG.y < -0.5;
+      if (vRank < ${DRY_RANK}.5 && !gWater) {
+        if (distant ? texture2D(uSea, (vCityPos.xz - uSeaAt.xy) * uSeaAt.zw).r > 0.5
+          : max(abs(vCityPos.x), abs(vCityPos.z)) < uMapEdge && texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).b > 0.5) discard;
+      }
+      if (vG.w > ${FLAG_WILD}.0 - 0.5) {
+        // Grass in the country gives way to paving where houses stand close together.
+        vec2 wild = texture2D(uNoise, vCityPos.xz / 47.0).ga;
+        layer = vR.x + (wild.x - 0.5) * 0.7 + (texture2D(uNoise, vCityPos.xz / 5.0).a - 0.5) * 0.25 > ${PAVED} ? ${GROUND.concrete}.0 : ${GROUND.grass}.0;
+      }
+      asphalt = layer < 0.5;
+      farLamp = asphalt ? 0.3 : 0.12;
       vec3 up = normalize(vUp);
       // Walls are textured from the side.
       vec2 w2 = up.y < 0.4 ? vec2(vCityPos.x + vCityPos.z, vCityPos.y) : vCityPos.xz;
@@ -583,7 +825,8 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           col *= mix(vec3(0.80, 0.75, 0.68), vec3(0.92, 0.49, 0.40), red);
           col *= 1.0 - 0.35 * step(0.5, vG.z) * smoothstep(0.12 + soft, 0.12 - soft, abs(edge));
         }
-        if (vG.w > ${FLAG_STEPS - 1}.5) {
+        if (layer > 2.5 && layer < 3.5 && vG.z > 0.5) col = growth(col, vG.z, w2, lowN);
+        if (vG.w > ${FLAG_STEPS - 1}.5 && vG.w < ${FLAG_WILD - 1}.5) {
           // Each tread ends in a light edge above a dark riser.
           float t = fract(vR.y / 0.38);
           float far = clamp(fwidth(vR.y) * 2.5, 0.0, 1.0);
@@ -598,7 +841,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           // Tyre-polished wheel tracks and darker patches of repaired road.
           col *= 0.86 + 0.28 * lowN.b;
         }
-        vec2 baked = texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).rg;
+        vec2 baked = texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).rg * lampNear(vCityPos);
         col *= 1.0 - 0.6 * baked.g;
         // Water collects in the low spots of the noise and along the kerb.
         float gutter = asphalt ? smoothstep(${PUDDLE.kerbWidth.toFixed(1)}, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * ${PUDDLE.kerb} : 0.0;
@@ -711,31 +954,46 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         outgoingLight = outgoingLight * (1.0 - k * 0.75) + min(refl, vec3(12.0)) * k;
       }`,
   });
-  const group = new THREE.Group();
-  group.name = 'ground';
-  const mats = Object.values(RANK).map(surface);
-  const disposables: { dispose(): void }[] = [...mats];
-  const v = new THREE.Vector3();
-  for (const [key, all] of b.chunks) for (const [rank, idx] of byRank(all, b.g).entries()) {
-    if (!idx.length) continue;
+  return Object.values(RANK).map(surface);
+}
+
+/** Put ground on the graphics card. Far ground needs only two meshes: the land, and all that lies on it. */
+export function groundMeshes(a: GroundArrays, mats: THREE.Material[], merge = false): { meshes: THREE.Mesh[]; geometries: THREE.BufferGeometry[] } {
+  const position = new THREE.BufferAttribute(a.position, 3);
+  const normal = new THREE.BufferAttribute(a.normal, 4, true);
+  const aG = new THREE.BufferAttribute(a.aG, 4);
+  const aR = new THREE.BufferAttribute(a.aR, 4);
+  let { parts } = a;
+  if (merge) {
+    const top = parts.filter((p) => p.rank > 0);
+    const index = new Uint32Array(top.reduce((n, p) => n + p.index.length, 0));
+    let at = 0;
+    // Upper surfaces last: they are pulled forward by less than the GPU can tell apart at times, and then the last one wins.
+    for (const p of top.sort((p, q) => p.rank - q.rank)) {
+      index.set(p.index, at);
+      at += p.index.length;
+    }
+    parts = [...parts.filter((p) => p.rank === 0), ...(at ? [{ rank: mats.length - 1, always: false, index, box: top.reduce((b, p) => b.map((v, i) => (i < 3 ? Math.min : Math.max)(v, p.box[i])), top[0].box) }] : [])];
+  }
+  const geometries: THREE.BufferGeometry[] = [];
+  const meshes = parts.map(({ rank, always, index, box: b }) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', position);
     geo.setAttribute('normal', normal);
     geo.setAttribute('aG', aG);
     geo.setAttribute('aR', aR);
-    geo.setIndex(idx);
-    const box = new THREE.Box3();
-    for (const i of idx) box.expandByPoint(v.fromBufferAttribute(position, i));
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    const box = new THREE.Box3(new THREE.Vector3(...b.slice(0, 3)), new THREE.Vector3(...b.slice(3)));
     geo.boundingBox = box;
     geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     const mesh = new THREE.Mesh(geo, mats[rank]);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
-    mesh.frustumCulled = !key.startsWith('2000,');
+    mesh.frustumCulled = !always;
     // After buildings and cars, so that hidden road is never shaded. Top surfaces first, for the same reason.
     mesh.renderOrder = 1 + (mats.length - rank) * 0.01;
-    group.add(mesh);
-    disposables.push(geo);
-  }
-  return { group, disposables };
+    geometries.push(geo);
+    return mesh;
+  });
+  return { meshes, geometries };
 }

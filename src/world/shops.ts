@@ -73,6 +73,9 @@ export class SignAtlas {
   readonly texture: THREE.DataTexture;
   readonly rows: number;
   private cells = new Map<string, { i: number; w: number }>();
+  get names() {
+    return [...this.cells.keys()];
+  }
 
   constructor(names: string[]) {
     const unique = [...new Set(names)];

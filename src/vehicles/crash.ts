@@ -416,9 +416,7 @@ export class CrashSolver {
     }
     if (impact.strength > 0 && this.worst!.wall >= 0 && this.worst!.kind === 'wall') impact.wall = scene.wallAt(this.worst!.wall, impact.x, impact.z, impact.nx, impact.nz);
     this.jerk = Math.hypot(car.vx - v0x, car.vz - v0z);
-    const lim = scene.half - car.hw;
-    car.x = clamp(car.x, -lim, lim);
-    car.z = clamp(car.z, -lim, lim);
+    scene.keepIn(car);
   }
   private worst: Contact | null = null;
 

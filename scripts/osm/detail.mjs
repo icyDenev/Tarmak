@@ -1,4 +1,4 @@
-import { clipLine, pointInRing, projector, simplify } from './geo.mjs';
+import { boxOf, clipLine, grow, inBox, pointInRing, projector, simplify } from './geo.mjs';
 import { signFor } from './parody.mjs';
 
 /** Shops nearer to each other than this share one sign. */
@@ -16,11 +16,11 @@ export const landmarkKey = (city, tags) => LANDMARKS[city.id]?.find(([p]) => p.t
  */
 export function convertDetail(city, detail, district, water) {
   const { toLocal, toLonLat } = projector(city.center);
-  const half = city.size / 2;
+  const half = boxOf(city.box ?? city.size / 2);
   const out = [];
   const push = (type, coordinates, properties) => out.push({ type: 'Feature', properties, geometry: { type, coordinates } });
   const line = (el) => (el.geometry ?? []).filter(Boolean).map((p) => toLocal(p.lon, p.lat));
-  const inside = (p) => Math.abs(p[0]) < half - 4 && Math.abs(p[1]) < half - 4;
+  const inside = (p) => inBox(p, half, 4);
   const centre = (el) => {
     if (el.type === 'node') return toLocal(el.lon, el.lat);
     if (!el.bounds) return null;
@@ -39,7 +39,15 @@ export function convertDetail(city, detail, district, water) {
     if (el.type === 'way') open.push(ringOf(el));
     else for (const m of el.members ?? []) if (m.role !== 'inner') open.push(ringOf({ type: 'way', geometry: m.geometry }));
   }
-  const inOpen = (p) => open.some((r) => r && pointInRing(p, r));
+  const cells = new Map();
+  const C = 100;
+  for (const r of open) {
+    if (!r) continue;
+    const at = (k) => [Math.min(...r.map((p) => p[k])), Math.max(...r.map((p) => p[k]))].map((v) => Math.floor(v / C));
+    const [x0, x1] = at(0), [y0, y1] = at(1);
+    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) cells.set(`${i},${j}`, [...(cells.get(`${i},${j}`) ?? []), r]);
+  }
+  const inOpen = (p) => (cells.get(`${Math.floor(p[0] / C)},${Math.floor(p[1] / C)}`) ?? []).some((r) => pointInRing(p, r));
 
   const broad = [];
   const conifer = [];
@@ -75,12 +83,12 @@ export function convertDetail(city, detail, district, water) {
     if (t.historic === 'monument' || t.memorial === 'statue' || (t.tourism === 'artwork' && ['statue', 'sculpture'].includes(t.artwork_type))) statues.push([centre(el), t.historic === 'monument' ? 2 : 1]);
     if (['retaining_wall', 'city_wall', 'wall', 'hedge'].includes(t.barrier)) {
       const h = num(t.height) ?? { retaining_wall: 1.4, city_wall: 3, wall: 1.8, hedge: 1 }[t.barrier];
-      for (const piece of clipLine(simplify(line(el), 0.3), half - 4)) push('LineString', piece.map(toLonLat), { t: 'wall', h: Math.min(6, h), ...(t.barrier === 'hedge' ? { g: 1 } : {}) });
+      for (const piece of clipLine(simplify(line(el), 0.3), grow(half, -4))) push('LineString', piece.map(toLonLat), { t: 'wall', h: Math.min(6, h), ...(t.barrier === 'hedge' ? { g: 1 } : {}) });
     }
     if (['footway', 'path', 'cycleway', 'steps'].includes(t.highway) && !['sidewalk', 'crossing', 'traffic_island'].includes(t.footway) && !(num(t.layer) < 0) && !t.tunnel && t.area !== 'yes') {
       const steps = t.highway === 'steps';
       const w = num(t.width) ?? (steps ? 3 : 2.6);
-      for (const piece of clipLine(simplify(line(el), 0.3), half - 4)) {
+      for (const piece of clipLine(simplify(line(el), 0.3), grow(half, -4))) {
         const mid = piece[piece.length >> 1];
         if (steps || (inOpen(piece[0]) && inOpen(mid)) || (inOpen(mid) && inOpen(piece.at(-1)))) push('LineString', piece.map(toLonLat), { t: 'path', w: Math.max(1.2, Math.min(9, w)), ...(steps ? { s: 1 } : {}) });
       }
@@ -101,7 +109,7 @@ export function convertDetail(city, detail, district, water) {
   shops.sort((a, b) => Number(b.known) - Number(a.known));
   const kept = [];
   for (const s of shops) {
-    if (kept.some((k) => Math.hypot(k.p[0] - s.p[0], k.p[1] - s.p[1]) < SIGN_GAP)) continue;
+    if (kept.some((k) => Math.abs(k.p[0] - s.p[0]) < SIGN_GAP && Math.hypot(k.p[0] - s.p[0], k.p[1] - s.p[1]) < SIGN_GAP)) continue;
     kept.push(s);
     push('Point', toLonLat(s.p), { t: 'shop', n: s.n, b: s.b, f: s.f, k: s.k });
   }

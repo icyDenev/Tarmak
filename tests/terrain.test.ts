@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { parseCity } from '../src/world/osmLoader';
 import { HeightGrid, groundAt, groundPose, parseTerrain, useTerrain, type Terrain } from '../src/world/terrain';
+import { isRegion, openWhole } from './openMap';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../src/world/cities/${name}`, import.meta.url), 'utf8'));
 
@@ -36,7 +37,7 @@ describe('terrain', () => {
   });
 });
 
-describe.each(CITIES.map((c) => c.id))('ground of %s', (id) => {
+describe.each(CITIES.map((c) => c.id).filter((id) => !isRegion(id)))('ground of %s', (id) => {
   const file = read(`${id}.terrain.json`);
   const map = parseCity(read(`${id}.geojson`), parseTerrain(file));
   it('covers the district and names its source', () => {
@@ -56,7 +57,7 @@ describe.each(CITIES.map((c) => c.id))('ground of %s', (id) => {
   });
 });
 
-it('keeps the climb from the Varna shore to the centre', () => {
-  useTerrain(parseTerrain(read('varna.terrain.json')));
+it('keeps the climb from the Varna shore to the centre', async () => {
+  useTerrain((await openWhole('varna')).map.terrain);
   expect(groundAt(0, 0) - groundAt(500, 600)).toBeGreaterThan(20);
 });

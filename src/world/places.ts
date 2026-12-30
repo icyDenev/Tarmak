@@ -4,9 +4,9 @@ import type { CityId } from '../config';
 import type { Placement } from '../engine/instancing';
 import { makeRng } from '../util';
 import type { CollisionWorld } from './collision';
-import { type Building, type CityMap, pointInArea } from './osmLoader';
+import { type Building, type CityMap, inBounds, pointInArea } from './osmLoader';
 import { box, cyl, part } from './propModels';
-import { groundAt } from './terrain';
+import { landAt as groundAt } from './terrain';
 
 /**
  * Well-known squares of Varna, drawn after openly licensed photos: only facts are taken from the
@@ -46,14 +46,17 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
   varna: [{ x: 385, z: 60, r: 125, tries: 420, view: (x, z) => Math.abs((x - 316) * 0.55 - (z - 32) * 0.835) < 11 || Math.hypot(x - GATE_SQUARE[0], z - GATE_SQUARE[1]) < 33 }],
 };
 
+/** Signs that no shop in the map data has. */
+export const HOTEL_NAME = 'ХОТЕЛ ЧЕРНО МОРЦЕ';
+
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
-export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas'>, id: CityId) {
+export function clearPlaces(map: Pick<CityMap, 'box' | 'buildings' | 'details' | 'plazas'>, id: CityId) {
   if (id !== 'varna') return;
   const hotel = map.details.shops.find((s) => s.trade === 'hotel' && Math.hypot(s.x - 116, s.z + 94) < 40);
-  if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: 'ХОТЕЛ ЧЕРНО МОРЦЕ', back: '#23303f', letters: '#f0d58a' });
+  if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: HOTEL_NAME, back: '#23303f', letters: '#f0d58a' });
   // The broad way behind the gate, which the map draws as a footpath.
-  if (!map.details.paths.some((p) => p.pts === ALLEY)) map.details.paths.push({ pts: ALLEY, width: 17, steps: false });
-  if (!map.plazas.some((p) => p.rings[0] === STORE_SQUARE)) map.plazas.push({ rings: [STORE_SQUARE] });
+  if (inBounds(map.box, ALLEY[0], ALLEY[1]) && !map.details.paths.some((p) => p.pts === ALLEY)) map.details.paths.push({ pts: ALLEY, width: 17, steps: false });
+  if (inBounds(map.box, STORE_SQUARE[0], STORE_SQUARE[1]) && !map.plazas.some((p) => p.rings[0] === STORE_SQUARE)) map.plazas.push({ rings: [STORE_SQUARE] });
   const walls = COLONNADES.map((c) => c[2]);
   map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)));
 }
@@ -77,18 +80,19 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
   return n;
 }
 
-export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water'>, world: CollisionWorld): Places {
+export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' | 'beaches' | 'water'>, world: CollisionWorld): Places {
   const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [] }, lamps: [] };
   if (id === 'varna') {
-    for (const line of COLONNADES) colonnade(line, out, world);
-    const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && pointInArea(x, z, b));
+    const here = (x: number, z: number) => inBounds(map.box, x, z);
+    for (const line of COLONNADES) if (here(...line[0])) colonnade(line, out, world);
+    const at = (x: number, z: number) => map.buildings.find((b) => b.base < 1 && !b.guest && pointInArea(x, z, b));
     const base = at(130, -90), tower = at(95, -110), hall = at(297, -60), store = at(-405, 122);
     if (base) hotelBase(base, out, world);
     if (tower) hotelCrown(tower, out);
     if (hall) festivalHall(hall, at(320, -45), out);
     if (store) storeFront(store, out);
-    flowerBed(out, world);
-    fisherman(out, world);
+    if (here(337, 47)) flowerBed(out, world);
+    if (here(-124.5, 67.5)) fisherman(out, world);
     beach(map, out);
   }
   return out;
@@ -385,7 +389,7 @@ function beach(map: Pick<CityMap, 'buildings' | 'beaches' | 'water'>, out: Place
   const colors = ['#3f9fc4', '#2f7d4c', '#e2b93b', '#ece6d8'].map((c) => new THREE.Color(c));
   let n = 0;
   for (const b of map.buildings) {
-    if (!b.portrait?.beach) continue;
+    if (!b.portrait?.beach || b.guest) continue;
     n++;
     for (const { len, mid, ux, uz, nx, nz } of fronts(b, out, 6))
       for (let k = 2 - len / 2; k < len / 2 - 1.5; k += 3.9)

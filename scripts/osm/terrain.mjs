@@ -1,4 +1,4 @@
-import { pointInRing, projector } from './geo.mjs';
+import { boxOf, pointInRing, projector } from './geo.mjs';
 import { REACH } from './elevation.mjs';
 
 /** Half-size and spacing of the coarse grid under the scenery beyond the district. */
@@ -28,7 +28,7 @@ function rawProjector([lat0, lon0]) {
 }
 
 /** Average of a lookup over a round neighbourhood, weighted towards its middle. */
-function smooth(at, radius) {
+export function smooth(at, radius) {
   const ring = [[0, 0, 1]];
   for (const [r, w] of [[0.45, 0.8], [1, 0.4]])
     for (let a = 0; a < 8; a++) ring.push([Math.cos((a * Math.PI) / 4) * r * radius, Math.sin((a * Math.PI) / 4) * r * radius, w]);
@@ -45,20 +45,21 @@ function smooth(at, radius) {
   };
 }
 
-/** Square grid of heights. Row 0 is the northern edge, matching the game's z axis. */
-class Grid {
-  constructor(half, step) {
-    this.half = half;
+/** Grid of heights over a box (see `boxOf`). Row 0 is the northern edge, matching the game's z axis. */
+export class Grid {
+  constructor(box, step) {
+    [this.west, this.south, this.east, this.north] = boxOf(box);
     this.step = step;
-    this.n = Math.round((half * 2) / step) + 1;
-    this.v = new Float64Array(this.n * this.n);
+    this.n = Math.round((this.east - this.west) / step) + 1;
+    this.rows = Math.round((this.north - this.south) / step) + 1;
+    this.v = new Float64Array(this.n * this.rows);
   }
   each(fn) {
-    for (let j = 0; j < this.n; j++) for (let i = 0; i < this.n; i++) fn(-this.half + i * this.step, this.half - j * this.step, j * this.n + i, i, j);
+    for (let j = 0; j < this.rows; j++) for (let i = 0; i < this.n; i++) fn(this.west + i * this.step, this.north - j * this.step, j * this.n + i, i, j);
   }
   at(x, y) {
-    const u = Math.max(0, Math.min(this.n - 1.0001, (x + this.half) / this.step));
-    const v = Math.max(0, Math.min(this.n - 1.0001, (this.half - y) / this.step));
+    const u = Math.max(0, Math.min(this.n - 1.0001, (x - this.west) / this.step));
+    const v = Math.max(0, Math.min(this.rows - 1.0001, (this.north - y) / this.step));
     const i = Math.floor(u);
     const j = Math.floor(v);
     const [fx, fy] = [u - i, v - j];
@@ -68,8 +69,8 @@ class Grid {
 }
 
 /** Give water nodes heights that carry on from the land around them, so bridge decks run level across. */
-function fillWater(grid, wet) {
-  const { n, v } = grid;
+export function fillWater(grid, wet) {
+  const { n, rows, v } = grid;
   const known = Array.from(wet, (w) => !w);
   if (!known.some(Boolean)) return;
   let open = [...wet.keys()].filter((k) => wet[k]);
@@ -83,7 +84,7 @@ function fillWater(grid, wet) {
       let count = 0;
       for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
         const q = (j + b) * n + i + a;
-        if (i + a < 0 || i + a >= n || j + b < 0 || j + b >= n || !known[q]) continue;
+        if (i + a < 0 || i + a >= n || j + b < 0 || j + b >= rows || !known[q]) continue;
         sum += v[q];
         count++;
       }
@@ -101,13 +102,13 @@ function fillWater(grid, wet) {
       if (!wet[k]) continue;
       const i = k % n;
       const j = (k - i) / n;
-      if (!i || !j || i === n - 1 || j === n - 1) continue;
+      if (!i || !j || i === n - 1 || j === rows - 1) continue;
       v[k] = (v[k - 1] + v[k + 1] + v[k - n] + v[k + n]) / 4;
     }
 }
 
 /** Streets are graded: even out bumps along each one and level the ground from kerb to kerb. */
-function gradeRoads(grid, roads) {
+export function gradeRoads(grid, roads) {
   const SPACING = 5;
   const sum = new Float64Array(grid.v.length);
   const weight = new Float64Array(grid.v.length);
@@ -131,13 +132,13 @@ function gradeRoads(grid, roads) {
         w += g;
       }
       const target = s / w;
-      const ci = Math.round((p[0] + grid.half) / grid.step);
-      const cj = Math.round((grid.half - p[1]) / grid.step);
+      const ci = Math.round((p[0] - grid.west) / grid.step);
+      const cj = Math.round((grid.north - p[1]) / grid.step);
       const m = Math.ceil(reach / grid.step);
       for (let b = cj - m; b <= cj + m; b++)
         for (let a = ci - m; a <= ci + m; a++) {
-          if (a < 0 || b < 0 || a >= grid.n || b >= grid.n) continue;
-          const d = Math.hypot(-grid.half + a * grid.step - p[0], grid.half - b * grid.step - p[1]);
+          if (a < 0 || b < 0 || a >= grid.n || b >= grid.rows) continue;
+          const d = Math.hypot(grid.west + a * grid.step - p[0], grid.north - b * grid.step - p[1]);
           if (d > reach) continue;
           const g = 1 - d / (reach + 1);
           sum[b * grid.n + a] += target * g;
@@ -250,8 +251,8 @@ export function bakeTerrain(city, geo, elevation) {
   return {
     terrain: {
       attribution: SOURCES[city.elevation], datum,
-      half: inner.half, step: inner.step, heights: pack(inner, datum),
-      farHalf: far.half, farStep: far.step, farHeights: pack(far, datum),
+      half: city.size / 2, step: inner.step, heights: pack(inner, datum),
+      farHalf: FAR.half, farStep: far.step, farHeights: pack(far, datum),
     },
     stats: { low: Math.min(...inner.v), high: Math.max(...inner.v), grade95: steep[Math.floor(steep.length * 0.95)], gradeMax: steep.at(-1) },
   };

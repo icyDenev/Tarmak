@@ -14,6 +14,8 @@ export interface Road {
   cobble: boolean;
   name: string;
   localName: string;
+  /** Height of the deck at every point, where the road runs above the ground. */
+  ys?: number[];
 }
 
 export interface GraphNode {
@@ -32,11 +34,15 @@ export interface GraphEdge {
   b: number;
   road: Road;
   pts: number[];
+  /** Height of the deck at each point, for roads above the ground. */
+  ys?: number[];
   /** Distance along the edge at each point. */
   cum: number[];
   len: number;
   /** Part of the main connected network that AI cars use. */
   drivable: boolean;
+  /** Out in the country, without pavements. */
+  rural?: boolean;
 }
 
 export interface EdgePos {
@@ -57,7 +63,8 @@ export class RoadGraph {
   edges: GraphEdge[] = [];
   private grid = new Map<number, number[]>();
 
-  constructor(roads: Road[], signals: { x: number; z: number }[] = []) {
+  /** Edges longer than `longest` metres are cut where the road has a point, so that each lies in one part of the map. */
+  constructor(roads: Road[], signals: { x: number; z: number }[] = [], longest = Infinity) {
     const uses = new Map<string, number>();
     for (const r of roads) {
       const n = r.pts.length / 2;
@@ -80,10 +87,14 @@ export class RoadGraph {
     for (const road of roads) {
       const n = road.pts.length / 2;
       let start = 0;
+      let run = 0;
       for (let i = 1; i < n; i++) {
-        if (i < n - 1 && (uses.get(key(road.pts[i * 2], road.pts[i * 2 + 1])) ?? 0) < 2) continue;
+        run += Math.hypot(road.pts[i * 2] - road.pts[i * 2 - 2], road.pts[i * 2 + 1] - road.pts[i * 2 - 1]);
+        if (i < n - 1 && run < longest && (uses.get(key(road.pts[i * 2], road.pts[i * 2 + 1])) ?? 0) < 2) continue;
         const pts = road.pts.slice(start * 2, i * 2 + 2);
+        const ys = road.ys?.slice(start, i + 1);
         start = i;
+        run = 0;
         const cum = [0];
         for (let j = 1; j < pts.length / 2; j++)
           cum.push(cum[j - 1] + Math.hypot(pts[j * 2] - pts[j * 2 - 2], pts[j * 2 + 1] - pts[j * 2 - 1]));
@@ -92,7 +103,7 @@ export class RoadGraph {
         const a = nodeAt(pts[0], pts[1]);
         const b = nodeAt(pts[pts.length - 2], pts[pts.length - 1]);
         const id = this.edges.length;
-        this.edges.push({ id, a, b, road, pts, cum, len, drivable: road.kind !== 'w' });
+        this.edges.push({ id, a, b, road, pts, ys, cum, len, drivable: road.kind !== 'w' });
         for (const v of [a, b]) {
           this.nodes[v].edges.push(id);
           this.nodes[v].radius = Math.max(this.nodes[v].radius, road.width / 2);
@@ -203,6 +214,15 @@ export class RoadGraph {
     return out;
   }
 
+  /** Height of the road at distance s, or null where it lies on the ground. */
+  deckAt(edge: GraphEdge, s: number): number | null {
+    if (!edge.ys) return null;
+    s = clamp(s, 0, edge.len);
+    let i = 1;
+    while (i < edge.cum.length - 1 && edge.cum[i] < s) i++;
+    return edge.ys[i - 1] + ((edge.ys[i] - edge.ys[i - 1]) * (s - edge.cum[i - 1])) / (edge.cum[i] - edge.cum[i - 1] || 1);
+  }
+
   nearest(x: number, z: number, maxDist = 200, accept: (e: GraphEdge) => boolean = () => true): EdgePos | null {
     let best: EdgePos | null = null;
     let bd = maxDist;
@@ -290,6 +310,12 @@ export class RoadGraph {
     return best;
   }
 
+  /** Whether a road is on the floor of something at height `h`, `land` being the height of the ground there. */
+  sameFloor(e: GraphEdge, h: number, land: number) {
+    if (!e.ys) return h - land < 3;
+    return Math.min(...e.ys) - 4 < h && Math.max(...e.ys) + 4 > h;
+  }
+
   /** Roads whose centre line passes within `r` of a point. */
   forNearby(x: number, z: number, r: number, fn: (e: GraphEdge) => void) {
     const seen = new Set<number>();
@@ -302,8 +328,11 @@ export class RoadGraph {
           }
   }
 
-  /** Smallest distance from a point to the edge of any carriageway (negative when on a road). */
-  clearance(x: number, z: number, r: number, skip = -1) {
+  /**
+   * Smallest distance from a point to the edge of any carriageway (negative when on a road). With `level`, roads
+   * that pass well above or below that height do not count; `land` gives the height of those on the ground.
+   */
+  clearance(x: number, z: number, r: number, skip = -1, level?: number, land?: (x: number, z: number) => number) {
     let best = Infinity;
     this.forNearby(x, z, r + 20, (e) => {
       if (e.id === skip) return;
@@ -313,7 +342,10 @@ export class RoadGraph {
         const dx = e.pts[k * 2 + 2] - x0;
         const dz = e.pts[k * 2 + 3] - z0;
         const t = clamp(((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-        best = Math.min(best, Math.hypot(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2);
+        const d = Math.hypot(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2;
+        if (d >= best) continue;
+        if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > 2.2) continue;
+        best = d;
       }
     });
     return best;
