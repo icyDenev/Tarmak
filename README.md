@@ -39,6 +39,14 @@ On a phone, drag any free part of the screen to look around, pinch to move the c
 - `src/vehicles/wheelwork.ts` decides for every wheel what it stands in, what it throws up and which mark it leaves.
 - `src/engine/spray.ts` draws the drops, clouds and sheets of water. `src/engine/traces.ts` keeps the ruts, prints and puddle waves in textures that travel with the car; the shader in `src/world/ground.ts` reads them as heights and wetness.
 
+### Tyre smoke
+
+The smoke is a gas that the graphics chip moves through cells of air. Around the rear wheels these are 3.5 cm wide; two bigger boxes with cells of 14 and 56 cm take over what drifts away. Tyres and cars drag the air along, hot smoke rises, and clouds shade themselves and glow in lamps. When nothing smokes, none of it runs.
+
+- `src/vehicles/tyreHeat.ts`: how sliding warms a tyre until it smokes. `src/engine/smokeGrid.ts`: the boxes. `src/engine/tyreSmoke.ts` and `smokeShaders.ts`: moving, lighting and drawing the smoke.
+- The size of the boxes and the work per step for each quality are in `QUALITY` in `src/config.ts`. At Medium and Low the smoke still has 3.5 cm cells near the car, but the air there moves in 7 cm cells. If the frame rate drops below 42 while there is smoke, it takes fewer and simpler steps.
+- Smoke does not stop at walls; it drifts into them. Phones that cannot draw to half-float pictures get simple puffs instead.
+
 ### Your own car models
 
 **Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
