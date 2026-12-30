@@ -453,10 +453,25 @@ function porticoes(out: Places, world: CollisionWorld) {
   opera(box(24.4, 1.8, 4.4, 0, 15.4, 1.6), '#e6decc');
   opera(gable(25, 4.6, 4, 16.3, -0.4), '#e9e2d3');
   opera(gable(20, 3.3, 0.14, 16.8, 3.62), '#cfc6b2');
-  // National Bank, towards the City Garden.
-  const bank = stand(out, -99.9, -174.9, 0.79, 0.62);
-  colonnade(bank, 8, 32, 14, 0.75, 1, 0.9, '#d9d3c5');
-  bank(box(36, 1.6, 2.4, 0, 15.8, 0.7), '#cdc7b8');
+  // National Bank, towards the square: square piers under a flat canopy, wide steps, a clock on the tower.
+  const bank = stand(out, -93.6, -215.3, 0.613, -0.79);
+  steps(bank, 30, 5, 3.4, '#c9c0ac');
+  for (let i = 0; i < 10; i++) bank(box(0.9, 5.2, 0.9, (i - 4.5) * 2.75, 3.4, 2.4), '#e3d9c3');
+  bank(box(27.4, 0.6, 3.6, 0, 6.3, 1.7), '#e9dfc9');
+  for (let i = 0; i < 9; i++) bank(box(1.5, 3.8, 0.1, (i - 4) * 2.75, 2.7, 0.12), DARK, GILT);
+  bank(box(40.6, 0.45, 1.3, 0, 20.8, 0.3), '#e2d8c2');
+  stand(out, -99.9, -174.9, 0.79, 0.62)(box(71, 0.45, 1.3, 0, 20.8, 0.3), '#e2d8c2');
+  const clock = stand(out, -121.5 + 0.613 * 7.05, -219.5 - 0.79 * 7.05, 0.613, -0.79);
+  for (let i = 0; i < 12; i++) clock(box(0.18, 0.5, 0.1, 0, 1.45, 0).rotateZ((i / 12) * Math.PI * 2).translate(-3.6, 27.6, 0.1), '#3a352c');
+  clock(box(0.14, 1.2, 0.1, 0, 0.5, 0).translate(-3.6, 27.6, 0.12), '#3a352c');
+  clock(box(0.14, 0.9, 0.1, 0, 0.35, 0).rotateZ(-2).translate(-3.6, 27.6, 0.12), '#3a352c');
+  // Tall zinc bell on the corner of the insurers' house of around 1910.
+  const bell = stand(out, 170.2, -94.2, 0, -1);
+  bell(new THREE.LatheGeometry([[5.5, 0], [5.4, 1.2], [5, 3.4], [4.1, 5.8], [3, 7.4], [3.1, 7.9], [2.2, 8.3], [2, 9.8], [2.3, 10.1], [1.4, 10.6], [1.3, 12], [1.6, 12.3], [1.1, 13.4], [0.3, 14.3], [0.08, 16]].map(([r, y]) => new THREE.Vector2(r, y)), 16).translate(0, 26, 0), '#87939a', 0.35);
+  for (const k of [-0.7, 0, 0.7]) {
+    bell(new THREE.CylinderGeometry(0.6, 0.6, 0.5, 14).rotateX(Math.PI / 2).translate(0, 28.6, 5).rotateY(k), DARK, GILT);
+    bell(new THREE.TorusGeometry(0.75, 0.16, 6, 16).translate(0, 28.6, 5.2).rotateY(k), '#e4dccf');
+  }
 }
 
 /** A lion that strides along local x, on its plinth. */

@@ -182,7 +182,19 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   // Military club: a square tower with a balustrade at the crossing, a two-storey loggia on the boulevard.
   { at: [275, -82], ...CLUB, height: 14.6, storeys: 3, add: [{ at: [305.6, -83.2], size: [9.4, 9.4], turn: 26, from: 3, to: 21, storeys: 4, ...CLUB, flat: true }] },
   // National Bank.
-  { at: [-110, -190], ...CIVIC, wall: '#cdc7b8', columns: ['pilaster'], height: 20, roof: '#7a7468' },
+  {
+    at: [-110, -190], ...CIVIC, wall: '#efe4cb', columns: ['bankWindow'], ground: ['bankWindow'], storeys: 4, height: 21, roof: '#7a7468',
+    add: [{ at: [-121.5, -219.5], size: [15.6, 14], turn: 37.8, from: 17, to: 30, storeys: 3, ...CIVIC, wall: '#efe4cb', columns: ['bankWindow', 'bankWindow'], roof: '#7a7468' }],
+  },
+  // Round corners with domes along the yellow boulevard.
+  {
+    at: [207, -61], style: 'old', wall: '#f0d6ab', height: 20.8, storeys: 4, columns: ['oldWindowWhite'], balcony: null, shops: true, roof: '#7f8688', flat: true,
+    add: [{ at: [216.6, -69], size: [10, 10], sides: 16, from: 3.6, to: 23, storeys: 5, cap: ['d', 4], style: 'old', wall: '#f0d6ab', columns: ['oldWindowWhite'], balcony: null, roof: '#767f84' }],
+  },
+  {
+    at: [170, -79], style: 'old', wall: '#e4dccf', height: 24.1, columns: ['oldWindowWhite', 'oldDoorWhite'], balcony: 'iron', shops: true, mansard: '#7d878b',
+    add: [{ at: [170.2, -94.2], size: [10.4, 10.4], sides: 12, from: 3.6, to: 26, storeys: 6, style: 'old', wall: '#e4dccf', columns: ['oldDoorWhite'], balcony: null, flat: true, roof: '#7d878b' }],
+  },
   { at: [-170, -188], ...CIVIC, wall: '#cdc7b8', height: 19 },
   // Hotels and offices round the City Garden.
   { at: [-137, 42], style: 'grid', wall: '#d9d2bf', height: 29, flat: true, shops: true },

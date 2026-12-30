@@ -1,6 +1,6 @@
 import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
 
-export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade' | 'terrace' | 'sevenArch' | 'sevenBlank';
+export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade' | 'terrace' | 'sevenArch' | 'sevenBlank' | 'bankWindow';
 
 const OWN = 0.5, GLASS = 1;
 /** Outline of an opening with a round top: middle, half width, foot and springing line. */
@@ -43,6 +43,13 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     p.poly(arch(1.6, 0.52, 0.6, 1.9), '#1b2329', { z: -0.14, r: 0.1, k: GLASS });
   } },
   { name: 'sevenBlank', cities: ['sofia'], draw: courses },
+  { name: 'bankWindow', cities: ['sofia'], draw: (p) => { // smooth pale slabs with one small window each
+    p.wall('#f4ecda', 0.8);
+    p.blocks(5, 2, 'rgba(120,108,86,0.3)');
+    p.rect(0.88, 0.7, 1.44, 1.96, '#e2d8c2', { z: 0.06, k: OWN });
+    p.window(1, 0.8, 1.2, 1.74, '#4b4238', 2, 0, 0.3);
+    p.sill(0.84, 0.72, 1.52, '#d8cdb5', 0.12);
+  } },
   { name: 'terrace', cities: ['sofia'], draw: (p) => { // glazed café pavilion: black frame, warm light, tables inside
     p.rect(0, 0, BAY, FLOOR, '#1d1e20', { r: 0.5, k: OWN });
     for (const x of [0.06, 1.63]) {
