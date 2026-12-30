@@ -1,0 +1,16 @@
+name: List OSM names
+# Temporary: prints names, addresses and tags of buildings in the two Miami districts, to place them correctly. Removed before merging.
+on:
+  push:
+    branches: ['claude/project-thread-g094w0']
+    paths: ['.github/workflows/osm-names.yml', 'scripts/names/*']
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/names/list.mjs
