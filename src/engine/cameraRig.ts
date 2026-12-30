@@ -28,6 +28,17 @@ export class CameraRig {
 
   constructor(private cam: THREE.PerspectiveCamera) {}
 
+  /** How far this frame's camera was shaken off its path. */
+  readonly jolt = new THREE.Vector3();
+  /** The view has jumped to a new place since this was last set to false. */
+  cut = true;
+  private shown = '';
+
+  /** Distance from the camera to the car. */
+  get distance() {
+    return this.dist;
+  }
+
   /** Direction the view faces, whichever camera is on. */
   heading = 0;
 
@@ -35,6 +46,7 @@ export class CameraRig {
     this.yaw = this.heading = v.yaw;
     this.look.reset();
     this.orbit = 0;
+    this.cut = true;
     this.ground = groundAt(v.x, v.z, v.h);
   }
   bump(strength: number) {
@@ -44,6 +56,9 @@ export class CameraRig {
   update(dt: number, real: number, v: Vehicle, body: CarBody, world: CollisionWorld, busted: boolean) {
     const { cam, look } = this;
     const speed = v.speed;
+    const shown = busted ? 'busted' : CAMERA_NAMES[this.mode];
+    if (shown !== this.shown) this.cut = true;
+    this.shown = shown;
     look.update(real, speed);
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
     this.shake = damp(this.shake, 0, 5, real);
@@ -119,10 +134,8 @@ export class CameraRig {
       fov = (portrait ? 78 : 64) + clamp(speed / 70, 0, 1) * 14;
     }
     const k = this.shake * 0.12 + clamp((speed - 45) / 60, 0, 1) * 0.008;
-    if (k > 0.001) {
-      cam.position.x += (Math.random() - 0.5) * k;
-      cam.position.y += (Math.random() - 0.5) * k;
-    }
+    this.jolt.set(0, 0, 0);
+    if (k > 0.001) cam.position.add(this.jolt.set((Math.random() - 0.5) * k, (Math.random() - 0.5) * k, 0));
     if (portrait !== this.lastPortrait) cam.fov = fov;
     this.lastPortrait = portrait;
     cam.fov = lerp(cam.fov, fov, 1 - Math.exp(-4 * real));

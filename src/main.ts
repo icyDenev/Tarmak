@@ -48,6 +48,7 @@ try {
   ui.append(h('div.fatal', {}, h('h2', {}, 'This browser cannot show the game'), h('p', {}, 'Tarmak needs WebGL 2. Update your browser, or turn on hardware acceleration in its settings.')));
   throw err;
 }
+pipeline.lens.wanted = settings.effects;
 pipeline.setQuality(QUALITY[settings.quality]);
 const studio = new GarageScene(pipeline.renderer, pipeline.reflection);
 
@@ -78,6 +79,9 @@ function applySetting(key: keyof Settings) {
     case 'quality':
       pipeline.setQuality(QUALITY[settings.quality]);
       game?.setQuality(settings.quality);
+      break;
+    case 'effects':
+      pipeline.lens.wanted = settings.effects;
       break;
     case 'meter':
       hud?.setMeter(settings.meter);
@@ -357,6 +361,7 @@ function frame(real: number) {
     cityUniforms.uTime.value += real;
     const portrait = window.innerWidth < window.innerHeight;
     studio.update(real, pipeline.camera, portrait ? 0 : 0.09, portrait ? 0.07 : 0.1);
+    studio.focus(pipeline.lens, pipeline.camera, real);
     pipeline.render(studio.scene, real, [studio.floor]);
     garageUI.tick();
     return;

@@ -11,6 +11,7 @@ import { ON_PAVEMENT } from './facade/furniture';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { type Bank, type Bottom, buildGround, DECK, type DeckShape, type DeckSide, type GroundArrays, PARAPET, type Portal } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
+import type { Mirrored } from '../engine/rayField';
 import { CEILING, DECK_EDGE } from './decks';
 import { joinsLane, offsetSides, outlineOf } from './outline';
 import { type Area, type CityMap, inBounds, pointInArea, type Shop } from './osmLoader';
@@ -50,6 +51,9 @@ export interface Patch {
   shore: number[];
   /** Outlines for the light map, which darkens the ground beside walls. */
   footprints: number[][][];
+  /** Houses, and all that is not paved, as the car mirrors them. */
+  mirrored: Mirrored[];
+  soft: number[][][];
   /** Outlines of parks and woods, for the small map. */
   greens: number[][][];
   /** What the wheels stand on, one byte per square metre; only for tiles. */
@@ -106,7 +110,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
     return {
       ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
-      signs: [], shore: [], footprints: [], greens: [], surface: null,
+      signs: [], shore: [], footprints: [], greens: [], mirrored: [], soft: [], surface: null,
     };
   }
   const p = new Placer(map, config, world);
@@ -159,9 +163,12 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   }
   return {
     ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: packParts(parts), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
-    signs: b.signs, shore: p.shorePoints, footprints: map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
+    signs: b.signs, shore: p.shorePoints, footprints: [...map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), ...places.houses.map((q) => q.rings)], mirrored: [...map.buildings.filter((q) => !q.guest), ...places.houses].map(mirrored), soft: [...map.parks, ...map.beaches, ...map.water, ...(map.scenery?.woods ?? [])].map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
   };
 }
+
+/** What the car's paint has to know of a house. */
+const mirrored = ({ rings, base, y, height, tint, glazed }: Mirrored): Mirrored => ({ rings, base, y, height, glazed, tint: tint && { r: tint.r, g: tint.g, b: tint.b } });
 
 /** Keeps the sun off the cars in a tunnel. It lies hidden between the ceiling and the ground. */
 function roofShade(map: CityMap, e: GraphEdge): THREE.BufferGeometry {

@@ -30,6 +30,9 @@ export interface Building extends Area {
   portrait?: Portrait;
   /** Stands in the next tile and is drawn with that; here it is only in the way. */
   guest?: boolean;
+  /** Colour of its walls and whether they are mostly glass, once it has been built; the car mirrors these. */
+  tint?: { r: number; g: number; b: number };
+  glazed?: boolean;
 }
 export interface Path {
   pts: number[];

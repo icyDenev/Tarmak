@@ -3,6 +3,7 @@ import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
+import type { RayScene, RayWatcher, TreeKind } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import type { ModelId } from '../vehicles/fleet';
@@ -24,6 +25,7 @@ import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, 
 import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind, type PavementKind } from './facade/furniture';
 import { buildingMaterial } from './facade/material';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
+import { makeMicroTexture } from './micro';
 import { makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
 export interface ParkedCar {
@@ -45,7 +47,8 @@ interface SharedTextures {
 let shared: SharedTextures | null = null;
 /** Textures are made once and reused by every city. */
 export function getTextures(q: QualityConfig): SharedTextures {
-  if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
+  cityUniforms.uNoise.value ??= makeNoiseTexture();
+  cityUniforms.uMicro.value ??= makeMicroTexture(q.bumps ? 2 : 1);
   if (!shared || shared.facadeSize !== q.facade) {
     shared?.facade.dispose();
     shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
@@ -156,6 +159,9 @@ export class City implements Footings {
   readonly breakables: Breakables;
   /** Everything that lies or flies about: parts, poles, trees, rubble. */
   readonly loose: LooseThings;
+  /** What the car can mirror, by patch, and who wants to know when that changes. */
+  private rayScenes = new Map<Placed, RayScene>();
+  private mirror: RayWatcher | null = null;
   private fields = new Map<string, InstanceField>();
   private lamps!: InstanceField;
   private signals!: InstanceField;
@@ -270,6 +276,7 @@ export class City implements Footings {
     // Every prop shares one shader, which reads a per-instance state.
     geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
     f.mesh.castShadow = !!shadow;
+    if (material.userData.depth) f.mesh.customDepthMaterial = material.userData.depth;
     f.mesh.receiveShadow = true;
     if (!mirror) f.mesh.layers.set(NO_REFLECT);
     this.group.add(f.mesh);
@@ -316,6 +323,8 @@ export class City implements Footings {
   /** Everything solid, small or movable in a patch, in small steps. */
   private *fill(placed: Placed, box: Bounds): Generator<void> {
     const { patch, props, parked, lamps } = placed;
+    const trees: RayScene['trees'] = [];
+    const crowns: Record<string, TreeKind> = { tree: this.config.tree, parkTree: 'boulevard', conifer: 'conifer' };
     const slots = patch.parked.map((p) => {
       const slot = this.freeSlots.pop() ?? this.parked.length;
       this.parked[slot] = { ...p };
@@ -338,6 +347,7 @@ export class City implements Footings {
         for (let i = 0; i < n; i++) mine.push(i);
         if (kind === 'signal') this.signalInfo = patch.signalInfo;
         if (kind === 'lamp') lamps.push(...items);
+        if (crowns[kind]) for (const item of items) trees.push({ item, kind: crowns[kind] });
         this.fieldFor(kind, items);
         continue;
       }
@@ -349,11 +359,15 @@ export class City implements Footings {
         if (rule) this.breakables.register(f, rule, at);
         if (kind === 'signal') at.forEach((i, k) => (this.signalInfo[i] = patch.signalInfo[from + k]));
         if (kind === 'lamp') lamps.push(...items);
+        if (crowns[kind]) for (const item of items) trees.push({ item, kind: crowns[kind] });
         for (const i of at) mine.push(i);
         yield;
       }
     }
     if (this.map.region) this.addSigns(placed);
+    const scene: RayScene = { houses: patch.mirrored, greens: patch.soft.map((rings) => ({ rings })), trees, lamps, lampHead: this.lampHead };
+    this.rayScenes.set(placed, scene);
+    this.mirror?.put(scene);
     // Unpacked by now.
     patch.props = {};
     patch.solids = null;
@@ -364,8 +378,17 @@ export class City implements Footings {
   private freeSlots: number[] = [];
   private propPosts = new Map<string, PostKind>();
 
+  /** Tell someone what the car can mirror, now and whenever it changes. */
+  watch(w: RayWatcher) {
+    this.mirror = w;
+    for (const s of this.rayScenes.values()) w.put(s);
+  }
+
   /** Take a patch out of the scene. */
   private clear(p: Placed) {
+    const scene = this.rayScenes.get(p);
+    if (scene) this.mirror?.out(scene);
+    this.rayScenes.delete(p);
     for (const m of p.meshes) m.removeFromParent();
     for (const g of p.geometries) g.dispose();
     for (const [kind, indices] of p.props) {

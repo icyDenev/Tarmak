@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityId } from '../config';
 import type { Placement } from '../engine/instancing';
+import type { Mirrored } from '../engine/rayField';
 import { makeRng } from '../util';
 import { CATHEDRAL, placeCathedral } from './cathedral';
 import type { CollisionWorld } from './collision';
@@ -18,6 +19,8 @@ export interface Places {
   /** Fixed geometry in the prop material's format, in world coordinates. */
   parts: THREE.BufferGeometry[];
   props: Record<PlaceProp, Placement[]>;
+  /** Houses with a model of their own, for the small map and for mirrors. */
+  houses: Mirrored[];
   /** Street lamps, which get their posts with the others. */
   lamps: Placement[];
 }
@@ -84,7 +87,7 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
 }
 
 export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' | 'beaches' | 'water'>, world: CollisionWorld): Places {
-  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [] }, lamps: [] };
+  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [] }, houses: [], lamps: [] };
   if (id === 'varna') {
     const here = (x: number, z: number) => inBounds(map.box, x, z);
     for (const line of COLONNADES) if (here(...line[0])) colonnade(line, out, world);
@@ -94,7 +97,7 @@ export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' |
     if (tower) hotelCrown(tower, out);
     if (hall) festivalHall(hall, at(320, -45), out);
     if (store) storeFront(store, out);
-    if (here(CATHEDRAL.x, CATHEDRAL.z)) placeCathedral(groundAt, out.parts, world);
+    if (here(CATHEDRAL.x, CATHEDRAL.z)) out.houses.push(placeCathedral(groundAt, out.parts, world));
     if (here(337, 47)) flowerBed(out, world);
     if (here(-124.5, 67.5)) fisherman(out, world);
     beach(map, out);

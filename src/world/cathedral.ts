@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Mirrored } from '../engine/rayField';
 import type { CollisionWorld } from './collision';
 import { box, cyl, GLOW, part } from './propModels';
 
@@ -379,10 +380,11 @@ export function cathedralParts(rough = false): THREE.BufferGeometry[] {
 /** Outline on the ground, in the same measure. */
 const FOOT = [[-15, -15.2], [15, -15.2], [15.2, -13.6], [18.4, -11.8], [19, -9], [17.6, -6.2], [20.4, -2.6], [20.4, 2.6], [17.6, 6.2], [19, 9], [18.4, 11.8], [15.2, 13.6], [15, 15.2], [-15, 15.2], [-15, 5.3], [-22.6, 5.3], [-22.6, -5.3], [-15, -5.3]];
 
-export function placeCathedral(ground: (x: number, z: number) => number, parts: THREE.BufferGeometry[], world: CollisionWorld | null, rough = false) {
+export function placeCathedral(ground: (x: number, z: number) => number, parts: THREE.BufferGeometry[], world: CollisionWorld | null, rough = false): Mirrored {
   const { x, z, yaw } = CATHEDRAL, [s, c] = [Math.sin(yaw), Math.cos(yaw)];
   const foot = FOOT.map(([u, v]) => [x + u * c + v * s, z - u * s + v * c]);
   const y = Math.max(...foot.map(([a, b]) => ground(a, b))) + 0.1;
   for (const g of cathedralParts(rough)) parts.push(g.rotateY(yaw).translate(x, y, z));
   if (world) foot.forEach(([a, b], i) => world.addSegment(a, b, ...(foot[(i + 1) % foot.length] as [number, number])));
+  return { rings: [foot.flat()], base: 0, y, height: 18, tint: new THREE.Color(STONE), glazed: false };
 }

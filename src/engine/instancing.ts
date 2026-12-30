@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { CASTS, limitCasters, sendFirst, type View } from './cull';
+import { cascadeOf, CASTS, limitCasters, SEEN, sendFirst, type View } from './cull';
 import { NO_REFLECT } from './reflection';
+import { CASCADES } from './sunShadow';
 
 /** One placed copy of a prop. */
 export interface Placement {
@@ -57,13 +58,14 @@ export class InstanceField {
   readonly mesh: THREE.InstancedMesh;
   /** Placement indices of the copies within reach. */
   readonly near: number[] = [];
-  /** Placement index held by each instance that is drawn, those that throw a shadow into view first. */
+  /** Placement index held by each instance that is drawn, those that throw a shadow into view first, by cascade. */
   readonly live: number[] = [];
   /** Called when `live` has changed, to bring attributes that this class does not know up to date. */
   onList: (() => void) | null = null;
   /** Where the copies of `near` stand. */
   private placed: Float32Array;
-  private casters = 0;
+  /** How many copies at the front of the list each shadow cascade draws. */
+  private casters: number[] = new Array(CASCADES).fill(0);
   /** The view that `live` was chosen for. */
   private seen = -1;
   /** Furthest that any vertex is from the origin of the prop. */
@@ -84,7 +86,7 @@ export class InstanceField {
     this.mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, open ? capacity : Math.min(capacity, items.length)));
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
-    limitCasters(this.mesh, () => this.casters);
+    limitCasters(this.mesh, (c) => this.casters[c]);
     this.placed = new Float32Array(this.capacity * 16);
     geometry.computeBoundingSphere();
     this.size = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius;
@@ -178,6 +180,8 @@ export class InstanceField {
     const mirrored = !mesh.layers.isEnabled(NO_REFLECT);
     const matrices = mesh.instanceMatrix.array as Float32Array;
     const late: number[] = [];
+    const deep: number[][] = Array.from({ length: CASCADES }, () => []);
+    const last = mesh.castShadow ? view.lastCascade(size, this.radius) : -1;
     let n = 0;
     const show = (k: number) => {
       const it = items[near[k]];
@@ -188,11 +192,14 @@ export class InstanceField {
     live.length = near.length;
     for (let k = 0; k < near.length; k++) {
       const it = items[near[k]];
-      const sees = view.sees(placed[k * 16 + 12], placed[k * 16 + 13], placed[k * 16 + 14], size * Math.max(it.sx, it.sy, it.sz ?? 0), mirrored, mesh.castShadow);
-      if (sees & CASTS) show(k);
-      else if (sees) late.push(k);
+      const sees = view.sees(placed[k * 16 + 12], placed[k * 16 + 13], placed[k * 16 + 14], size * Math.max(it.sx, it.sy, it.sz ?? 0), mirrored, last >= 0);
+      if (sees & CASTS && cascadeOf(sees) <= last) deep[cascadeOf(sees)].push(k);
+      else if (sees & SEEN) late.push(k);
     }
-    this.casters = n;
+    deep.forEach((list, c) => {
+      list.forEach(show);
+      this.casters[c] = c <= last ? n : 0;
+    });
     late.forEach(show);
     live.length = mesh.count = n;
     mesh.visible = n > 0;

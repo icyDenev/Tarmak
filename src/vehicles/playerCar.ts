@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CarConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
+import { setRaySteps } from '../engine/rays';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { groundPose } from '../world/terrain';
 import { hullPoints, type LooseThings, RigidBody } from '../world/loose';
@@ -16,11 +17,14 @@ import type { Weathering } from './weathering';
  */
 export class PlayerCar {
   readonly root = new THREE.Group();
+  /** The parts that throw a shadow. */
+  readonly casters: THREE.Object3D[] = [];
   /** Body parts that pitch and roll on the suspension. */
   readonly body = new THREE.Group();
   readonly beams = makeConeMesh(2, 0.05);
   readonly uniforms = carUniforms();
   private paint: THREE.MeshPhysicalMaterial;
+  private glass: THREE.MeshPhysicalMaterial;
   private wheels: THREE.InstancedMesh;
   private calipers: THREE.InstancedMesh;
   private spin = 0;
@@ -40,11 +44,12 @@ export class PlayerCar {
     u.uToWorld.value = this.body.matrixWorld;
     u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
     this.paint = makeCarMaterial(u, model.skin);
-    const glass = makeGlassMaterial(u, !!model.skin);
+    const glass = this.glass = makeGlassMaterial(u, !!model.skin);
     const depth = makeCarDepth(u);
     this.setColor(color);
     [model.body, model.glass].forEach((geo, i) => {
       const mesh = new THREE.Mesh(geo, i ? glass : this.paint);
+      if (!i) this.casters.push(mesh);
       mesh.castShadow = i === 0;
       mesh.receiveShadow = i === 0;
       mesh.customDepthMaterial = depth;
@@ -63,10 +68,16 @@ export class PlayerCar {
     };
     this.wheels = spinning(model.wheel);
     this.wheels.castShadow = this.wheels.receiveShadow = true;
+    this.casters.push(this.wheels);
     this.calipers = spinning(model.caliper);
     this.root.add(this.body);
     this.trash.push(this.paint, glass, depth, this.beams, this.beams.geometry, this.beams.material as THREE.Material);
     this.pose(0, 0, 0, 0, 0);
+  }
+
+  /** Steps of the rays that show the street in paint and glass. */
+  setRays(steps: number) {
+    for (const m of [this.paint, this.glass]) setRaySteps(m, steps);
   }
 
   setColor(c: string) {
