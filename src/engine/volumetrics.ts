@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { cityUniforms } from './cityMaterial';
+import { OCCLUDE_GLSL, type OcclusionPass } from './occlusion';
 
 /**
  * Volumetric light. Cones and glows live in their own scene and are drawn at reduced resolution
@@ -121,7 +122,12 @@ export class VolumetricPass extends Pass {
   private w = 1;
   private h = 1;
 
-  constructor(private viewCamera: THREE.PerspectiveCamera, type: THREE.TextureDataType) {
+  /** Copies the picture, darkens its corners and adds the light, all in one go. */
+  private mixMat: THREE.ShaderMaterial;
+  /** The same with fog in front of the darkened picture. */
+  private fogMixMat: THREE.ShaderMaterial;
+
+  constructor(private viewCamera: THREE.PerspectiveCamera, type: THREE.TextureDataType, private occlusion: OcclusionPass) {
     super('VolumetricPass');
     this.needsSwap = false;
     this.needsDepthTexture = true;
@@ -159,15 +165,14 @@ export class VolumetricPass extends Pass {
     });
     // Tiny until there is any fog.
     this.fogTarget = new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false });
-    this.fogMat = new THREE.ShaderMaterial({
-      depthTest: false, depthWrite: false, transparent: true,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { ...volumeUniforms, uMap: { value: this.target.texture }, uFog: { value: this.fogTarget.texture } },
+    const fogShader = (over: boolean) => ({
+      uniforms: { ...volumeUniforms, uMap: { value: this.target.texture }, uFog: { value: this.fogTarget.texture }, ...(over && { uPicture: { value: null }, ...occlusion.uniforms }) },
       vertexShader,
       fragmentShader: /* glsl */ `
         varying vec2 vUv;
         uniform sampler2D uMap, uFog;
         ${DEPTH_GLSL}
+        ${over ? `uniform sampler2D uPicture;\n${OCCLUDE_GLSL}` : ''}
         void main() {
           // Fog behind an edge must not bleed onto what stands in front of it, so of the big pixels around
           // this one, those at another distance count for little.
@@ -185,6 +190,27 @@ export class VolumetricPass extends Pass {
           }
           fog /= sum;
           gl_FragColor = vec4(fog.rgb + texture2D(uMap, vUv).rgb, fog.a);
+          ${over ? `vec4 c = texture2D(uPicture, vUv);
+          gl_FragColor = vec4(c.rgb * (1.0 - (1.0 - c.a) * occluded(vUv)) * (1.0 - fog.a) + gl_FragColor.rgb, 1.0);` : ''}
+        }`,
+    });
+    this.fogMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      ...fogShader(false),
+    });
+    this.fogMixMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...fogShader(true) });
+    this.mixMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      uniforms: { uMap: { value: this.target.texture }, uPicture: { value: null }, ...occlusion.uniforms },
+      vertexShader,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        uniform sampler2D uMap, uPicture;
+        ${OCCLUDE_GLSL}
+        void main() {
+          vec4 c = texture2D(uPicture, vUv);
+          gl_FragColor = vec4(c.rgb * (1.0 - (1.0 - c.a) * occluded(vUv)) + texture2D(uMap, vUv).rgb, 1.0);
         }`,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.addMat);
@@ -211,7 +237,7 @@ export class VolumetricPass extends Pass {
   prepare(renderer: THREE.WebGLRenderer) {
     const old = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
-    for (const m of [this.shafts && this.shaftMat, this.fog && this.fogMat]) {
+    for (const m of [this.shafts && this.shaftMat, this.fog && (this.occlusion.enabled ? this.fogMixMat : this.fogMat)]) {
       if (!m) continue;
       this.quad.material = m;
       renderer.compile(this.quadScene, this.quadCam);
@@ -220,7 +246,7 @@ export class VolumetricPass extends Pass {
     renderer.setRenderTarget(old);
   }
 
-  override render(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget | null) {
+  override render(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget | null, outputBuffer: THREE.WebGLRenderTarget | null) {
     const cam = this.viewCamera;
     volumeUniforms.uNearFar.value.set(cam.near, cam.far);
     volumeUniforms.uTexel.value.set(1 / this.target.width, 1 / this.target.height);
@@ -238,13 +264,17 @@ export class VolumetricPass extends Pass {
         renderer.render(this.quadScene, this.quadCam);
       }
     }
-    const { fog } = this;
+    const { fog } = this, foggy = !!fog?.active;
     if (fog?.active) {
       if (this.fogTarget.width !== this.target.width || this.fogTarget.height !== this.target.height) this.fogTarget.setSize(this.target.width, this.target.height);
       fog.draw(renderer, cam, this.fogTarget);
     }
-    this.quad.material = fog?.active ? this.fogMat : this.addMat;
-    renderer.setRenderTarget(inputBuffer);
+    // With occlusion the picture moves on to the other buffer; without it, light and fog are simply laid over it.
+    this.needsSwap = this.occlusion.enabled;
+    const mat = this.needsSwap ? (foggy ? this.fogMixMat : this.mixMat) : foggy ? this.fogMat : this.addMat;
+    if (this.needsSwap) mat.uniforms.uPicture.value = inputBuffer!.texture;
+    this.quad.material = mat;
+    renderer.setRenderTarget(this.needsSwap ? outputBuffer : inputBuffer);
     renderer.render(this.quadScene, this.quadCam);
   }
 

@@ -15,7 +15,7 @@ import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
-const CHUNK = 250;
+const CHUNK = 125;
 
 class ChunkBuilder {
   /** Height added to everything: the ground floor of the building being added. */
@@ -245,6 +245,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   }
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
   const tint = new THREE.Color(seen?.wall ?? b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
+  b.tint = tint;
+  b.glazed = id === 'glass';
   const seed = Math.floor(rng() * 64);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
   const roofColor = new THREE.Color(seen?.roof ?? pick(rng, city.roofTints));

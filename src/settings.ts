@@ -15,6 +15,8 @@ export interface Settings {
   camera: number;
   /** The list of parts next to the car condition is open. */
   condition: boolean;
+  /** Depth of field, motion blur and film grain. */
+  effects: boolean;
   /** Frames per second and what they are spent on are shown while driving. */
   meter: boolean;
 }
@@ -34,6 +36,7 @@ export function loadSettings(): Settings {
   const base: Settings = {
     car: 'norda', colors: {}, city: 'sofia', time: 'night', weather: 'rain', mode: 'drive', quality: guessQuality(),
     steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0, condition: false, meter: false,
+    effects: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   };
   try {
     return { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>) };

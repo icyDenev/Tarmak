@@ -352,7 +352,8 @@ void main() {
     float open = 1.0;
     if (uShaded) {
       vec4 s = uShadowAt * vec4(w, 1.0);
-      if (all(greaterThan(s.xyz, vec3(0.0))) && all(lessThan(s.xyz, vec3(1.0)))) open = texture(uShadow, vec3(s.xy, s.z - 0.0006));
+      // The widest cascade fills this quarter of the map.
+      if (all(greaterThan(s.xyz, vec3(0.501, 0.501, 0.0))) && all(lessThan(s.xyz, vec3(0.999, 0.999, 1.0)))) open = texture(uShadow, vec3(s.xy, s.z - 0.0006));
     }
     float turn = 0.10 + 0.16 * forward(dot(eye, uSunDir), 0.55) + 0.05 * forward(dot(eye, uSunDir), -0.3);
     if (open > 0.0) sum += uSunLight * turn * 1.35 * open * left(along(p, uSunDir, 6));

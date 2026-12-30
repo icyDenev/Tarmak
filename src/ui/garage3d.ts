@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CarConfig } from '../config';
 import { flatTerrain, useTerrain } from '../world/terrain';
 import { cityUniforms } from '../engine/cityMaterial';
+import type { LensPass } from '../engine/lens';
 import type { PlanarReflection } from '../engine/reflection';
 import type { CityMap } from '../world/osmLoader';
 import { getCarModel } from '../vehicles/carFormat';
@@ -10,6 +11,7 @@ import { drawCityMap } from './mapDrawing';
 import { makeNoiseTexture } from '../world/textures';
 
 const FLOOR_SIZE = 19;
+const STILL = new THREE.Vector3();
 
 /** The launch scene: the chosen car on a dark mirror floor, over the street plan of the chosen city. */
 export class GarageScene {
@@ -114,6 +116,13 @@ export class GarageScene {
     u.uNight.value = u.uWet.value = u.uHeadPower.value = u.uHazeDensity.value = 0;
     u.uSpot.value.w = 0;
     for (const p of u.uPolice.value) p.w = 0;
+  }
+
+  /** A portrait lens: the car is sharp, the floor and the lights behind it are not. */
+  focus(lens: LensPass, cam: THREE.PerspectiveCamera, dt: number) {
+    const d = cam.position.length();
+    lens.follow(STILL, dt, true);
+    lens.aim({ near: d - 2.6, far: d + 2.6, blur: 0.007 }, dt, true);
   }
 
   private wanted = '';
