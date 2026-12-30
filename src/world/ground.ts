@@ -211,16 +211,17 @@ class GroundBuilder {
     }
   }
   /** Upright quad, seen from both sides. */
-  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number, flags = 0, ends = [[99, 0, -1, -1], [99, 0, -1, -1]]) {
+  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number, flags = 0, ends = [[99, 0, -1, -1], [99, 0, -1, -1]], rise = 0) {
     const out = this.bucket((x0 + x1) / 2, (z0 + z1) / 2);
     for (const s of [1, -1]) {
       const [nx, nz] = [-(z1 - z0) * s, (x1 - x0) * s];
       const g = [layer + 8 * (DRY_RANK + 1), 0, 0, flags];
-      const [r, q] = ends;
+      // With `rise` the shader can tell how high up the wall it is.
+      const [r, q] = ends, [rt, qt] = ends.map((c) => [c[0] + rise, ...c.slice(1)]);
       const a = this.vert(x0, foot0, z0, nx, 0, nz, g, r);
       this.vert(x1, foot1, z1, nx, 0, nz, g, q);
-      this.vert(x1, top1, z1, nx, 0, nz, g, q);
-      this.vert(x0, top0, z0, nx, 0, nz, g, r);
+      this.vert(x1, top1, z1, nx, 0, nz, g, qt);
+      this.vert(x0, top0, z0, nx, 0, nz, g, rt);
       if (s > 0) out.push(a, a + 1, a + 2, a, a + 2, a + 3);
       else out.push(a, a + 2, a + 1, a, a + 3, a + 2);
     }
@@ -351,9 +352,9 @@ class GroundBuilder {
         at(rim, k, 2, out[i], false), at(rim, k, 0, -out[i], false), at(rim, l, 0, -out[i + 1], true), at(rim, l, 2, out[i + 1], true)].map((c) => c.slice(2, 6)));
     }
     if (under.sunk) {
-      for (const { x0, z0, x1, z1, y0, y1, rail, t0, t1, s0, s1 } of sides) {
+      for (const { x0, z0, x1, z1, y0, y1, rail, t0, t1, s0, s1, right } of sides) {
         if (!rail) continue;
-        this.wall(x0, z0, x1, z1, t0!, t1!, y0 - 0.2, y1 - 0.2, GROUND.concrete, under.covered ? FLAG_ROOF : 0, [s0!, s1!].map((s) => [99, s, s, e.len - s]));
+        this.wall(x0, z0, x1, z1, t0!, t1!, y0 - 0.2, y1 - 0.2, GROUND.concrete, under.covered ? FLAG_ROOF : 0, [s0!, s1!].map((s) => [right ? 99 : 98, s, s, e.len - s]), 0.5);
         if (!under.covered) this.parapet(x0, z0, x1, z1, t0!, t1!);
       }
       for (const p of under.portals) {
@@ -372,7 +373,7 @@ class GroundBuilder {
         if ((q[1][0] - q[0][0]) * nz - (q[1][2] - q[0][2]) * nx > 0 !== side < 0) q.reverse();
         this.quad(q, [nx * side, 0, nz * side], concrete, plain);
       };
-      const h = rail ? PARAPET : 0;
+      const h = rail ? KERB : 0;
       face(y0 + h, y1 + h, foot(x0, z0, y0), foot(x1, z1, y1), 0, 1);
       if (!rail) continue;
       face(y0 + h, y1 + h, y0 - 0.1, y1 - 0.1, 0.24, -1);
@@ -418,6 +419,8 @@ class GroundBuilder {
 /** Land that is this built-up has paving between the houses instead of grass. */
 export const PAVED = 0.68;
 export const DECK = 1.3, PARAPET = 0.95;
+/** The low kerb that carries the railing of a bridge. */
+const KERB = 0.26;
 /** One edge of a stretch of deck. */
 export interface DeckSide {
   x0: number;
@@ -431,6 +434,8 @@ export interface DeckSide {
   nz: number;
   /** Has a wall along it; not where another carriageway joins. */
   rail: boolean;
+  /** On the right-hand side of the road as it is drawn. */
+  right: boolean;
   /** Filled in down to the ground. */
   solid: boolean;
   /** Top of the wall beside a road that lies in a cutting. */
@@ -551,8 +556,6 @@ export interface TileGround {
   /** Set beyond the edge of the map, where nothing is surveyed: true over the sea. */
   sea: ((x: number, z: number) => boolean) | null;
   decks: DeckShape[];
-  /** Crash barriers along motorways, as chains of points. */
-  rails: number[][];
   /** Seen from afar only: coarse, and without small things. */
   far: boolean;
 }
@@ -664,14 +667,6 @@ export function buildGround(map: CityMap, american: boolean, banks: Bank[], pavi
     if (far && r.sunk) continue;
     b.deck(outlineOf(graph, edge), [GROUND.asphalt + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, (r.kind === 'm' || r.kind === 'p' ? FLAG_EDGE : 0) + (r.covered ? FLAG_ROOF : 0)], piers, sides, { sunk: !!r.sunk, covered: !!r.covered, portals }, far ? { all: [], above: [] } : lanesBeside(graph, edge));
   }
-  if (!far) for (const pts of tile?.rails ?? [])
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      const [x0, z0, x1, z1] = pts.slice(i, i + 4);
-      const [h0, h1] = [groundAt(x0, z0), groundAt(x1, z1)];
-      b.wall(x0, z0, x1, z1, h0 + 0.78, h1 + 0.78, h0 + 0.46, h1 + 0.46, GROUND.sidewalk);
-      const l = Math.hypot(x1 - x0, z1 - z0) || 1;
-      b.wall(x0, z0, x0 + ((x1 - x0) * 0.12) / l, z0 + ((z1 - z0) * 0.12) / l, h0 + 0.72, h0 + 0.72, h0 - 0.1, h0 - 0.1, GROUND.sidewalk);
-    }
   return b.arrays();
 }
 
@@ -708,10 +703,11 @@ export function buildWater(map: CityMap): GroundArrays {
 }
 
 /** One material per rank: they differ only in how far they are pulled forward, so they share one shader program. */
-export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: PlanarReflection): THREE.MeshStandardMaterial[] {
+/** `worn` gives the sun-bleached, much repaired streets of Varna: pale asphalt, small paving stones, dry grass. */
+export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: PlanarReflection, worn = false): THREE.MeshStandardMaterial[] {
 
   const surface = (rank: number) => cityMaterial(new THREE.MeshStandardMaterial({ polygonOffset: rank > 0, polygonOffsetFactor: -PIXEL_LIFT * rank }), {
-    key: `ground-${american}`,
+    key: `ground-${american}-${worn}`,
     uniforms: {
       ...reflection.uniforms, ...traceUniforms,
       uGA: { value: tex.albedo }, uGD: { value: tex.detail },
@@ -862,7 +858,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
       if (vG.w > ${FLAG_WILD}.0 - 0.5 && !roofed) {
         // Grass in the country gives way to paving where houses stand close together.
         vec2 wild = texture2D(uNoise, vCityPos.xz / 47.0).ga;
-        layer = vR.x + (wild.x - 0.5) * 0.7 + (texture2D(uNoise, vCityPos.xz / 5.0).a - 0.5) * 0.25 > ${PAVED} ? ${GROUND.concrete}.0 : ${GROUND.grass}.0;
+        layer = vR.x + (wild.x - 0.5) * 0.7 + (texture2D(uNoise, vCityPos.xz / 5.0).a - 0.5) * 0.25 > ${PAVED} ? ${worn ? `(texture2D(uNoise, vCityPos.xz / 71.0).b + (texture2D(uNoise, vCityPos.xz / 9.0).g - 0.5) * 0.22 > 0.51 ? ${GROUND.grass}.0 : wild.y > 0.44 ? ${GROUND.asphalt}.0 : ${GROUND.concrete}.0)` : `${GROUND.concrete}.0`} : ${GROUND.grass}.0;
       }
       asphalt = layer < 0.5;
       farLamp = asphalt ? 0.3 : 0.12;
@@ -914,7 +910,9 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         diffuseColor.rgb = mix(vec3(0.012, 0.045, 0.06), vec3(0.02, 0.10, 0.13), 1.0 - uNight);
         if (vG.y > 0.5) diffuseColor.rgb = vec3(0.05, 0.42, 0.52);
       } else {
-        vec3 uvw = vec3(w2 / scale, layer);
+        bool slabs = ${worn} && layer > 0.5 && layer < 1.5 && up.y > 0.6 && vG.w < ${FLAG_STEPS - 1}.5;
+        if (slabs) scale = 2.1;
+        vec3 uvw = vec3(w2 / scale, slabs ? ${GROUND.pavers}.0 : layer);
         // Depth of the joints between the stones, in metres.
         float joint = asphalt ? 0.0 : layer < 1.5 ? 0.011 : layer < 2.5 ? 0.024 : layer > 6.5 ? 0.009 : 0.0;
         float away = length(vCityPos - cameraPosition), close = smoothstep(16.0, 9.0, away) * (1.0 - uSnow);
@@ -930,7 +928,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
           for (int i = 1; i <= 7 && over > 0.0; i++) {
             wasOver = over;
             at = float(i) / 7.0;
-            over = 1.0 - textureGrad(uGD, vec3(uvw.xy + run * at, layer), gx, gy).a - at;
+            over = 1.0 - textureGrad(uGD, vec3(uvw.xy + run * at, uvw.z), gx, gy).a - at;
           }
           if (at > 0.0) at -= -over / max(wasOver - over, 0.001) / 7.0;
           uvw.xy += run * at;
@@ -948,7 +946,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         if (deep && uNight < 0.9) {
           // A stone next to this spot can stand between it and the sun.
           vec2 out_ = uSunDir.xz / max(uSunDir.y, 0.12) * joint / scale;
-          float over = max(textureGrad(uGD, vec3(uvw.xy + out_ * 0.3, layer), gx, gy).a - 0.3, textureGrad(uGD, vec3(uvw.xy + out_ * 0.7, layer), gx, gy).a - 0.7) - gDetail.a;
+          float over = max(textureGrad(uGD, vec3(uvw.xy + out_ * 0.3, uvw.z), gx, gy).a - 0.3, textureGrad(uGD, vec3(uvw.xy + out_ * 0.7, uvw.z), gx, gy).a - 0.7) - gDetail.a;
           gSun = 1.0 - 0.85 * smoothstep(0.0, 0.25, over) * close;
         }
         #endif
@@ -980,6 +978,46 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         } else col *= 1.0 + (grain.w - 0.5) * 0.34 * fine;
         // A second, larger sample breaks up the repetition.
         col *= 0.72 + 0.56 * texture(uGA, vec3(w2 / (scale * 7.3), layer)).a;
+        if (${worn}) {
+          vec4 zone = texture2D(uNoise, w2 / 83.0);
+          if (asphalt) {
+            // Bleached by the sun, with darker squares where it was dug up and closed again.
+            col = mix(vec3(dot(col, vec3(0.333))), col, 0.6) * vec3(1.05, 1.0, 0.93) * (1.45 + 0.5 * zone.g);
+            vec2 q = vG.y > 0.0 ? vec2(vR.x / 2.7 + 0.5, vR.y / 7.3) : w2 / 6.1;
+            float h = hash21(floor(q) + floor(vG.y * 7.0));
+            vec2 f = abs(fract(q) - 0.5), s = fwidth(q) + 0.012;
+            float room = 0.47 - 0.25 * fract(h * 57.0);
+            float patch_ = step(0.86, h) * smoothstep(s.x, -s.x, f.x - 0.47) * smoothstep(s.y, -s.y, f.y - room);
+            col *= 1.0 - (0.18 + 0.24 * fract(h * 31.0)) * patch_;
+            col *= 1.0 + (texture2D(uNoise, w2 / 3.1).b - 0.5) * 0.35;
+          } else if (slabs) {
+            // Each stretch of pavement has the colour of the year it was laid in.
+            vec3 grey = vec3(1.12, 1.10, 1.04), sandy = vec3(1.25, 1.08, 0.82), red = vec3(1.18, 0.88, 0.74);
+            vec3 laid = mix(mix(grey, sandy, smoothstep(0.50, 0.54, zone.r)), red, smoothstep(0.60, 0.63, zone.a));
+            col *= laid * (0.78 + 0.4 * lowN.g);
+          } else if (layer > 2.5 && layer < 3.5 && vG.z < 0.5) {
+            // Straw and bare earth between the green.
+            float light = dot(col, vec3(0.35, 0.5, 0.15)), dry = smoothstep(0.36, 0.62, zone.g * 0.5 + texture2D(uNoise, w2 / 7.0).b * 0.5);
+            col = mix(mix(col, vec3(light) * vec3(0.95, 1.0, 0.62), 0.35), light * vec3(1.75, 1.45, 0.85), 0.7 * dry);
+            col = mix(col, vec3(0.24, 0.19, 0.125) * (0.7 + 0.6 * g0.a), 0.75 * smoothstep(0.60, 0.72, lowN.b * 0.5 + texture2D(uNoise, w2 / 2.6).g * 0.5));
+          }
+          // Old concrete seen from the side: pale, with streaks where the rain runs down.
+          if (!roofed && up.y < 0.4 && layer > 4.5 && layer < 5.5) col *= vec3(1.75, 1.68, 1.52) * (0.72 + 0.5 * texture2D(uNoise, vec2(w2.x / 1.9, w2.y / 14.0)).g);
+          if (roofed && up.y < 0.6) {
+            // The walls of the tunnel: pale and grimy, a row of columns on one side, seams on the other.
+            float side = floor(abs(vR.x) + 0.01), tall = fract(abs(vR.x)) * 2.0;
+            col = vec3(0.50, 0.48, 0.44) * (0.75 + 0.35 * g0.a) * (0.72 + 0.5 * texture2D(uNoise, vec2(vR.y / 2.3, vCityPos.y / 9.0)).g);
+            if (up.y < -0.5) {
+              float rib = abs(fract(vR.y / 1.75) - 0.5), w = fwidth(vR.y / 1.75) + 0.03;
+              col *= mix(0.38, 1.0, smoothstep(0.24 - w, 0.24 + w, rib));
+            } else if (side < 98.5) {
+              float gap = abs(fract(vR.y / 5.0) - 0.5) * 5.0, w = fwidth(vR.y) + 0.05;
+              float open_ = smoothstep(0.42 - w, 0.42 + w, gap) * box(tall, 0.05, 0.86);
+              col *= 1.0 - 0.8 * open_ * (0.75 + 0.25 * smoothstep(2.4, 0.5, gap));
+            } else col *= 1.0 - 0.45 * stripe(fract(vR.y / 2.5) - 0.5, 0.012);
+            if (up.y > -0.5) col *= 0.55 + 0.45 * smoothstep(0.0, 0.28, tall);
+          }
+        }
         if (layer > 0.5 && layer < 1.5 && vG.y > 0.0) {
           float curb = 1.0 - smoothstep(0.26, 0.30, abs(vR.x) - vG.y);
           col = mix(col, vec3(0.40, 0.39, 0.37), curb);
@@ -1117,7 +1155,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         vec3 own = diffuseColor.rgb * (lit + cityLight(vCityPos, up, up, vec2(1.0)));
         float daylight = exp(-max(depth, 0.0) / 7.0) * (above ? 0.5 : 0.9);
         outgoingLight = outgoingLight * daylight + own * inside;
-        if (above) outgoingLight += vec3(1.0, 0.87, 0.68) * 3.2 * box(abs(vR.x), 2.6, 2.9) * box(fract(vR.y / 7.0), 0.04, 0.39);
+        if (above) outgoingLight += vec3(1.0, 0.87, 0.68) * 3.2 * ${worn ? 'smoothstep(0.2, 0.15, length(vec2(abs(vR.x) - 2.75, (fract(vR.y / 7.0) - 0.215) * 7.0))) * 3.0' : 'box(abs(vR.x), 2.6, 2.9) * box(fract(vR.y / 7.0), 0.04, 0.39)'};
       }
       if (uReflectOn > 0.5 && (gWater || gDamp > 0.05)) {
         vec4 rp = uReflectMatrix * vec4(vCityPos, 1.0);

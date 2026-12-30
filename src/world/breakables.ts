@@ -188,7 +188,7 @@ export class Breakables {
   private topple(field: InstanceField, index: number, item: Placement, kind: Exclude<PostKind, 'tree'>, hit: BrokenPost) {
     const speed = Math.hypot(hit.vx, hit.vz) || 1;
     const [hx, hy, hz] = this.shape[kind];
-    const half = new THREE.Vector3(hx * item.sx, hy * item.sy, hz * item.sx);
+    const half = new THREE.Vector3(hx * item.sx, (item.tall ? 4.65 : hy) * item.sy, hz * item.sx);
     const rule = POST_RULES[kind];
     const body = new RigidBody(new THREE.Vector3(item.x, item.y + half.y + 0.03, item.z), half, new THREE.Vector3(), rule.mass, undefined, 0.01, 0.5, kind === 'bin' ? 0.35 : 0.2);
     body.q.setFromAxisAngle(UP, item.yaw);

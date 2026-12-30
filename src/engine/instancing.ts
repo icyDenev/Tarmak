@@ -14,6 +14,8 @@ export interface Placement {
   /** Depth, where it differs from the width. */
   sz?: number;
   color?: THREE.Color;
+  /** A street lamp of the tall kind. */
+  tall?: boolean;
   /** Lies on the ground, or in pieces. */
   down?: boolean;
   /** Radians it has been bent over while still standing. */

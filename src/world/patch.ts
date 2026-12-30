@@ -9,7 +9,7 @@ import { type CanopyArrays, buildCanopy } from './canopy';
 import { CollisionWorld, type PostKind, type PostRule, type Solids } from './collision';
 import { ON_PAVEMENT } from './facade/furniture';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
-import { type Bank, type Bottom, buildGround, DECK, type DeckShape, type DeckSide, type GroundArrays, PARAPET, type Portal } from './ground';
+import { type Bank, type Bottom, buildGround, DECK, type DeckShape, type DeckSide, type GroundArrays, PARAPET, PAVED, type Portal, sidewalkWidth } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
 import type { Mirrored } from '../engine/rayField';
 import { CEILING, DECK_EDGE } from './decks';
@@ -24,6 +24,7 @@ import { NYC_PROPS, placeStreet, type StreetProp } from './nyc/street';
 import { boardFrame, mastParts } from './roadside';
 import { part } from './propModels';
 import type { Board } from './shops';
+import { Bars, crashBarrier, deckBeams, deckFurniture, hasMedian, wireArm, wired } from './streetKit';
 import { drawTileSurfaces } from './surfaces';
 import { landAt } from './terrain';
 import { girth, TRUNK, treeRule } from './timber';
@@ -112,7 +113,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const built = o.built ?? (() => 1);
   if (far) {
     const decks = map.edges.filter((e) => e.ys).map((e) => deckShape(map, e));
-    const ground = buildGround(map, config.american, [], config.paving, { built, sea: o.sea ?? null, decks, rails: [], far });
+    const ground = buildGround(map, config.american, [], config.paving, { built, sea: o.sea ?? null, decks, far });
     const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
     return {
       ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
@@ -124,7 +125,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const railing = p.shore(banks);
   const decks = p.decks();
   const rails = map.scenery ? p.guardRails() : [];
-  const ground = buildGround(map, config.american, banks, config.paving, map.scenery && { built, sea: null, decks, rails, far });
+  const ground = buildGround(map, config.american, banks, config.paving, map.scenery && { built, sea: null, decks, far });
   const b = buildBuildings(map, config, world, o.aspect, o.spare);
   world.hi = Infinity;
   world.tag = 0;
@@ -147,7 +148,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const marks = buildLandmarks(map);
   const props: Record<string, Placement[]> = { ...street, railing, chair: marks.chairs, ...places.props };
   for (const [kind, items] of Object.entries(b.fixtures)) if (ON_PAVEMENT.has(kind)) props[kind] = items;
-  const SOLID: Record<string, Exclude<PostKind, 'tree'>> = { bollard: 'bollard', bin: 'bin', extra: config.american ? 'hydrant' : 'bench', chair: 'bin', parasol: 'bin', straw: 'bin', lounger: 'bin', terrace: 'bin', crates: 'bin', buckets: 'bin', aboard: 'bin' };
+  const SOLID: Record<string, Exclude<PostKind, 'tree'>> = { bollard: 'bollard', bin: 'bin', extra: config.american ? 'hydrant' : 'bench', fence: 'bollard', chair: 'bin', parasol: 'bin', straw: 'bin', lounger: 'bin', terrace: 'bin', crates: 'bin', buckets: 'bin', aboard: 'bin' };
   for (const [kind, items] of Object.entries(props)) {
     // Heights were given above the ground so far.
     for (const it of items) it.y += landAt(it.x, it.z);
@@ -170,13 +171,21 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   }
   // Shops do not put their things out over a cutting.
   const { decks: floors } = map.terrain;
-  if (floors) for (const [kind, items] of Object.entries(props)) if (items.some((it) => floors.open(it.x, it.z))) props[kind] = items.filter((it) => !floors.open(it.x, it.z));
+  if (floors) for (const [kind, items] of Object.entries(props)) if (kind !== 'bush' && items.some((it) => floors.open(it.x, it.z))) props[kind] = items.filter((it) => !floors.open(it.x, it.z));
   props.aircon = tanks.length ? roofs.filter((_, i) => i % 3 !== 0) : roofs;
   props.tank = tanks;
   for (const [kind, items] of Object.entries(b.fixtures)) if (!ON_PAVEMENT.has(kind)) props[kind] = items;
   const parts = [...places.parts, ...(marks.geometry ? [marks.geometry] : [])];
   if (map.scenery) {
-    for (const d of decks) if (d.edge.road.covered) parts.push(roofShade(map, d.edge));
+    const { bars } = p;
+    for (const d of decks) {
+      if (d.edge.road.covered) parts.push(roofShade(map, d.edge));
+      deckFurniture(d, map.graph, bars);
+      deckBeams(d, bars);
+    }
+    for (const r of rails) crashBarrier(r, landAt, bars);
+    const steel = bars.geometry();
+    if (steel) parts.push(steel);
     for (const m of map.scenery.masts) {
       parts.push(...mastParts(m));
       p.post(m.x, m.z, null, m.kind === 'pylon' ? 2.2 : m.kind === 'crane' ? 3 : 1.6, 90);
@@ -248,7 +257,7 @@ export function deckShape(map: CityMap, e: GraphEdge): DeckShape {
         const [x0, z0, y0] = at(t0), [x1, z1, y1] = at(t1);
         const top = (x: number, z: number, y: number) => (covered ? y + CEILING : Math.max(y, land(x, z)));
         if (last && last.rail === rail && last.solid === solid && !sunk) Object.assign(last, { x1, z1, y1 });
-        else sides.push((last = { x0, z0, x1, z1, y0, y1, nx: -tz * k, nz: tx * k, rail, solid, ...(sunk ? { t0: top(x0, z0, y0), t1: top(x1, z1, y1), s0: o.cum[i] + len * t0, s1: o.cum[i] + len * t1 } : {}) }));
+        else sides.push((last = { x0, z0, x1, z1, y0, y1, nx: -tz * k, nz: tx * k, rail, solid, right: k > 0, ...(sunk ? { t0: top(x0, z0, y0), t1: top(x1, z1, y1), s0: o.cum[i] + len * t0, s1: o.cum[i] + len * t1 } : {}) }));
       }
     }
     if (sunk) continue;
@@ -273,8 +282,16 @@ export function deckShape(map: CityMap, e: GraphEdge): DeckShape {
 
 const STEP = 3;
 
+/** A shrub, now and then a big or a flowering one. */
+function shrub(x: number, z: number, rng: () => number): Placement {
+  const s = 0.6 + rng() * rng() * 1.3, dry = rng();
+  return { x, y: -0.05, z, state: 1, yaw: rng() * 6.28, sx: s, sy: s * (0.75 + rng() * 0.5), color: new THREE.Color().setHSL(0.17 + dry * 0.12, 0.28, 0.72 + rng() * 0.22) };
+}
+
 /** Puts trees, lamps and everything else beside the streets, where there is room. */
 class Placer {
+  /** Railings, crash barriers and wires. */
+  readonly bars = new Bars();
   readonly parked: Patch['parked'] = [];
   readonly signalInfo: Patch['signalInfo'] = [];
   /** Reference direction of each signalled node, used to split approaches in two groups. */
@@ -446,6 +463,9 @@ class Placer {
     const rng = makeRng(2024 + seed);
     const lamps: Placement[] = [], trees: Placement[] = [], parkTrees: Placement[] = [], signals: Placement[] = [];
     const bollards: Placement[] = [], bins: Placement[] = [], extras: Placement[] = [], barriers: Placement[] = [];
+    // The tall steel ones along the avenues, and what grows and stands between the carriageways.
+    const masts: Placement[] = [], fences: Placement[] = [], bushes: Placement[] = [];
+    const town = !!map.scenery, green = makeRng(77 + seed);
     const conifers: Placement[] = [], statues: Placement[] = [], fountains: Placement[] = [];
     const leafTint = () => new THREE.Color().setHSL(0.24 + rng() * 0.05, 0.3, 0.82 + rng() * 0.16);
     const { decks } = map.terrain;
@@ -503,7 +523,7 @@ class Placer {
       const hw = r.width / 2;
       const walk = r.kind === 'w';
       if (e.ys) {
-        this.deckLamps(e, lamps);
+        this.deckLamps(e, lamps, masts);
         continue;
       }
       const off = walk ? hw - 0.8 : hw + 0.75;
@@ -511,7 +531,8 @@ class Placer {
       const cutB = graph.degree(graph.nodes[e.b]) >= 3 ? graph.nodes[e.b].radius + 2 : 2;
       const spacing = 28;
       const n = Math.floor((e.len - cutA - cutB) / spacing + 0.6);
-      const wide = hw > 6;
+      const wide = hw > 6, median = town && hasMedian(graph, e);
+      const avenue = town && !walk && (r.kind === 'm' || r.kind === 'p' || r.kind === 's' || (r.kind === 't' && hw > 3.6));
       // No lamps along country lanes and the motorway.
       if (!e.rural || (r.kind !== 'm' && r.kind !== 'r')) for (let i = 0; i < n; i++)
         for (const s of wide ? [1, -1] : [i % 2 ? 1 : -1]) {
@@ -519,8 +540,9 @@ class Placer {
           const [rx, rz] = [-at.dz * s, at.dx * s];
           const x = at.x + rx * off, z = at.z + rz * off;
           if (!free(x, z, 0.35, walk ? -99 : 0.3)) continue;
-          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: this.post(x, z, POST_RULES.lamp) });
+          (avenue ? masts : lamps).push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: this.post(x, z, POST_RULES.lamp) });
         }
+      if (town && !walk) this.verge(e, median, cutA, cutB, built, free, green, fences, bushes);
       // Trees and small props share the kerb line, between the lamps.
       for (let s0 = cutA + 5; s0 < e.len - cutB - 3; s0 += 9.5 + rng() * 5)
         for (const s of [1, -1]) {
@@ -532,8 +554,8 @@ class Placer {
           const roll = rng();
           const yaw = Math.atan2(rz, -rx) + Math.PI / 2;
           if (roll < (r.kind === 'r' ? 0.3 : e.rural ? 0.35 : 0.52)) {
-            if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || lamps.slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
-            const sc = 0.8 + rng() * 0.45;
+            if (known(x, z) || !free(x, z, 1.5, walk ? -99 : 0.55) || (avenue ? masts : lamps).slice(-12).some((l) => Math.hypot(l.x - x, l.z - z) < 3)) continue;
+            const sc = (0.8 + rng() * 0.45) * (avenue ? 1.25 : 1);
             trees.push(tree(x, z, sc, 0.25, false));
           } else if (e.rural) continue;
           else if (roll < 0.62 && free(x, z, 0.5, 0.3)) bins.push({ x, y: 0, z, yaw, sx: 1, sy: 1 });
@@ -638,15 +660,57 @@ class Placer {
           if (!inBounds(box, x, z) || known(x, z) || !free(x, z, 1.7, 1.4)) continue;
           (rng() < 0.18 ? conifers : trees).push(tree(x, z, 0.42 + rng() * 0.5, 0.25, false));
         }
+        for (let n = 1 + Math.floor(green() * 3); n > 0; n--) {
+          const k = Math.floor(green() * (r.length / 2)) * 2, a = green() * 6.283, d = 1.5 + green() * 6;
+          const x = r[k] + Math.cos(a) * d, z = r[k + 1] + Math.sin(a) * d;
+          if (inBounds(box, x, z) && free(x, z, 0.7, 2.6)) bushes.push(shrub(x, z, green));
+        }
       }
       const { woods, orchards, scrub } = map.scenery;
       for (const w of woods) scatter(w, 1 / 70, 4000, (x, z) => (w.kind || rng() < 0.12 ? conifers : trees).push(tree(x, z, 0.85 + rng() * 0.7, 0.35, rng() < 0.6)), 1.6);
+      for (const w of scrub) scatter(w, 1 / 130, 1500, (x, z) => bushes.push(shrub(x, z, green)), 0.6);
+      for (const w of map.parks) scatter(w, 1 / 260, 500, (x, z) => bushes.push(shrub(x, z, green)), 0.6);
+      // Greenery hangs over the mouths of a tunnel.
+      for (const e of map.edges) if (e.road.covered) for (const q of deckShape(map, e).portals) {
+        const l = Math.hypot(q.x1 - q.x0, q.z1 - q.z0), [ux, uz] = [(q.x1 - q.x0) / l, (q.z1 - q.z0) / l];
+        // The roof is on the side that is not open.
+        const [mx, mz] = [(q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2], back = decks?.open(mx - uz * 10, mz + ux * 10) ? -1 : 1;
+        for (let d = 0.4; d < l; d += 0.55) {
+          const off = back * (0.1 + green() * 0.7), x = q.x0 + ux * d - uz * off, z = q.z0 + uz * d + ux * off;
+          if (inBounds(box, x, z)) bushes.push({ ...shrub(x, z, green), y: 0.75 });
+        }
+      }
       for (const w of scrub) scatter(w, 1 / 420, 700, (x, z) => trees.push(tree(x, z, 0.38 + rng() * 0.4, 0.2, false)));
       for (const w of orchards) this.rows(w, (x, z) => {
         if (free(x, z, 0.8, 1)) trees.push(tree(x, z, w.kind ? 0.22 : 0.42 + rng() * 0.12, 0.1, false));
       });
     }
-    return { conifer: conifers, statue: statues, fountain: fountains, lamp: lamps, tree: trees, parkTree: parkTrees, signal: signals, bollard: bollards, bin: bins, extra: extras, barrier: barriers };
+    return { conifer: conifers, statue: statues, fountain: fountains, lamp: lamps, mast: masts, fence: fences, bush: bushes, tree: trees, parkTree: parkTrees, signal: signals, bollard: bollards, bin: bins, extra: extras, barrier: barriers };
+  }
+
+  /** Shrubs beyond the pavement, and the pipe fence with its strip of green between two carriageways. */
+  private verge(e: GraphEdge, median: boolean, cutA: number, cutB: number, built: (x: number, z: number) => number, free: (x: number, z: number, room: number, gap: number) => boolean, rng: () => number, fences: Placement[], bushes: Placement[]) {
+    const { graph } = this.map, { at } = this, hw = e.road.width / 2, out = hw + sidewalkWidth(e.road.kind, e.rural);
+    for (let s = cutA + 3; s < e.len - cutB - 3; s += 2.5) {
+      graph.at(e, s, at);
+      const [rx, rz] = [-at.dz, at.dx];
+      if (median) {
+        // One of the two carriageways brings the fence.
+        const x = at.x - rx * (hw + 0.55), z = at.z - rz * (hw + 0.55);
+        if ((at.dx > 0 || (at.dx === 0 && at.dz > 0)) && free(x, z, 0.1, 0.3)) fences.push({ x, y: 0, z, yaw: Math.atan2(-at.dz, at.dx), sx: 1, sy: 1 });
+        if (rng() < 0.45) {
+          const d = hw + 1.5 + rng() * 1.4, [bx, bz] = [at.x - rx * d, at.z - rz * d];
+          if (free(bx, bz, 0.4, 1)) bushes.push(shrub(bx, bz, rng));
+        }
+      }
+      for (const k of median ? [1] : [1, -1]) {
+        // They come in clumps, more of them where there are few houses.
+        const clump = Math.sin(s * 0.11 + e.id * 1.7 + k) * 0.5 + Math.sin(s * 0.041 + e.id) * 0.5;
+        if (clump < 0.15 || rng() > 0.6) continue;
+        const d = out + 0.7 + rng() * (e.rural ? 3 : 1.6), x = at.x + rx * d * k, z = at.z + rz * d * k;
+        if (built(x, z) < PAVED - 0.05 && free(x, z, 0.8, 1)) bushes.push(shrub(x, z, rng));
+      }
+    }
   }
 
   /** Orchards are planted in rows. */
@@ -656,7 +720,7 @@ class Placer {
     for (let x = Math.ceil(x0 / step) * step; x < x1; x += step) for (let z = Math.ceil(z0 / step) * step; z < z1; z += step) if (pointInArea(x, z, a)) put(x, z);
   }
 
-  private deckLamps(e: GraphEdge, lamps: Placement[]) {
+  private deckLamps(e: GraphEdge, lamps: Placement[], masts: Placement[]) {
     const { graph } = this.map;
     if (e.rural || e.len < 12 || e.road.covered) return;
     if (e.road.sunk) {
@@ -672,7 +736,7 @@ class Placer {
         }
       return;
     }
-    const off = e.road.width / 2 + 0.55;
+    const off = e.road.width / 2 + 0.55, wires = wired(e), tall = this.map.scenery && e.road.kind !== 'r' && e.road.kind !== 'w';
     const n = Math.max(1, Math.round(e.len / 30));
     for (let i = 0; i < n; i++) {
       const s = ((i + 0.5) * e.len) / n;
@@ -680,7 +744,8 @@ class Placer {
       const [rx, rz] = [-this.at.dz, this.at.dx];
       const x = this.at.x + rx * off, z = this.at.z + rz * off, y = graph.deckAt(e, s)!;
       if (graph.clearance(x, z, 4, e.id, y, landAt) < 0.5) continue;
-      lamps.push({ x, y: y - landAt(x, z), z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: this.post(x, z, POST_RULES.lamp, undefined, 10, y) });
+      if (wires) wireArm(x, y, z, -rx, -rz, this.bars);
+      (tall ? masts : lamps).push({ x, y: y - landAt(x, z), z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: this.post(x, z, POST_RULES.lamp, undefined, 10, y) });
     }
   }
 }

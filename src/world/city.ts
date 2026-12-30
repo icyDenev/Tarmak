@@ -17,6 +17,7 @@ import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, un
 import { HOTEL_NAME, placeProps, type PlaceProp } from './places';
 import { buildScreens } from './nyc/screens';
 import { buildSteam, meshBin, NYC_PROPS, type StreetProp } from './nyc/street';
+import { fenceGeometry, mastGeometry } from './streetKit';
 import { signMaterial, type Board, SignAtlas } from './shops';
 import { type Footings, SurfaceMap, surfaceKind } from './surfaces';
 import { landAt, onDeck, useTerrain } from './terrain';
@@ -78,7 +79,7 @@ const SIGNS = 'signs';
 /** Tiles are made by this many threads at once. */
 const WORKERS = 2;
 /** Every kind of prop that a whole city may have. */
-const KINDS = ['lamp', 'signal', 'tree', 'parkTree', 'conifer', 'bollard', 'bin', 'extra', 'barrier', 'railing', 'aircon', 'statue', 'fountain', 'chair', ...Object.keys(placeProps), ...Object.keys(FIXTURE_REACH)];
+const KINDS = ['lamp', 'mast', 'fence', 'bush', 'signal', 'tree', 'parkTree', 'conifer', 'bollard', 'bin', 'extra', 'barrier', 'railing', 'aircon', 'statue', 'fountain', 'chair', ...Object.keys(placeProps), ...Object.keys(FIXTURE_REACH)];
 
 interface SignField {
   f: InstanceField;
@@ -173,10 +174,13 @@ export class City implements Footings {
   private mirror: RayWatcher | null = null;
   private fields = new Map<string, InstanceField>();
   private lamps!: InstanceField;
+  /** Tall ones, in cities that have them. */
+  private masts: InstanceField | null = null;
   private signals!: InstanceField;
   private signalInfo: { node: number; group: number }[] = [];
   private disposables: { dispose(): void }[] = [];
-  private lampHead: { y: number; reach: number };
+  /** Where the light of a lamp hangs: its height, and how far it reaches over the road. */
+  private lampHead = (l: Placement) => (l.tall ? LAMP_HEAD.mast : this.config.american ? LAMP_HEAD.american : LAMP_HEAD.european);
   private coneColor = new THREE.Color();
   private lastNight = -1;
   /** Lamps that have a cone of light, and where the camera was when they were chosen. */
@@ -200,11 +204,10 @@ export class City implements Footings {
     this.loose = new LooseThings(this.world);
     this.breakables = new Breakables(this.world, this.loose, config.american);
     this.group.add(this.ground, this.breakables.group);
-    this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
     const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
-    this.groundMats = groundMaterials(config.american, tex.ground, reflection);
+    this.groundMats = groundMaterials(config.american, tex.ground, reflection, !!region);
     this.wallMat = buildingMaterial(tex.facade, q.interiors);
     this.disposables.push(...this.groundMats, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
@@ -237,6 +240,7 @@ export class City implements Footings {
     this.lamps ??= this.fieldFor('lamp', []);
     this.signals ??= this.fieldFor('signal', []);
     this.lamps.onList = () => this.showStates();
+    if (this.masts) this.masts.onList = () => this.showStates();
     this.signals.onList = () => this.showSignals(true);
     const old = cityUniforms.uLampMap.value;
     cityUniforms.uLampMap.value = this.lampTexture();
@@ -252,6 +256,9 @@ export class City implements Footings {
     const woods = region ? 1.5 : 1;
     switch (kind) {
       case 'lamp': return { geometry: lampGeometry(config.american), material: propMat, radius: 420 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
+      case 'mast': return { geometry: mastGeometry(), material: propMat, radius: 520 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
+      case 'fence': return { geometry: fenceGeometry(), material: propMat, radius: 130 * k, cap: 220, shadow: true, post: 'bollard' };
+      case 'bush': return { geometry: treeGeometry('bush'), material: leafMat, radius: 150 * k, cap: Math.round(620 * k), shadow: true, coloured: true };
       case 'signal': return { geometry: signalGeometry(config.american), material: propMat, radius: 380 * k, cap: 200, mirror: true, post: 'signal' };
       case 'tree': return { geometry: treeGeometry(config.tree), material: leafMat, radius: 330 * k, cap: 420 * woods, shadow: true, mirror: true, post: 'tree', coloured: true };
       case 'parkTree': return { geometry: treeGeometry('boulevard'), material: leafMat, radius: 300 * k, cap: 260, shadow: true, post: 'tree', coloured: true };
@@ -286,7 +293,7 @@ export class City implements Footings {
     let f = this.fields.get(kind);
     if (f) return f;
     const { geometry, material, radius, cap, shadow, mirror, post, coloured } = this.propSpec(kind);
-    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'signal', items ? undefined : { coloured: !!coloured });
+    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'mast' || kind === 'signal', items ? undefined : { coloured: !!coloured });
     // Every prop shares one shader, which reads a per-instance state.
     geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
     f.mesh.castShadow = !!shadow;
@@ -301,6 +308,7 @@ export class City implements Footings {
     }
     this.disposables.push(geometry, f.mesh);
     if (kind === 'lamp') this.lamps = f;
+    if (kind === 'mast') this.masts = f;
     if (kind === 'signal') this.signals = f;
     return f;
   }
@@ -360,7 +368,8 @@ export class City implements Footings {
         const items = unpackItems(packed, 0, n, post);
         for (let i = 0; i < n; i++) mine.push(i);
         if (kind === 'signal') this.signalInfo = patch.signalInfo;
-        if (kind === 'lamp') lamps.push(...items);
+        if (kind === 'mast') for (const it of items) it.tall = true;
+        if (kind === 'lamp' || kind === 'mast') lamps.push(...items);
         if (crowns[kind]) for (const item of items) trees.push({ item, kind: crowns[kind] });
         this.fieldFor(kind, items);
         continue;
@@ -372,7 +381,8 @@ export class City implements Footings {
         const at = f.add(items);
         if (rule) this.breakables.register(f, rule, at);
         if (kind === 'signal') at.forEach((i, k) => (this.signalInfo[i] = patch.signalInfo[from + k]));
-        if (kind === 'lamp') lamps.push(...items);
+        if (kind === 'mast') for (const it of items) it.tall = true;
+        if (kind === 'lamp' || kind === 'mast') lamps.push(...items);
         if (crowns[kind]) for (const item of items) trees.push({ item, kind: crowns[kind] });
         for (const i of at) mine.push(i);
         yield;
@@ -701,7 +711,8 @@ export class City implements Footings {
   /** Where the light of a lamp falls on the map, in pixels. */
   private lampAt(l: Placement): [number, number] {
     const n = this.lampCanvas.width, k = n / (this.lampHalf * 2);
-    const x = (l.x + Math.cos(l.yaw) * this.lampHead.reach + this.lampHalf) * k, y = (l.z - Math.sin(l.yaw) * this.lampHead.reach + this.lampHalf) * k;
+    const { reach } = this.lampHead(l);
+    const x = (l.x + Math.cos(l.yaw) * reach + this.lampHalf) * k, y = (l.z - Math.sin(l.yaw) * reach + this.lampHalf) * k;
     return this.map.region ? [x - Math.floor(x / n) * n, y - Math.floor(y / n) * n] : [x, y];
   }
 
@@ -861,9 +872,12 @@ export class City implements Footings {
 
   /** Fallen lamps go dark; state 3 lights nothing. */
   private showStates() {
-    const a = this.lamps.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
-    this.lamps.live.forEach((i, k) => a.setX(k, this.lamps.items[i].down ? 3 : 0));
-    a.needsUpdate = true;
+    for (const f of [this.lamps, this.masts]) {
+      if (!f) continue;
+      const a = f.mesh.geometry.getAttribute('iState') as THREE.InstancedBufferAttribute;
+      f.live.forEach((i, k) => a.setX(k, f.items[i].down ? 3 : 0));
+      a.needsUpdate = true;
+    }
   }
 
   update(cam: THREE.Vector3, time: number) {
@@ -921,8 +935,7 @@ export class City implements Footings {
     const max = mesh.instanceMatrix.count;
     const range = Math.min(190, this.lamps.reach);
     const near = night > 0.2
-      ? this.lamps.near
-        .map((i) => this.lamps.items[i])
+      ? [this.lamps, this.masts].flatMap((f) => f?.near.map((i) => f.items[i]) ?? [])
         .filter((l) => !l.down)
         .map((l) => [Math.hypot(l.x - cam.x, l.z - cam.z), l] as const)
         .filter(([d]) => d < range + CONE_STEP)
@@ -931,8 +944,9 @@ export class City implements Footings {
     this.coneReach = near.length > max ? Math.min(range, near[max][0] - CONE_STEP) : range;
     this.coneLamps = near.slice(0, max).map(([, l]) => l);
     this.coneLamps.forEach((l, i) => {
-      from.set(l.x + Math.cos(l.yaw) * this.lampHead.reach, l.y + this.lampHead.y, l.z - Math.sin(l.yaw) * this.lampHead.reach);
-      setCone(mesh, i, from, down, this.lampHead.y + 0.3, 3.3, color, 0);
+      const { y, reach } = this.lampHead(l);
+      from.set(l.x + Math.cos(l.yaw) * reach, l.y + y * l.sy, l.z - Math.sin(l.yaw) * reach);
+      setCone(mesh, i, from, down, y * l.sy + 0.3, l.tall ? 4 : 3.3, color, 0);
     });
     mesh.count = this.coneLamps.length;
     mesh.instanceMatrix.needsUpdate = true;

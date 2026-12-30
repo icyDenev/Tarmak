@@ -39,7 +39,7 @@ export interface RayScene {
   greens: { rings: number[][] }[];
   trees: { item: Placement; kind: TreeKind }[];
   lamps: Placement[];
-  lampHead: { y: number; reach: number };
+  lampHead(l: Placement): { y: number; reach: number };
 }
 
 interface Edge { ax: number; az: number; dx: number; dz: number; len: number; b: Mirrored }
@@ -107,8 +107,8 @@ export class RayField {
       file(this.trees, { x: item.x, z: item.z, y: item.y, r, sx: TREE_KINDS.indexOf(kind) * 8 + Math.min(7.5, item.sx), sy: item.sy, item }, item.x - r, item.x + r, item.z - r, item.z + r);
     }
     for (const item of scene.lamps) {
-      const x = item.x + Math.cos(item.yaw) * scene.lampHead.reach, z = item.z - Math.sin(item.yaw) * scene.lampHead.reach;
-      file(this.lamps, { x, z, y: item.y + scene.lampHead.y, item }, x, x, z, z);
+      const { y, reach } = scene.lampHead(item), x = item.x + Math.cos(item.yaw) * reach, z = item.z - Math.sin(item.yaw) * reach;
+      file(this.lamps, { x, z, y: item.y + y, item }, x, x, z, z);
     }
     for (const a of scene.greens) {
       const [x0, x1, z0, z1] = bounds(a.rings[0]);

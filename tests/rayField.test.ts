@@ -5,7 +5,7 @@ import { CAP, CROWNS, LAYERS, RAY_REACH, RayField, type RayScene, SPAN, TEXEL, T
 import { type Building, parseCity, pointInArea } from '../src/world/osmLoader';
 
 const box = (x0: number, z0: number, x1: number, z1: number, height: number, base = 0): Building => ({ rings: [[x0, z0, x1, z0, x1, z1, x0, z1]], y: 0, height, base });
-const scene = (buildings: Building[], rest: Partial<RayScene> = {}): RayScene => ({ houses: buildings, greens: [], trees: [], lamps: [], lampHead: { y: 6, reach: 1 }, ...rest });
+const scene = (buildings: Building[], rest: Partial<RayScene> = {}): RayScene => ({ houses: buildings, greens: [], trees: [], lamps: [], lampHead: () => ({ y: 6, reach: 1 }), ...rest });
 
 /** A copy of the texture, put together from the finished tiles as the graphics card does it. */
 function reader(f: RayField) {

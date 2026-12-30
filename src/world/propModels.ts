@@ -107,7 +107,7 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
 }
 
 /** Height of the light source above the road, and its distance from the pole towards the road (+x). */
-export const LAMP_HEAD = { american: { y: 8.1, reach: 2.2 }, european: { y: 6.4, reach: 0.9 } };
+export const LAMP_HEAD = { american: { y: 8.1, reach: 2.2 }, european: { y: 6.4, reach: 0.9 }, mast: { y: 9.15, reach: 2 } };
 
 export function lampGeometry(american: boolean): THREE.BufferGeometry {
   if (american) {
@@ -310,8 +310,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const aim = (g: THREE.BufferGeometry, d: THREE.Vector3, from: THREE.Vector3, spin = 0) => g.rotateY(spin).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.clone().normalize())).translate(from.x, from.y, from.z);
 
 /** Trees stand upright on the y axis, one geometry per kind, so that they can be cut through when hit. */
-export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'): THREE.BufferGeometry {
+export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer' | 'bush'): THREE.BufferGeometry {
   const rng = makeRng(kind.length);
+  if (kind === 'bush') return bushGeometry(rng);
   if (kind === 'palm') {
     const parts: THREE.BufferGeometry[] = [];
     let px = 0;
@@ -413,6 +414,22 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer'):
     nor.setXYZ(i, v.x, v.y, v.z);
   }
   return merged;
+}
+/** A shrub as wide as it is high, about 1.2 m: sprays of leaves that start near the ground. */
+function bushGeometry(rng: () => number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], green = new THREE.Color('#55753a');
+  for (let i = 0; i < 15; i++) {
+    const a = i * 2.39996, out = Math.sqrt((i + 0.5) / 15);
+    const d = new THREE.Vector3(Math.cos(a) * out * 1.25, 0.35 + (1 - out) * 1.1, Math.sin(a) * out * 1.25).normalize();
+    const c = green.clone().multiplyScalar(0.62 + 0.3 * d.y + rng() * 0.2);
+    parts.push(aim(card(0.95, 0.95 + rng() * 0.2, LEAF_U, c), d, new THREE.Vector3(Math.cos(a) * out * 0.35, 0.02, Math.sin(a) * out * 0.35), rng() * 6.28));
+  }
+  const g = mergeGeometries(parts.map(upright)), p = g.getAttribute('position'), n = g.getAttribute('normal'), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i), p.getY(i) * 0.9, p.getZ(i)).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  return g;
 }
 const upright = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
 
