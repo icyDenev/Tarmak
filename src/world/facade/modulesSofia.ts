@@ -1,0 +1,74 @@
+import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
+
+export type SofiaModule = 'churchTwin' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
+
+const OWN = 0.5, GLASS = 1;
+/** Outline of an opening with a round top: middle, half width, foot and springing line. */
+const arch = (x: number, r: number, y0: number, y1: number): [number, number][] => [
+  [x - r, y0], ...Array.from({ length: 15 }, (_, i): [number, number] => [x - Math.cos((i / 14) * Math.PI) * r, y1 + Math.sin((i / 14) * Math.PI) * r]), [x + r, y0],
+];
+const RED = '#a9614a';
+/** Plaster with courses of red brick. */
+const bands = (p: ModulePainter) => {
+  p.wall('#fbf4e4', 0.9);
+  for (let y = 0.1; y < FLOOR; y += 0.55) {
+    p.rect(0, y, BAY, 0.2, RED, { z: 0.015, k: OWN });
+    p.rect(0, y + 0.095, BAY, 0.012, '#7d4434', { k: OWN });
+    for (let x = 0; x < BAY; x += 0.25) p.rect(x, y, 0.012, 0.2, '#7d4434', { k: OWN });
+  }
+};
+
+/** Walls that only Sofia has: Byzantine churches and baths, red brick, and the stone fronts of the 1950s. */
+export const SOFIA_MODULES: ModuleSpec[] = [
+  { name: 'churchTwin', cities: ['sofia'], draw: (p) => { // three tall lights under one great arch
+    p.wall('#fdfaf2', 0.86);
+    p.blocks(8, 3, 'rgba(120,110,94,0.35)');
+    p.poly(arch(1.6, 1.36, 0.15, 1.78), '#f6f2e8', { z: 0.12 });
+    p.poly(arch(1.6, 1.16, 0.15, 1.78), '#e8e2d4', { z: -0.02 });
+    for (const [x, h] of [[0.86, 1.7], [1.6, 2.15], [2.34, 1.7]]) p.poly(arch(x, 0.27, 0.45, h), '#1b2329', { z: -0.12, r: 0.08, k: GLASS });
+    for (const x of [1.23, 1.97]) p.rect(x - 0.06, 0.4, 0.12, 1.6, '#f3efe4', { z: 0.08 });
+    p.rect(0, 3.16, BAY, 0.14, '#f6f2e8', { z: 0.14 });
+    p.shade(0, 3.0, BAY, 0.16, -0.3, 0);
+  } },
+  { name: 'bandArch', cities: ['sofia'], draw: (p) => {
+    bands(p);
+    p.poly(arch(1.6, 0.92, 0.5, 1.95), RED, { z: 0.08, k: OWN });
+    p.poly(arch(1.6, 0.76, 0.5, 1.95), '#f0e9d8', { z: 0.1, k: OWN });
+    p.poly(arch(1.6, 0.6, 0.6, 1.95), '#5b4a3c', { z: 0, k: OWN });
+    p.poly(arch(1.56, 0.5, 0.68, 1.95).map(([x, y]) => [x + 0.04, y]), '#1b2329', { z: -0.08, r: 0.08, k: GLASS });
+    p.rect(1.57, 0.68, 0.06, 1.75, '#5b4a3c', { z: 0, k: OWN });
+    p.rect(1.1, 1.9, 1, 0.06, '#5b4a3c', { z: 0, k: OWN });
+    p.sill(0.9, 0.56, 1.4, '#d9cfbb', 0.1);
+  } },
+  { name: 'bandBlank', cities: ['sofia'], draw: bands },
+  { name: 'brickArch', cities: ['sofia'], draw: (p) => { // late Roman brick
+    p.bricks(0, 0, BAY, FLOOR, [164, 96, 74]);
+    p.poly(arch(1.6, 0.86, 0.5, 1.9), '#8a4a38', { z: 0.03, k: OWN });
+    p.poly(arch(1.6, 0.6, 0.5, 1.9), '#1b2329', { z: -0.14, r: 0.1, k: GLASS });
+    p.bars(1.2, 0.5, 0.8, 1.9, 0.27, '#6d5a4b', 0.04, -0.1);
+    p.shade(0.7, 0.2, 1.8, 0.3, -0.25, 0);
+  } },
+  { name: 'pilaster', cities: ['sofia'], draw: (p) => { // giant order that runs on from floor to floor
+    p.wall('#f3eee2', 0.86);
+    p.window(0.92, 0.55, 1.36, 2.15, '#5a4a3b', 2, 0.28, 0.32);
+    p.rect(0.92, 0.1, 1.36, 0.4, '#d3cbba', { z: 0.05 });
+    p.rect(0.98, 0.16, 1.24, 0.28, '#c4bbaa', { z: 0.01 });
+    for (const x of [0, 2.72]) {
+      p.rect(x, 0, 0.48, FLOOR, '#ebe5d7', { z: 0.2 });
+      for (const f of [0.1, 0.23, 0.36]) p.rect(x + f, 0, 0.04, FLOOR, '#c9c1b0', { z: 0.13 });
+    }
+    p.shade(0.48, 0, 0.2, FLOOR, -0.35, 0, true);
+    p.shade(2.6, 0, 0.12, FLOOR, 0, -0.15, true);
+  } },
+  { name: 'arcade', cities: ['sofia'], draw: (p) => { // shops behind rusticated arches
+    p.wall('#e6dfd0', 0.9);
+    p.blocks(7, 2, 'rgba(70,62,50,0.6)');
+    p.poly(arch(1.6, 1.14, 0, 1.75), '#eee8db', { z: 0.08 });
+    p.poly(arch(1.6, 0.96, 0, 1.75), '#4a3d31', { z: -0.05, r: 0.5, k: OWN });
+    for (const [x, w] of [[0.72, 0.56], [1.34, 0.52], [1.92, 0.56]]) p.pane(x, 0.35, w, 1.4);
+    p.poly(arch(1.6, 0.84, 1.84, 1.86), '#1b2329', { z: -0.08, r: 0.08, k: GLASS });
+    p.rect(1.58, 1.84, 0.04, 0.86, '#4a3d31', { k: OWN });
+    p.rect(1.42, 2.78, 0.36, 0.3, '#e9e2d3', { z: 0.14 });
+    p.shade(0, 0, BAY, 0.4, 0, -0.35);
+  } },
+];

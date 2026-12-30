@@ -12,7 +12,7 @@ export interface Style {
   motifs: ModuleName[][];
   /** Upper floors of a wall that looks at a neighbour. */
   blank: ModuleName;
-  ground: ModuleName[];
+  ground: readonly ModuleName[];
   entry: ModuleName | null;
   shops: 'wood' | 'metal' | 'dark';
   tints: string[] | null;
@@ -88,6 +88,7 @@ export function styleOf(b: Building, x: number, z: number, area: number, city: C
   if (b.kind === 'k' || (h < 4.6 && area < 130)) return 'garage';
   const old = city.oldTown;
   const core = !!old && Math.hypot(x - old.x, z - old.z) < old.r;
+  if (core && city.oldTownMix && b.kind !== 'p' && h < 32) return draw(rng, city.oldTownMix[h > 20 ? 'high' : h > 13.5 ? 'mid' : 'low']);
   if (b.kind === 'p' || h > 27) return draw(rng, [['panel', 5], ['flats', 3], ['new', 1], ['grid', 1]]);
   if (h > 20) return draw(rng, core ? [['flats', 6], ['inter', 3], ['new', 2]] : [['flats', 6], ['panel', 2], ['new', 3]]);
   if (h > 13.5) return draw(rng, core ? [['inter', 5], ['flats', 3], ['old', 2], ['new', 2]] : [['flats', 5], ['inter', 2], ['new', 4]]);
@@ -95,7 +96,7 @@ export function styleOf(b: Building, x: number, z: number, area: number, city: C
 }
 
 /** Upper-floor modules for a wall of `n` bays. */
-export function planColumns(n: number, motif: ModuleName[]): ModuleName[] {
+export function planColumns(n: number, motif: readonly ModuleName[]): ModuleName[] {
   // Mirrored about the middle, as nearly every facade is.
   return Array.from({ length: n }, (_, i) => motif[Math.min(i, n - 1 - i) % motif.length]);
 }

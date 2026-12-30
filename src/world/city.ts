@@ -57,6 +57,18 @@ export function getTextures(q: QualityConfig, city: CityId): SharedTextures {
 /** The camera moves this far, in metres, before the lamps with a cone are chosen again. */
 const CONE_STEP = 6;
 
+/** Merge fixed geometry by square of the city, so that what is out of view is skipped. */
+function bySquare(parts: THREE.BufferGeometry[]): THREE.BufferGeometry[] {
+  const squares = new Map<string, THREE.BufferGeometry[]>();
+  for (const p of parts) {
+    p.computeBoundingBox();
+    const { min, max } = p.boundingBox!;
+    const k = `${Math.floor((min.x + max.x) / 500)},${Math.floor((min.z + max.z) / 500)}`;
+    squares.set(k, [...(squares.get(k) ?? []), p]);
+  }
+  return [...squares.values()].map((s) => mergeGeometries(s));
+}
+
 export const SIGNAL_GREEN = 11;
 export const SIGNAL_AMBER = 2.6;
 export const SIGNAL_ALL_RED = 1.4;
@@ -173,7 +185,7 @@ export class City {
       const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
       field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
     }
-    for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
+    for (const geometry of [marks.geometry, ...bySquare(places.parts)]) {
       if (!geometry) continue;
       const mesh = new THREE.Mesh(geometry, propMat);
       mesh.castShadow = mesh.receiveShadow = true;

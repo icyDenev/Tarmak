@@ -1,0 +1,481 @@
+import * as THREE from 'three';
+import type { CollisionWorld } from './collision';
+import type { CityMap } from './osmLoader';
+import type { Places } from './places';
+import { box, cyl, GLOW, part } from './propModels';
+import { SOFIA_PIECES } from './sofiaPortraits';
+import { NAMES } from './sofiaStreets';
+import { groundAt } from './terrain';
+
+/**
+ * Well-known places of Sofia, on top of `sofiaPortraits.ts`: porches, monuments and street life.
+ * Simplified original models from public facts such as sizes, counts and colours. Positions are
+ * metres east and south of the map's centre.
+ */
+
+/** Streets with a shop in nearly every ground floor. */
+const SHOPPING = new Set([NAMES.vitosha, 'Граф Игнатиев', 'Пиротска', 'Алабин', 'Солунска', 'Цар Шишман', 'Георги С. Раковски', 'бул. Княгиня Мария Луиза', 'бул. Патриарх Евтимий', 'Ангел Кънчев', 'Позитано']);
+
+/** Statues that get a model of their own. */
+const EAGLES: [number, number][] = [[905, 429], [913, 436], [885, 448], [893, 455]];
+const LIONS: [number, number][] = [[-469, -111], [-476, -82]];
+const RIDER = [476, 84], WISDOM = [-417, -383], SOLDIER_LION = [397, -187], LEVSKI = [718, -239];
+const REMADE = [...EAGLES, ...LIONS, RIDER, WISDOM, SOLDIER_LION];
+
+/** The palace of culture stands just past the edge of the map, at the end of the boulevard. */
+const NDK = { x: -612, z: 1088 };
+export const sofiaScenery = (x: number, z: number) => Math.hypot(x - NDK.x, z - NDK.z) < 125;
+
+const middle = (r: number[]) => {
+  let x = 0, z = 0;
+  for (let i = 0; i < r.length; i += 2) {
+    x += r[i];
+    z += r[i + 1];
+  }
+  return [(x * 2) / r.length, (z * 2) / r.length];
+};
+
+const onVitosha = (map: Pick<CityMap, 'roads'>, x: number, z: number) => map.roads.some((r) => r.kind === 'w' && r.localName === NAMES.vitosha && r.pts.some((_, i) => i % 2 === 0 && i + 3 < r.pts.length && lineGap(x, z, r.pts, i) < 14));
+function lineGap(x: number, z: number, p: number[], i: number) {
+  const [dx, dz] = [p[i + 2] - p[i], p[i + 3] - p[i + 1]];
+  const t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t);
+}
+
+/** Correct the map's rough shapes and mark the shopping streets. Runs before anything is built; a second run changes nothing. */
+export function prepareSofia(map: Pick<CityMap, 'buildings' | 'details' | 'roads'>): number {
+  let found = 0;
+  const gone = new Set<object>();
+  for (const p of SOFIA_PIECES) {
+    const [x, z, h] = p.of;
+    const b = map.buildings.find((q) => {
+      if (Math.abs(q.height - h) > 0.05 || q.portrait) return false;
+      const [a, c] = middle(q.rings[0]);
+      return Math.hypot(a - x, c - z) < 1.6;
+    });
+    if (!b) continue;
+    found++;
+    if (p.gone) {
+      gone.add(b);
+      continue;
+    }
+    b.portrait = { at: [x, z], ...p };
+    if (p.base !== undefined) b.base = p.base;
+    if (p.top) b.height = p.top;
+    if (p.rise) b.roofHeight = p.rise;
+    else if (b.roof && b.roof !== 'h') b.roof = undefined;
+    if (b.roof === 'h') b.roof = undefined;
+  }
+  for (const b of map.buildings) {
+    // Kiosks and pavilions are glazed boxes, not garages.
+    const [x, z] = middle(b.rings[0]);
+    if (b.portrait || b.base > 0 || b.height > 4.6 || !onVitosha(map, x, z)) continue;
+    b.height = 3.1;
+    b.portrait = { at: [x, z], style: 'glass', wall: '#ffffff', flat: true, shops: false };
+  }
+  if (gone.size) map.buildings = map.buildings.filter((b) => !gone.has(b));
+  const s = map.details.statues, keep: number[] = [];
+  for (let i = 0; i < s.length; i += 3) if (!REMADE.some(([x, z]) => Math.hypot(s[i] - x, s[i + 1] - z) < 4)) keep.push(s[i], s[i + 1], s[i + 2]);
+  map.details.statues = keep;
+
+  const near = new Set<number>(), key = (x: number, z: number) => Math.floor(x / 8) * 8192 + Math.floor(z / 8);
+  for (const r of map.roads) {
+    if (!SHOPPING.has(r.localName)) continue;
+    const reach = r.width / 2 + 9;
+    walk(r.pts, 5, (x, z) => {
+      for (let i = -reach; i <= reach; i += 4) for (let j = -reach; j <= reach; j += 4) if (i * i + j * j <= reach * reach) near.add(key(x + i, z + j));
+    });
+  }
+  for (const b of map.buildings) for (let i = 0; i < b.rings[0].length && !b.shops; i += 2) if (near.has(key(b.rings[0][i], b.rings[0][i + 1]))) b.shops = true;
+  return found;
+}
+
+/** Visit points at even steps along a line, with the direction there. */
+function walk(pts: number[], step: number, visit: (x: number, z: number, dx: number, dz: number) => void) {
+  let left = 0;
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const [ax, az, bx, bz] = pts.slice(i, i + 4), len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.01) continue;
+    for (; left < len; left += step) visit(ax + ((bx - ax) * left) / len, az + ((bz - az) * left) / len, (bx - ax) / len, (bz - az) / len);
+    left -= len;
+  }
+}
+
+// ---- building blocks ----------------------------------------------------------------------------
+
+const PALE = '#dfd9ca', DARK = '#33302c', BRONZE = '#4d4a3a', GOLD = '#c8952a', GRANITE = '#8f8d88', COPPER = '#7ba08e';
+type Spot = [number, number];
+/** Metal value of things that shine without rusting. */
+const GILT = 2;
+
+type Put = (g: THREE.BufferGeometry, color: string, metal?: number, glow?: number) => void;
+/** Things put down at a place, with local +z pointing along (nx, nz) and heights counted from the ground there. */
+function stand(out: Places, x: number, z: number, nx: number, nz: number, y = groundAt(x, z)): Put {
+  const yaw = Math.atan2(nx, nz);
+  return (g, color, metal = 0, glow = GLOW.none) => void out.parts.push(part(g, color, glow, metal).rotateY(yaw).translate(x, y, z));
+}
+
+/** A shape in the x/y plane with some thickness, its back at z. */
+const slab = (s: THREE.Shape, depth: number, z: number) => new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 9 }).translate(0, 0, z);
+/** Wall with round-topped openings, given as middle, width and height. */
+function arches(w: number, h: number, depth: number, z: number, holes: [x: number, w: number, h: number][], y = 0) {
+  const s = new THREE.Shape([[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]].map(([a, b]) => new THREE.Vector2(a, b)));
+  for (const [x, hw, hh] of holes) {
+    const r = hw / 2, p = new THREE.Path();
+    p.moveTo(x - r, 0.01);
+    p.lineTo(x + r, 0.01);
+    p.lineTo(x + r, hh - r);
+    p.absarc(x, hh - r, r, 0, Math.PI, false);
+    p.lineTo(x - r, 0.01);
+    s.holes.push(p);
+  }
+  return slab(s, depth, z).translate(0, y, 0);
+}
+const gable = (w: number, h: number, depth: number, y: number, z: number) => slab(new THREE.Shape([[-w / 2, 0], [w / 2, 0], [0, h]].map(([a, b]) => new THREE.Vector2(a, b))), depth, z).translate(0, y, 0);
+
+/** A row of columns with plinths and capitals. */
+function colonnade(put: Put, n: number, width: number, h: number, r: number, y: number, z: number, color = PALE) {
+  for (let i = 0; i < n; i++) {
+    const x = n > 1 ? (i / (n - 1) - 0.5) * width : 0;
+    put(box(r * 2.7, 0.35, r * 2.7, x, y + 0.17, z), color);
+    put(cyl(r, r * 0.84, h - 1, x, y + 0.35, z, 14), color);
+    put(cyl(r * 0.86, r * 1.25, 0.35, x, y + h - 0.65, z, 10), color);
+    put(box(r * 2.8, 0.32, r * 2.8, x, y + h - 0.16, z), color);
+  }
+}
+const steps = (put: Put, w: number, n: number, z: number, color = '#b9b3a6') => {
+  for (let i = 0; i < n; i++) put(box(w + (n - i) * 0.7, 0.18, 0.4 * (n - i) + 0.4, 0, 0.09 + i * 0.18, z + 0.2 * (n - i)), color);
+};
+const cross = (put: Put, x: number, y: number, z: number, s: number) => {
+  put(box(0.12 * s, 1.6 * s, 0.12 * s, x, y + 0.8 * s, z), GOLD, GILT);
+  put(box(0.9 * s, 0.12 * s, 0.12 * s, x, y + 1.1 * s, z), GOLD, GILT);
+};
+const onion = (r: number) => new THREE.LatheGeometry([[r * 0.72, 0], [r * 0.95, r * 0.3], [r, r * 0.75], [r * 0.82, r * 1.25], [r * 0.4, r * 1.75], [r * 0.12, r * 2.2], [0.001, r * 2.7]].map(([a, b]) => new THREE.Vector2(a, b)), 12);
+
+/** Turn a unit vector's front into world offsets. */
+const beside = (x: number, z: number, nx: number, nz: number, k: number, off: number): [number, number] => [x + nz * k + nx * off, z - nx * k + nz * off];
+
+export function buildSofia(out: Places, map: Pick<CityMap, 'buildings' | 'roads' | 'graph' | 'terrain'>, world: CollisionWorld) {
+  nevsky(out, world);
+  theatre(out, world);
+  party(out);
+  churches(out);
+  porticoes(out, world);
+  parliament(out);
+  monuments(out, world);
+  eaglesBridge(out, world);
+  boulevard(out, map, world);
+  palaceOfCulture(out, map.terrain.far.at(NDK.x, NDK.z));
+}
+
+function nevsky(out: Places, world: CollisionWorld) {
+  // West porch: three great arches under a gable, facing the square.
+  const n: Spot = [-0.984, -0.177], [x, z] = [479.6, -151.8];
+  const put = stand(out, x, z, ...n);
+  put(arches(19, 9.6, 1, 4.6, [[-5.9, 3.8, 6.4], [0, 4.6, 7.8], [5.9, 3.8, 6.4]]), PALE);
+  for (const s of [-1, 1]) put(arches(5, 9.6, 0.9, 0, [[0, 3.2, 6.2]]).rotateY((Math.PI / 2) * s).translate(s * 9.4, 0, 2.6), PALE);
+  put(box(19.8, 0.5, 6.4, 0, 9.8, 2.7), '#f6f2e8');
+  put(box(18.6, 0.3, 5.6, 0, 10.2, 2.6), COPPER);
+  put(new THREE.CylinderGeometry(3.3, 3.3, 5.6, 16, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 10, 2.6), COPPER);
+  put(new THREE.CylinderGeometry(3.1, 3.1, 0.2, 16, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 10, 5.5), '#d3b25c', 0.4);
+  steps(put, 19, 5, 5.4, '#c9c4b6');
+  for (const k of [-9, -3, 3, 9]) {
+    const [px, pz] = beside(x, z, ...n, k, 5.1);
+    world.addPost(px, pz, 0.8);
+  }
+  // Round gables over the big windows of the crossing.
+  for (const s of [1, -1]) {
+    const side: Spot = [0.177 * s, -0.984 * s], at = beside(527, -143.5, ...side, 0, 20.6);
+    const wall = stand(out, at[0], at[1], ...side, 26.5);
+    wall(new THREE.CylinderGeometry(7.6, 7.6, 3, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 14.5, -1.2), '#efeadf');
+    wall(new THREE.TorusGeometry(6.6, 0.42, 6, 22, Math.PI).translate(0, 14.5, 0.3), '#fbf8ef');
+    wall(new THREE.CylinderGeometry(5.6, 5.6, 0.2, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 14.5, 0.32), '#1f2528', GILT);
+    for (const k of [-3.3, -1.1, 1.1, 3.3]) wall(box(0.4, k * k > 5 ? 4.2 : 5.3, 0.3, k, 14.5 + (k * k > 5 ? 2.1 : 2.65), 0.42), '#f6f2e8');
+  }
+  const top = stand(out, 0, 0, 0, 1, 26.5);
+  for (const [cx, cz, h, s] of [[493, -151, 53, 1.9], [526, -144, 47, 2.1], [540, -141, 24, 1], [532, -126, 24, 1], [538, -157, 24, 1]]) cross(top, cx, h, cz, s);
+}
+
+function theatre(out: Places, world: CollisionWorld) {
+  // Six white columns under a gilded gable, towards the City Garden, between two towers with chariots.
+  const n: Spot = [-0.77, -0.64], [x, z] = [-34.4, 4];
+  const put = stand(out, x, z, ...n);
+  steps(put, 16, 6, 0.8);
+  colonnade(put, 6, 13.2, 9.6, 0.62, 1.1, 0.4);
+  put(box(15.4, 1.5, 3.4, 0, 11.4, -0.5), PALE);
+  put(box(16, 0.35, 4, 0, 12.3, -0.4), '#f6f2e8');
+  put(gable(15.6, 3.7, 2.6, 12.4, -1.6), PALE);
+  put(gable(13.4, 3, 0.16, 12.65, 1), '#b98f35', 0.5);
+  for (let i = 0; i < 9; i++) put(new THREE.SphereGeometry(0.42 - Math.abs(i - 4) * 0.045, 7, 6).scale(0.8, 1.5 - Math.abs(i - 4) * 0.12, 0.5).translate((i - 4) * 1.15, 13.35 + (4 - Math.abs(i - 4)) * 0.22, 1.2), GOLD, GILT);
+  for (const k of [-6.6, -3.96, -1.32, 1.32, 3.96, 6.6]) world.addPost(...beside(x, z, ...n, k, 0.4), 0.65);
+  for (const s of [-1, 1]) {
+    const at = beside(x, z, ...n, s * 11.8, -7.8), tower = stand(out, at[0], at[1], ...n, 25.4);
+    tower(box(7.2, 6, 7.2, 0, 19.6, 0), '#a54a40');
+    for (const y of [16.8, 22.4]) tower(box(7.8, 0.5, 7.8, 0, y, 0), PALE);
+    for (const [a, b] of [[-3.3, 3.62], [3.3, 3.62], [-1.1, 3.62], [1.1, 3.62]]) tower(box(0.55, 5, 0.3, a, 19.6, b), PALE);
+    for (const a of [-2.2, 0, 2.2]) tower(box(1.3, 3, 0.1, a, 19.5, 3.66), DARK, GILT);
+    tower(new THREE.SphereGeometry(3.2, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1).translate(0, 22.6, 0), '#6d7f74');
+    // Chariot with its lions and the goddess who drives it.
+    tower(box(2.6, 0.9, 1.5, 0, 24.9, 0), BRONZE);
+    tower(cyl(0.42, 0.24, 1.7, 0, 25.3, 0, 8), BRONZE);
+    tower(new THREE.SphereGeometry(0.24, 8, 6).translate(0, 27.2, 0), BRONZE);
+    for (const a of [-0.85, 0, 0.85]) {
+      tower(box(0.42, 0.72, 1.6, a, 25.2, 1.7), BRONZE);
+      tower(new THREE.SphereGeometry(0.34, 8, 6).translate(a, 25.75, 2.5), BRONZE);
+    }
+    for (const a of [-1.2, 1.2]) tower(new THREE.TorusGeometry(0.6, 0.1, 5, 14).rotateY(Math.PI / 2).translate(a, 24.95, -0.2), BRONZE);
+  }
+}
+
+/** Columns before the end that looks down the Largo, and the spire where the star stood. */
+function party(out: Places) {
+  const put = stand(out, -165.5, -321.5, -0.98, -0.2);
+  put(box(25.4, 5, 3, 0, 2.4, 0.4), '#c5bdac');
+  for (const x of [-7.4, 0, 7.4]) put(box(3.6, 4, 0.2, x, 2, 1.95), DARK, 1);
+  put(box(25.8, 0.4, 3.4, 0, 5.1, 0.5), PALE);
+  colonnade(put, 8, 22, 14.4, 0.8, 5.2, 0.9, '#e9e2d3');
+  put(box(25.6, 2.2, 3.2, 0, 20.8, 0.4), '#ddd5c4');
+  put(box(26.2, 0.5, 3.8, 0, 22.1, 0.5), PALE);
+  const top = stand(out, -154, -319, -0.98, -0.2, 27.2);
+  top(cyl(3, 2.6, 2.2, 0, 44.8, 0, 12), '#d3cbba');
+  top(cyl(1.5, 1.1, 2.4, 0, 47, 0, 10), '#d3cbba');
+  top(cyl(0.16, 0.05, 11, 0, 49.4, 0, 6), '#8d9295', 1);
+  flag(top, 0, 58.6, 0, 3.4);
+}
+/** White, green and red. */
+function flag(put: Put, x: number, y: number, z: number, w: number) {
+  ['#f2f2ee', '#1f8a5b', '#c8302b'].forEach((c, i) => put(box(w, w * 0.2, 0.05, x + w / 2 + 0.05, y - i * w * 0.2, z), c));
+}
+
+function churches(out: Places) {
+  // Russian church: gilded onions, a porch under a green gable, towards the boulevard.
+  const top = stand(out, 0, 0, 0, 1, 26.5);
+  for (const [x, z, y, r] of [[194.5, -130, 12.4, 1.15], [201, -127.2, 12.4, 1.15], [197.2, -137, 12.4, 1.15], [203.6, -133.8, 12.4, 1.15], [199, -132, 21, 0.95]]) {
+    top(onion(r).translate(x, y, z), GOLD, GILT);
+    cross(top, x, y + r * 2.6, z, 0.8);
+  }
+  const porch = stand(out, 193.6, -121.6, -0.44, 0.9);
+  porch(arches(5.4, 4.6, 0.5, 2.6, [[0, 2.6, 3.6]]), '#f2ecd9');
+  for (const s of [-1, 1]) porch(box(0.6, 4.6, 2.6, s * 2.4, 2.3, 1.4), '#f2ecd9');
+  porch(gable(6.4, 3.4, 3.4, 4.6, 0), '#4f8a68');
+  porch(gable(4.4, 2.2, 0.12, 4.75, 3.42), '#d9b45a', 0.4);
+  porch(onion(0.55).translate(0, 7.9, 1.6), GOLD, GILT);
+  // St Nedelya: arched west door under the bell tower.
+  const west = stand(out, -440.5, -246.9, -0.994, -0.11);
+  west(arches(9, 6.4, 1, 0.3, [[0, 3.4, 5]]), '#e2d8c2');
+  west(box(9.6, 0.4, 1.8, 0, 6.6, 0.7), PALE);
+  west(box(3, 4, 0.12, 0, 2, 0.2), '#54341f');
+  steps(west, 9, 3, 1.2);
+  for (const [x, z, h, s] of [[-416, -245, 28, 1.6], [-436.5, -247, 21.4, 1.1]]) cross(stand(out, x, z, 1, 0, 26.1), 0, h, 0, s);
+  // Mosque: three small domes over the porch.
+  const south = stand(out, -335.5, -556, -0.95, 0.2, 13.9);
+  for (const x of [-9, -3, 3, 9]) south(cyl(0.24, 0.2, 4.4, x, 0, 3.4, 10), PALE);
+  south(arches(19, 5.6, 0.5, 3.1, [[-6, 5.2, 4.9], [0, 5.2, 4.9], [6, 5.2, 4.9]]), '#c99b7e');
+  south(box(19.4, 0.3, 4.4, 0, 5.7, 1.4), PALE);
+  for (const x of [-6, 0, 6]) south(new THREE.SphereGeometry(2.4, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(x, 5.8, 1.2), '#858b8c');
+  // Eternal flame and the lion by the red church.
+  const soldier = stand(out, 392, -211, 0.1, 1);
+  soldier(box(9, 0.5, 5, 0, 0.25, 0), GRANITE);
+  soldier(box(4.4, 0.35, 2.6, 0, 0.6, -0.4), '#6e6c68');
+  soldier(new THREE.ConeGeometry(0.22, 0.8, 7).translate(0, 1.2, 0), '#ff9a3c', 0, GLOW.neon);
+}
+
+/** Rows of columns before the big stone fronts. */
+function porticoes(out: Places, world: CollisionWorld) {
+  // Courts: twelve giant columns above five arched doors, and the two lions beside the stairs.
+  const courts = stand(out, -476.6, -91, 0.974, 0.224);
+  courts(arches(44, 5.4, 2.4, 0.2, [-14, -7, 0, 7, 14].map((x): [number, number, number] => [x, 3.4, 4.6])), '#d6cebd');
+  courts(box(44.6, 0.4, 3.2, 0, 5.6, 1.4), PALE);
+  colonnade(courts, 12, 40, 13.4, 0.78, 5.8, 1.5, '#e4ddce');
+  courts(box(44, 1.8, 3, 0, 20.1, 1.3), '#ddd5c5');
+  courts(box(45, 0.5, 3.8, 0, 21.2, 1.5), PALE);
+  steps(courts, 40, 7, 2.8, '#c4beb0');
+  for (const [x, z] of LIONS) lion(stand(out, x, z, 0.974, 0.224), 1.35);
+  for (const [x, z] of LIONS) world.addBox({ x, z, yaw: 1.35, hl: 2.3, hw: 1.1 });
+  lion(stand(out, SOLDIER_LION[0], SOLDIER_LION[1], -0.3, 0.95), 1.1);
+  world.addBox({ x: SOLDIER_LION[0], z: SOLDIER_LION[1], yaw: 0, hl: 2, hw: 1 });
+
+  // University: the entrance that looks at the crossroads, with a gable and the two brothers seated beside it.
+  const uni = stand(out, 665.7, 110.7, -0.98, 0.12);
+  steps(uni, 15, 8, 2, '#c4beb0');
+  uni(arches(15, 7.4, 1, 2, [[-4.6, 3, 5.8], [0, 3, 5.8], [4.6, 3, 5.8]]), '#e4dfd2');
+  uni(box(15.6, 0.4, 3.4, 0, 7.6, 1.5), PALE);
+  colonnade(uni, 6, 13, 9.6, 0.6, 7.8, 2.2);
+  uni(box(15.4, 1.4, 3.2, 0, 18, 1.4), '#e4dfd2');
+  uni(gable(16, 3.6, 3, 18.7, -0.1), '#e9e4d8');
+  // National Library.
+  const library = stand(out, 746.8, -41.5, -0.98, -0.2);
+  steps(library, 28, 5, 2.4);
+  colonnade(library, 8, 25, 11.4, 0.7, 0.9, 2);
+  library(box(28, 2, 3.6, 0, 13.2, 1.4), '#eae5d8');
+  // Opera, towards Vrabcha.
+  const opera = stand(out, 327, -327.7, 0.14, 0.99);
+  steps(opera, 26, 6, 3);
+  colonnade(opera, 6, 21, 13.4, 0.85, 1.1, 2.6);
+  opera(box(24.4, 1.8, 4.4, 0, 15.4, 1.6), '#e6decc');
+  opera(gable(25, 4.6, 4, 16.3, -0.4), '#e9e2d3');
+  opera(gable(20, 3.3, 0.14, 16.8, 3.62), '#cfc6b2');
+  // National Bank, towards the City Garden.
+  const bank = stand(out, -99.9, -174.9, 0.79, 0.62);
+  colonnade(bank, 8, 32, 14, 0.75, 1, 0.9, '#d9d3c5');
+  bank(box(36, 1.6, 2.4, 0, 15.8, 0.7), '#cdc7b8');
+  // Presidency and council of ministers: the taller corner entrances on the Largo.
+  for (const [x, z, nx, nz] of [[-212, -225 - 74, 0.24, -0.97], [-187, -363, 0.2, 0.98]]) {
+    const corner = stand(out, x, z, nx, nz);
+    colonnade(corner, 4, 9, 9.5, 0.6, 0.2, 0.8, '#e4ddce');
+    corner(box(11, 1.1, 2.2, 0, 10.2, 0.6), PALE);
+  }
+}
+
+/** A lion that strides along local x, on its plinth. */
+function lion(put: Put, s: number) {
+  const g = (q: THREE.BufferGeometry, y = 0) => put(q.scale(s, s, s).translate(0, y, 0), BRONZE, 0.25);
+  put(box(3.4 * s, 1.5 * s, 1.5 * s, 0, 0.75 * s, 0), GRANITE);
+  const y = 1.5 * s;
+  g(new THREE.SphereGeometry(0.5, 10, 8).scale(2, 0.85, 0.75).translate(-0.1, 1.05, 0), y);
+  g(new THREE.SphereGeometry(0.58, 10, 8).scale(0.9, 1.1, 0.85).translate(0.75, 1.4, 0), y);
+  g(new THREE.SphereGeometry(0.33, 8, 7).translate(1.22, 1.6, 0), y);
+  g(box(0.3, 0.24, 0.28, 1.5, 1.5, 0), y);
+  for (const [x, z, t] of [[0.85, 0.25, 0.2], [0.55, -0.25, -0.2], [-0.75, 0.25, -0.25], [-0.95, -0.25, 0.2]]) g(new THREE.CylinderGeometry(0.17, 0.13, 1, 7).rotateZ(t).translate(x, 0.5, z), y);
+  g(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 5).rotateZ(0.9).translate(-1.45, 0.95, 0), y);
+}
+
+function parliament(out: Places) {
+  // Towards the monument: a raised middle with three arched windows, the motto and the flags.
+  const put = stand(out, 502.7, 31.8, -0.44, 0.9);
+  put(box(13, 14.6, 1.6, 0, 7.2, 0.2), '#f4f1e8');
+  put(arches(13, 6.6, 0.5, 1, [[-3.9, 2.3, 5], [0, 2.3, 5], [3.9, 2.3, 5]], 5.4), '#fbf9f2');
+  put(box(12, 5, 0.1, 0, 7.6, 1.02), DARK, GILT);
+  for (const x of [-3.9, 0, 3.9]) put(box(1.9, 3.4, 0.12, x, 2.2, 1.04), x ? DARK : '#54341f');
+  for (const y of [5.1, 12.4]) put(box(13.6, 0.36, 2.2, 0, y, 0.4), '#fdfbf5');
+  put(box(9.4, 0.8, 0.12, 0, 13.4, 1.05), '#d8cfae');
+  put(gable(13.6, 2.6, 1.8, 14.5, -0.5), '#fbf9f2');
+  put(cyl(0.07, 0.04, 5.6, 0, 16.6, 0, 6), '#d9dcdc');
+  flag(put, 0, 21.8, 0, 2.4);
+  steps(put, 8, 4, 1.4);
+  for (const x of [-10.4, 10.4]) {
+    put(box(6, 1, 1.4, x, 13, 0), '#fbf9f2');
+    put(cyl(0.05, 0.04, 4, x, 2.6, 0.8, 6), '#d9dcdc');
+    flag(put, x, 6.3, 0.8, 1.6);
+  }
+}
+
+function monuments(out: Places, world: CollisionWorld) {
+  // The Tsar Liberator on his horse: black granite, a bronze ring of figures and a broad stepped foot.
+  {
+    const put = stand(out, RIDER[0], RIDER[1], 0.44, -0.9);
+    for (let i = 0; i < 3; i++) put(cyl(6.2 - i, 6 - i, 0.3, 0, i * 0.3, 0, 28), '#8b8983');
+    put(cyl(3.3, 3.1, 2.4, 0, 0.9, 0, 22), '#4a4846');
+    for (let i = 0; i < 20; i++) put(cyl(0.3, 0.2, 1.7, Math.sin(i * 0.314) * 3.25, 3.3, Math.cos(i * 0.314) * 3.25, 6), BRONZE, 0.2);
+    put(cyl(3.3, 3.3, 1.7, 0, 3.3, 0, 22), BRONZE, 0.2);
+    put(cyl(3.7, 3.9, 0.35, 0, 5, 0, 22), '#5c5a57');
+    put(cyl(2.4, 2.1, 2.6, 0, 5.35, 0, 18), '#4a4846');
+    put(cyl(2.5, 2.5, 0.35, 0, 7.95, 0, 18), '#5c5a57');
+    horse(put, 8.3, 1.75);
+    world.addPost(RIDER[0], RIDER[1], 6.1);
+  }
+  // St Sofia: a slender column with the goddess, a wreath in one hand and an owl on her arm.
+  {
+    const put = stand(out, WISDOM[0], WISDOM[1], 0.3, 0.95);
+    put(box(4.4, 1.6, 4.4, 0, 0.8, 0), '#3f4042');
+    put(box(2.4, 12, 2.4, 0, 7.6, 0), '#46484a');
+    put(box(1.7, 2.6, 1.7, 0, 14.6, 0), '#46484a');
+    put(cyl(1.3, 0.75, 3.4, 0, 15.9, 0, 12), '#2f2c27', 0.3);
+    put(cyl(0.72, 0.95, 2.2, 0, 19.2, 0, 12), '#2f2c27', 0.3);
+    put(new THREE.SphereGeometry(0.56, 12, 9).scale(0.9, 1.15, 0.95).translate(0, 22.3, 0), GOLD, GILT);
+    put(cyl(0.62, 0.7, 0.5, 0, 22.7, 0, 12), '#2f2c27', 0.3);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.17, 0.2, 2.6, 7).rotateZ(1.25 * s).translate(s * 1.7, 20.6, 0), GOLD, GILT);
+    put(new THREE.TorusGeometry(0.6, 0.12, 6, 16).translate(-3.1, 20.9, 0), GOLD, GILT);
+    put(new THREE.SphereGeometry(0.4, 8, 7).scale(0.8, 1.2, 0.8).translate(2.6, 21.5, 0), '#2f2c27', 0.3);
+    world.addBox({ x: WISDOM[0], z: WISDOM[1], yaw: 0.3, hl: 2.3, hw: 2.3 });
+  }
+  // Vasil Levski: a cross-shaped pillar of grey granite.
+  {
+    const put = stand(out, LEVSKI[0], LEVSKI[1], 1, 0);
+    for (let i = 0; i < 4; i++) put(box(7 - i * 1.1, 0.32, 7 - i * 1.1, 0, 0.16 + i * 0.32, 0), GRANITE);
+    put(box(2.6, 1.6, 2.6, 0, 2.1, 0), '#a3a19b');
+    put(box(1.9, 6.4, 1.5, 0, 6.1, 0), '#a3a19b');
+    put(box(1.5, 6.4, 1.9, 0, 6.1, 0), '#a3a19b');
+    put(box(2.5, 0.5, 2.5, 0, 9.5, 0), GRANITE);
+    for (const s of [-1, 1]) put(new THREE.SphereGeometry(0.45, 10, 8).scale(0.9, 1.2, 0.35).translate(0, 5.2, s * 0.98), BRONZE, 0.3);
+    cross(put, 0, 9.7, 0, 0.9);
+    world.addBox({ x: LEVSKI[0], z: LEVSKI[1], yaw: 0, hl: 3.4, hw: 3.4 });
+  }
+}
+
+/** A walking horse with its rider, along local +z. */
+function horse(put: Put, y: number, s: number) {
+  const g = (q: THREE.BufferGeometry) => put(q.scale(s, s, s).translate(0, y, 0), BRONZE, 0.25);
+  g(new THREE.SphereGeometry(0.42, 12, 9).scale(0.85, 0.95, 2.2).translate(0, 1.35, 0));
+  g(new THREE.CylinderGeometry(0.2, 0.36, 1, 9).rotateX(0.7).translate(0, 1.95, 0.95));
+  g(new THREE.CylinderGeometry(0.11, 0.18, 0.7, 8).rotateX(1.95).translate(0, 2.32, 1.42));
+  for (const [x, z, t] of [[0.2, 0.7, -0.1], [-0.2, 0.75, -0.55], [0.2, -0.7, 0.2], [-0.2, -0.65, -0.1]]) g(new THREE.CylinderGeometry(0.14, 0.075, 1.15, 7).rotateX(t).translate(x, 0.58, z - t * 0.3));
+  g(new THREE.CylinderGeometry(0.04, 0.13, 1, 6).rotateX(-0.35).translate(0, 1.15, -1.05));
+  g(new THREE.CylinderGeometry(0.19, 0.24, 0.8, 9).translate(0, 2.1, 0));
+  g(new THREE.SphereGeometry(0.15, 9, 7).translate(0, 2.68, 0.02));
+  for (const x of [-1, 1]) {
+    g(new THREE.CylinderGeometry(0.1, 0.09, 0.8, 7).rotateX(0.25).translate(x * 0.4, 1.35, 0.1));
+    g(new THREE.CylinderGeometry(0.07, 0.06, 0.6, 6).rotateX(-0.8).translate(x * 0.27, 2.1, 0.25));
+  }
+}
+
+/** Four granite columns at the corners of the bridge, each with an eagle that spreads its wings over a ring of bronze. */
+function eaglesBridge(out: Places, world: CollisionWorld) {
+  for (const [x, z] of EAGLES) {
+    const d = Math.hypot(899 - x, 442 - z) || 1;
+    const put = stand(out, x, z, (x - 899) / d, (z - 442) / d);
+    put(box(2.4, 1.4, 2.4, 0, 0.7, 0), GRANITE);
+    put(box(1.9, 0.5, 1.9, 0, 1.6, 0), '#a8a59e');
+    put(cyl(0.68, 0.56, 5.6, 0, 1.8, 0, 16), '#a09d97');
+    for (const y of [2.6, 5.6]) put(cyl(0.72, 0.72, 0.3, 0, y, 0, 16), BRONZE, 0.3);
+    put(cyl(0.6, 0.95, 0.5, 0, 7.4, 0, 16), '#b3b0a8');
+    put(box(1.8, 0.3, 1.8, 0, 8, 0), '#a8a59e');
+    put(new THREE.SphereGeometry(0.45, 10, 8).scale(0.8, 1.35, 0.8).translate(0, 8.85, 0), '#3a3a34', 0.3);
+    put(new THREE.SphereGeometry(0.22, 8, 7).translate(0, 9.6, 0.16), '#3a3a34', 0.3);
+    put(new THREE.ConeGeometry(0.08, 0.28, 6).rotateX(Math.PI / 2).translate(0, 9.58, 0.45), '#3a3a34', 0.3);
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Shape([[0, 0], [0.5, 0.75], [1.5, 1.2], [2, 0.95], [1.75, 0.35], [1.3, -0.2], [0.7, -0.5], [0, -0.55]].map(([a, b]) => new THREE.Vector2(a * s, b)));
+      put(slab(wing, 0.12, -0.06).rotateY(-0.35 * s).translate(0.2 * s, 9.05, -0.1), '#3a3a34', 0.3);
+    }
+    world.addBox({ x, z, yaw: 0, hl: 1.2, hw: 1.2 });
+  }
+}
+
+/** Café terraces on both sides of Vitosha Boulevard, with the middle left free. */
+function boulevard(out: Places, map: Pick<CityMap, 'roads' | 'graph'>, world: CollisionWorld) {
+  const colors = ['#e9e3d4', '#7c2a2a', '#2f4a3c', '#d9cdb4', '#34383d'].map((c) => new THREE.Color(c));
+  for (const r of map.roads) {
+    if (r.localName !== NAMES.vitosha || r.kind !== 'w') continue;
+    walk(r.pts, 3.7, (x, z, dx, dz) => {
+      if (z < -40) return;
+      const along = z / 26, set = Math.floor(along);
+      for (const s of [-1, 1]) {
+        // Terraces of a few parasols each, with gaps between them.
+        if (((set * 7 + (s > 0 ? 3 : 0)) % 5 + 5) % 5 > 2 || along - set < 0.16) continue;
+        const off = 6.6;
+          const px = x - dz * s * off, pz = z + dx * s * off;
+          if (world.distance(px, pz, 2) < 1.9 || map.graph.nodes.some((n) => Math.hypot(n.x - px, n.z - pz) < n.radius + 8 && n.edges.length > 2)) continue;
+          out.props.parasol.push({ x: px, y: 0, z: pz, yaw: Math.atan2(dx, dz), sx: 1.1, sy: 1, color: colors[((set * 3 + s) % 5 + 5) % 5] });
+          out.props.flowerBox.push({ x: x - dz * s * 4.3, y: 0, z: z + dx * s * 4.3, yaw: Math.atan2(dx, dz) + Math.PI / 2, sx: 1, sy: 1 });
+      }
+    });
+  }
+}
+
+/** National Palace of Culture: a white, eight-cornered block with slanting ribs, seen from the park. */
+function palaceOfCulture(out: Places, y: number) {
+  const put = stand(out, NDK.x, NDK.z, 0.23, -0.973, y);
+  const ring = (w: number, d: number, h: number, at: number, color: string, metal = 0) => {
+    const [a, b, c] = [w / 2, d / 2, Math.min(w, d) * 0.27];
+    const s = new THREE.Shape([[-a + c, -b], [a - c, -b], [a, -b + c], [a, b - c], [a - c, b], [-a + c, b], [-a, b - c], [-a, -b + c]].map(([p, q]) => new THREE.Vector2(p, q)));
+    put(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, at, 0), color, metal);
+  };
+  ring(122, 82, 9, 0, '#4b5358', GILT);
+  ring(128, 88, 2.2, 9, '#e9e7e0');
+  ring(112, 74, 17, 11, '#59626a', GILT);
+  ring(116, 78, 3, 28, '#efede6');
+  ring(92, 60, 9, 31, '#5d666d', GILT);
+  ring(96, 64, 3.4, 40, '#efede6');
+  for (let i = 0; i <= 26; i++) for (const s of [-1, 1]) put(box(0.9, 17, 1.6, (i / 26 - 0.5) * 72, 19.5, s * 37.4), '#f1efe8');
+  for (let i = 0; i <= 14; i++) for (const s of [-1, 1]) put(box(1.6, 17, 0.9, s * 56.4, 19.5, (i / 14 - 0.5) * 32), '#f1efe8');
+}
