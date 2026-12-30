@@ -1,5 +1,7 @@
 import type { CarModel } from './vehicles/carFormat';
 import type { StyleId } from './world/facade/plan';
+import type { Paving } from './world/ground';
+import { SOFIA_PAVING } from './world/sofiaStreets';
 
 export type CityId = 'miami' | 'miami-beach' | 'nyc' | 'sofia' | 'varna';
 export type TimeId = 'day' | 'golden' | 'night';
@@ -29,6 +31,14 @@ export interface CityConfig {
   facades: Record<'low' | 'mid' | 'tower', StyleId[]>;
   /** Circle around the historic centre, in local metres. */
   oldTown?: { x: number; z: number; r: number };
+  /** Building styles of the old town by height: above 20 m, above 13.5 m and lower. */
+  oldTownMix?: Record<'high' | 'mid' | 'low', [StyleId, number][]>;
+  /** Wall colours that differ from what is usual for a style. */
+  tints?: Partial<Record<StyleId, string[]>>;
+  /** Houses of the 1930s have bay windows over the pavement. */
+  bayWindows?: boolean;
+  /** Mountains on the horizon. */
+  mountains?: boolean;
   wallTints: string[];
   roofTints: string[];
   hipRoofs: boolean;
@@ -38,8 +48,10 @@ export interface CityConfig {
   lamp: string;
   grade: Grade;
   sign: { bg: string; fg: string };
-  /** Slabs instead of cobbles on pedestrian streets and squares; the named streets have a red strip. */
-  paving?: { red: string[] };
+  /** Slabs instead of cobbles on pedestrian streets and squares. */
+  paving?: Paving;
+  /** Colour cast of the pavements, and streets with yellow kerbs. */
+  dress?: { walk?: [number, number, number]; yellowKerbs?: string[] };
 }
 
 const miamiBase = {
@@ -62,13 +74,14 @@ const miamiBase = {
 export const CITIES: CityConfig[] = [
   {
     ...miamiBase, id: 'miami', district: 'Brickell and Biscayne Blvd', blurb: 'Glass towers, palms and the bay',
-    facades: { low: ['deco', 'deco', 'deco', 'panel'], mid: ['panel', 'deco', 'grid', 'glass'], tower: ['glass', 'glass', 'grid', 'panel'] },
+    facades: { low: ['mimo', 'mimo', 'medit', 'deco'], mid: ['condo', 'office', 'condo', 'office', 'mimo'], tower: ['condo', 'condo', 'office'] },
     litWindows: 0.42,
   },
   {
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
-    facades: { low: ['deco', 'deco', 'deco', 'deco'], mid: ['deco', 'panel'], tower: ['panel', 'grid'] },
+    facades: { low: ['deco', 'deco', 'deco', 'medit', 'mimo'], mid: ['deco', 'mimo', 'condo'], tower: ['condo'] },
     litWindows: 0.5,
+    dress: { walk: [1.12, 0.86, 0.8], yellowKerbs: ['Ocean Drive'] },
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',
@@ -88,7 +101,14 @@ export const CITIES: CityConfig[] = [
     id: 'sofia', name: 'Sofia', district: 'Vitosha Blvd to Alexander Nevsky', blurb: 'Boulevards, domes and yellow paving',
     american: false, tree: 'boulevard',
     facades: { low: ['old', 'inter', 'flats'], mid: ['inter', 'flats', 'flats', 'new'], tower: ['panel'] },
-    oldTown: { x: 0, z: 0, r: 900 },
+    paving: SOFIA_PAVING,
+    oldTown: { x: 0, z: 0, r: 1100 }, mountains: true, bayWindows: true,
+    // The centre was built up anew with apartment houses in the 1930s.
+    oldTownMix: { high: [['inter', 8], ['flats', 3], ['new', 1]], mid: [['inter', 7], ['old', 4], ['flats', 1], ['new', 1]], low: [['old', 7], ['inter', 3], ['new', 1]] },
+    tints: {
+      inter: ['#e2ded4', '#dcd7cd', '#ebe5d7', '#e6d9bd', '#d8d5ce', '#e6d5c4', '#d9dbcd', '#ede8dd', '#ded2c5', '#d2d0c9'],
+      old: ['#f3e6c6', '#f5eddb', '#e8d2b4', '#efdcce', '#e0e4d4', '#e6e5de', '#efe4d3', '#e5c4b4', '#dbe0e0'],
+    },
     wallTints: ['#f3dfb0', '#ecd0a0', '#f5ead2', '#dcc7a9', '#e9c9b4', '#d5d6c4'],
     roofTints: ['#a5492f', '#93422c', '#b25a3a', '#6f5a50'], hipRoofs: true,
     litWindows: 0.36,

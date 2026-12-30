@@ -207,7 +207,7 @@ export class City implements Footings {
     const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
-    this.groundMats = groundMaterials(config.american, tex.ground, reflection, !!region);
+    this.groundMats = groundMaterials(config.american, tex.ground, reflection, !!region, config.dress?.walk);
     this.wallMat = buildingMaterial(tex.facade, q.interiors);
     this.disposables.push(...this.groundMats, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
@@ -228,9 +228,12 @@ export class City implements Footings {
       this.maker = new TileMaker(region, config, Object.fromEntries(this.atlas.names.map((n) => [n, this.atlas.aspect(n)])), WORKERS);
       this.addSignField([]);
     } else {
-      this.atlas = new SignAtlas(map.details.shops.map((s) => s.name));
+      // The names are complete once the city's well-known places have added theirs, just before the first house is built.
+      let atlas: SignAtlas | null = null;
+      const names = () => (atlas ??= new SignAtlas(map.details.shops.map((s) => s.name)));
       this.startLampMap(map.half);
-      const patch = buildPatch(map, config, { aspect: (n) => this.atlas.aspect(n), spare: null });
+      const patch = buildPatch(map, config, { aspect: (n) => names().aspect(n), spare: null });
+      this.atlas = names();
       const placed = this.place(patch);
       this.addSignField(patch.signs);
       for (const _ of this.fill(placed, map.box)) { /* all at once */ }
@@ -275,8 +278,8 @@ export class City implements Footings {
       case 'chair': return { geometry: smallProps.chair(), material: propMat, radius: 90, cap: 260, post: 'bin' };
     }
     if (kind in placeProps) {
-      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
-      return { geometry: placeProps[kind as PlaceProp](), material: propMat, radius: (kind === 'lounger' ? 80 : 170) * k, cap: Math.round((beach ? 170 : 90) * k), shadow: kind !== 'lounger', post: beach ? 'bin' : undefined };
+      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger' || kind === 'table';
+      return { geometry: placeProps[kind as PlaceProp](), material: propMat, radius: (kind === 'lounger' || kind === 'table' ? 80 : 170) * k, cap: Math.round((beach ? 170 : 90) * k), shadow: kind !== 'lounger', post: beach ? 'bin' : undefined };
     }
     if (kind in NYC_PROPS) {
       const p = NYC_PROPS[kind as StreetProp];
@@ -334,8 +337,8 @@ export class City implements Footings {
       m.receiveShadow = true;
     }
     if (patch.canopy) this.mesh(placed, canopyMesh(patch.canopy as CanopyArrays, this.canopyMat!)).layers.set(NO_REFLECT);
-    if (patch.fixed) {
-      const m = this.mesh(placed, new THREE.Mesh(unpackGeometry(patch.fixed), this.propMat));
+    for (const g of patch.fixed) {
+      const m = this.mesh(placed, new THREE.Mesh(unpackGeometry(g), this.propMat));
       m.castShadow = m.receiveShadow = true;
       m.matrixAutoUpdate = false;
     }

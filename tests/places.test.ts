@@ -3,10 +3,13 @@ import { CollisionWorld } from '../src/world/collision';
 import { applyPortraits, PORTRAITS } from '../src/world/facade/portraits';
 import { pointInArea } from '../src/world/osmLoader';
 import { buildPlaces, clearPlaces, isOpen, lowerBeachBars, placeProps, type PlaceProp } from '../src/world/places';
+import { prepareSofia } from '../src/world/sofia';
+import { SOFIA_PIECES } from '../src/world/sofiaPortraits';
+import { SOFIA_PAVING } from '../src/world/sofiaStreets';
 import { useTerrain } from '../src/world/terrain';
 import { openMap } from './openMap';
 
-const varna = await openMap('varna');
+const varna = await openMap('varna'), sofia = await openMap('sofia');
 
 describe('well-known places of Varna', () => {
   const map = varna;
@@ -36,7 +39,38 @@ describe('well-known places of Varna', () => {
     for (const kind of Object.keys(placeProps) as PlaceProp[]) expect(Object.keys(placeProps[kind]().attributes).sort(), kind).toEqual(['aGlow', 'color', 'normal', 'position']);
   });
   it('does nothing elsewhere', () => {
-    expect(isOpen('sofia', 298, 14)).toBe(false);
-    expect(buildPlaces('sofia', map, world).parts).toHaveLength(0);
+    expect(isOpen('nyc', 298, 14)).toBe(false);
+    expect(buildPlaces('nyc', map, world).parts).toHaveLength(0);
+  });
+});
+
+describe('well-known places of Sofia', () => {
+  const map = sofia;
+  useTerrain(map.terrain);
+  const found = prepareSofia(map);
+  applyPortraits(map, PORTRAITS.sofia);
+  const world = new CollisionWorld(map.half);
+  const places = buildPlaces('sofia', map, world);
+
+  it('finds every part and building it describes in the map', () => {
+    expect(found).toBe(SOFIA_PIECES.length);
+    expect(PORTRAITS.sofia.filter((p) => !map.buildings.some((b) => b.portrait === p)).map((p) => String(p.at))).toEqual([]);
+  });
+  it('gilds the domes of Alexander Nevsky and puts no other dome of flats on top', () => {
+    const at = (x: number, z: number, h: number) => map.buildings.find((b) => b.portrait?.at[0] === x && b.portrait.at[1] === z && b.height === h);
+    expect(at(526, -144, 43.5)?.portrait?.style).toBe('church');
+    expect(at(526, -144, 43.5)?.roofHeight).toBe(9.4);
+  });
+  it('builds the porticoes, monuments and bridge', () => {
+    expect(places.parts.length).toBeGreaterThan(100);
+  });
+  it('leaves the lanes open for cars', () => {
+    const blocked: string[] = [];
+    for (const [x, z] of [[899, 442], [120, -90]]) if (world.distance(x, z, 1) < 0) blocked.push(`${x},${z}`);
+    expect(blocked).toEqual([]);
+  });
+  it('puts yellow bricks on the Largo and Tsar Osvoboditel, not on side streets', () => {
+    expect(SOFIA_PAVING.yellow?.('бул. Цар Освободител', 300, -60)).toBe(true);
+    expect(SOFIA_PAVING.yellow?.('Шишман', 300, 300)).toBe(false);
   });
 });

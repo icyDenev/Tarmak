@@ -16,7 +16,7 @@ import { CEILING, DECK_EDGE } from './decks';
 import { joinsLane, offsetSides, outlineOf } from './outline';
 import { type Area, type CityMap, inBounds, pointInArea, type Shop } from './osmLoader';
 import { separateOverlaps } from './overlaps';
-import { buildPlaces, clearPlaces, farPlaces, GROVES, isOpen, lowerBeachBars } from './places';
+import { buildPlaces, clearPlaces, cycleTrack, farPlaces, GROVES, isOpen, lowerBeachBars } from './places';
 import type { GraphEdge } from './roadGraph';
 import { buildNyc, clearNyc } from './nyc/places';
 import { coversPoint, type Screen } from './nyc/screens';
@@ -42,7 +42,7 @@ export interface Patch {
   backdrop: WallArrays | null;
   canopy: CanopyArrays | null;
   /** Well-known places, masts and sign gantries. */
-  fixed: PackedGeometry | null;
+  fixed: PackedGeometry[];
   /** Things that are drawn as many copies, by kind; see `packItems`. Posts are numbered within `solids`. */
   props: Record<string, Float32Array>;
   solids: Solids | null;
@@ -116,7 +116,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     const ground = buildGround(map, config.american, [], config.paving, { built, sea: o.sea ?? null, decks, far });
     const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
     return {
-      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
+      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: [packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)])].filter((g) => !!g), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
       signs: [], show: null, shore: [], footprints: [], greens: [], mirrored: [], soft: [], surface: null,
     };
   }
@@ -125,13 +125,14 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const railing = p.shore(banks);
   const decks = p.decks();
   const rails = map.scenery ? p.guardRails() : [];
-  const ground = buildGround(map, config.american, banks, config.paving, map.scenery && { built, sea: null, decks, far });
+  const ground = buildGround(map, config.american, banks, config.paving, map.scenery && { built, sea: null, decks, far }, { ...config.dress, cycle: cycleTrack(id) });
   const b = buildBuildings(map, config, world, o.aspect, o.spare);
   world.hi = Infinity;
   world.tag = 0;
   // The houses next door are only in the way.
   for (const g of map.buildings) if (g.guest && g.base < 2.3) for (const r of g.rings) for (let i = 0; i < r.length; i += 2) p.scaffold.addSegment(r[i], r[i + 1], r[(i + 2) % r.length], r[(i + 3) % r.length]);
   const places = buildPlaces(id, map, world);
+  b.signs.push(...places.signs);
   const nyc = id === 'nyc' ? buildNyc(map) : null;
   if (nyc) {
     places.parts.push(...nyc.parts);
@@ -148,7 +149,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const marks = buildLandmarks(map);
   const props: Record<string, Placement[]> = { ...street, railing, chair: marks.chairs, ...places.props };
   for (const [kind, items] of Object.entries(b.fixtures)) if (ON_PAVEMENT.has(kind)) props[kind] = items;
-  const SOLID: Record<string, Exclude<PostKind, 'tree'>> = { bollard: 'bollard', bin: 'bin', extra: config.american ? 'hydrant' : 'bench', fence: 'bollard', chair: 'bin', parasol: 'bin', straw: 'bin', lounger: 'bin', terrace: 'bin', crates: 'bin', buckets: 'bin', aboard: 'bin' };
+  const SOLID: Record<string, Exclude<PostKind, 'tree'>> = { bollard: 'bollard', bin: 'bin', extra: config.american ? 'hydrant' : 'bench', fence: 'bollard', chair: 'bin', parasol: 'bin', straw: 'bin', lounger: 'bin', table: 'bin', terrace: 'bin', crates: 'bin', buckets: 'bin', aboard: 'bin' };
   for (const [kind, items] of Object.entries(props)) {
     // Heights were given above the ground so far.
     for (const it of items) it.y += landAt(it.x, it.z);
@@ -198,7 +199,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     }
   }
   return {
-    ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: packParts(parts), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
+    ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: map.scenery ? [packParts(parts)].filter((g) => !!g) : bySquare(parts).map((g) => packParts(g)!), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
     signs: b.signs, show, shore: p.shorePoints, footprints: [...map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), ...places.houses.map((q) => q.rings)], mirrored: [...map.buildings.filter((q) => !q.guest), ...places.houses].map(mirrored), soft: [...map.parks, ...map.beaches, ...map.water, ...(map.scenery?.woods ?? [])].map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
   };
 }
@@ -218,6 +219,17 @@ function roofShade(map: CityMap, e: GraphEdge): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.computeVertexNormals();
   return part(g, '#555555');
+}
+
+/** Fixed things by square of the city, so that what is out of view is skipped. */
+function bySquare(parts: THREE.BufferGeometry[]): THREE.BufferGeometry[][] {
+  const squares = new Map<string, THREE.BufferGeometry[]>();
+  for (const p of parts) {
+    p.computeBoundingBox();
+    const { min, max } = p.boundingBox!, k = `${Math.floor((min.x + max.x) / 500)},${Math.floor((min.z + max.z) / 500)}`;
+    squares.set(k, [...(squares.get(k) ?? []), p]);
+  }
+  return [...squares.values()];
 }
 
 function packParts(parts: THREE.BufferGeometry[]): PackedGeometry | null {

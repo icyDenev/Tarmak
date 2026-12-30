@@ -6,7 +6,7 @@ import type { ModuleName } from './modules';
 import { NYC_STYLES, nycStyle } from './planNyc';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower'
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'banded' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower' | 'mimo' | 'medit' | 'condo' | 'office'
   | 'nyTenement' | 'nyBrownstone' | 'nyPrewar' | 'nyLoft' | 'nyDeco' | 'nyFlats' | 'nyMullion' | 'nyRibbon' | 'nyPunched' | 'nyGlass' | 'nyGarage';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
@@ -15,7 +15,7 @@ export interface Style {
   motifs: ModuleName[][];
   /** Upper floors of a wall that looks at a neighbour. */
   blank: ModuleName;
-  ground: ModuleName[];
+  ground: readonly ModuleName[];
   entry: ModuleName | null;
   shops: 'wood' | 'metal' | 'dark';
   tints: string[] | null;
@@ -26,6 +26,8 @@ export interface Style {
   /** Air conditioners on the wall. */
   coolers: number;
   cornice: number;
+  /** Parking decks under tall houses: the module, on how many floors, and in houses of what height. */
+  podium?: { on: ModuleName; floors: number; above: number };
   /** Share of the street walls that carry a fire escape. */
   escape?: number;
 }
@@ -58,9 +60,29 @@ export const STYLES: Record<StyleId, Style> = {
   stone: { motifs: [['stoneWindow']], blank: 'stoneBlank', ground: ['groundOld'], entry: 'entryOld', shops: 'dark', tints: null, coolers: 0, cornice: 0.6 },
   church: { motifs: [['churchWindow', 'stoneBlank'], ['churchWindow']], blank: 'stoneBlank', ground: ['stoneBlank'], entry: 'entryOld', shops: 'wood', tints: ['#efe6d0', '#e8dcc2', '#f3eee2'], coolers: 0, cornice: 0.5 },
   brick: { motifs: [['brickWindow'], ['brickWindow', 'brickWindow', 'brickBlank']], blank: 'brickBlank', ground: ['brickWindow'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0.03, cornice: 0.45 },
+  banded: { motifs: [['sevenArch', 'sevenBlank']], blank: 'sevenBlank', ground: ['sevenBlank'], entry: 'entryOld', shops: 'dark', tints: null, coolers: 0, cornice: 0.45 },
   grid: { motifs: [['grid']], blank: 'plain', ground: ['grid'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0, cornice: 0 },
   glass: { motifs: [['glass']], blank: 'glass', ground: ['glass'], entry: null, shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0 },
-  deco: { motifs: [['decoWindow', 'decoFin', 'decoWindow'], ['decoWindow']], blank: 'plain', ground: ['groundWindow'], entry: 'entryNew', shops: 'metal', tints: null, coolers: 0.05, cornice: 0.3 },
+  deco: {
+    motifs: [['decoBrow', 'decoBlock'], ['decoBand', 'decoBrow', 'decoBlock'], ['decoBrow', 'decoBrow', 'decoPort'], ['decoBand', 'decoBrow'], ['decoBrow']],
+    blank: 'decoPlain', ground: ['decoPorch', 'decoGround'], entry: 'entryDeco', shops: 'metal', tints: null, coolers: 0.04, cornice: 0.12,
+  },
+  mimo: {
+    motifs: [['mimoWalk'], ['mimoWindow', 'mimoWalk', 'mimoWalk'], ['mimoWindow'], ['mimoWindow', 'mimoWindow', 'decoPort']],
+    blank: 'plain', ground: ['decoGround', 'groundBlank'], entry: 'entryDeco', shops: 'metal', tints: ['#f3efe6', '#e6ede9', '#f4e6cf', '#f0dcd2', '#e9e9e4'], coolers: 0.1, cornice: 0.3,
+  },
+  medit: {
+    motifs: [['medWindow', 'medDoor', 'medWindow'], ['medArch', 'medWindow'], ['medWindow', 'medArch', 'medArch'], ['medWindow']],
+    blank: 'plain', ground: ['medGround'], entry: 'entryOld', shops: 'wood', tints: ['#f1e3c6', '#ecd3b0', '#f0dcc8', '#f3ecdc', '#e8c9a6'], balcony: { on: 'medDoor', kinds: ['iron'], share: 0.9 }, coolers: 0.03, cornice: 0.45,
+  },
+  condo: {
+    motifs: [['condoOpen'], ['condoOpen', 'condoOpen', 'condoWall'], ['condoWall', 'condoOpen', 'condoOpen']],
+    blank: 'condoWall', ground: ['lobby'], entry: 'entryNew', shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0, podium: { on: 'deck', floors: 4, above: 60 },
+  },
+  office: {
+    motifs: [['officeBand'], ['officePier'], ['towerGlass'], ['towerGlass']],
+    blank: 'officeBand', ground: ['lobby'], entry: null, shops: 'dark', tints: ['#efe7da', '#e7e4de', '#e3d6c4', '#dcdedd'], coolers: 0, cornice: 0, podium: { on: 'deck', floors: 3, above: 70 },
+  },
   timber: { motifs: [['timberWindow']], blank: 'timberBlank', ground: ['groundWindow', 'groundBlank'], entry: 'entryOld', shops: 'wood', tints: ['#f4f1ea'], coolers: 0, cornice: 0.7 },
   tower: { motifs: [['ribs']], blank: 'concrete', ground: ['concrete'], entry: null, shops: 'dark', tints: ['#a9a59d'], coolers: 0, cornice: 0 },
   garage: { motifs: [['groundBlank']], blank: 'plain', ground: ['garage', 'groundBlank'], entry: null, shops: 'metal', tints: ['#c4bfb3', '#b8b6ae', '#cfc5b0', '#a9aca8'], coolers: 0, cornice: 0.1 },
@@ -96,6 +118,7 @@ export function styleOf(b: Building, x: number, z: number, area: number, city: C
   if (b.kind === 'k' || (h < 4.6 && area < 130)) return 'garage';
   const old = city.oldTown;
   const core = !!old && Math.hypot(x - old.x, z - old.z) < old.r;
+  if (core && city.oldTownMix && b.kind !== 'p' && h < 32) return draw(rng, city.oldTownMix[h > 20 ? 'high' : h > 13.5 ? 'mid' : 'low']);
   if (b.kind === 'p' || h > 27) return draw(rng, [['panel', 5], ['flats', 3], ['new', 1], ['grid', 1]]);
   if (h > 20) return draw(rng, core ? [['flats', 6], ['inter', 3], ['new', 2]] : [['flats', 6], ['panel', 2], ['new', 3]]);
   if (h > 13.5) return draw(rng, core ? [['inter', 5], ['flats', 3], ['old', 2], ['new', 2]] : [['flats', 5], ['inter', 2], ['new', 4]]);
@@ -103,7 +126,7 @@ export function styleOf(b: Building, x: number, z: number, area: number, city: C
 }
 
 /** Upper-floor modules for a wall of `n` bays. */
-export function planColumns(n: number, motif: ModuleName[]): ModuleName[] {
+export function planColumns(n: number, motif: readonly ModuleName[]): ModuleName[] {
   // Mirrored about the middle, as nearly every facade is.
   return Array.from({ length: n }, (_, i) => motif[Math.min(i, n - 1 - i) % motif.length]);
 }
