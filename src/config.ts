@@ -40,6 +40,8 @@ export interface CityConfig {
   sign: { bg: string; fg: string };
   /** Slabs instead of cobbles on pedestrian streets and squares; the named streets have a red strip. */
   paving?: { red: string[] };
+  /** Colour cast of the pavements, and streets with yellow kerbs. */
+  dress?: { walk?: [number, number, number]; yellowKerbs?: string[] };
 }
 
 const miamiBase = {
@@ -69,6 +71,7 @@ export const CITIES: CityConfig[] = [
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
     facades: { low: ['deco', 'deco', 'deco', 'medit', 'mimo'], mid: ['deco', 'mimo', 'condo'], tower: ['condo'] },
     litWindows: 0.5,
+    dress: { walk: [1.12, 0.86, 0.8], yellowKerbs: ['Ocean Drive'] },
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',

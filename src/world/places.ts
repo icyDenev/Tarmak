@@ -7,7 +7,7 @@ import type { CollisionWorld } from './collision';
 import { type Building, type CityMap, pointInArea } from './osmLoader';
 import { box, cyl, part } from './propModels';
 import { fixtureGeometry } from './facade/furniture';
-import { buildBeach, prepareBeach, spanishLane } from './miamiBeach';
+import { buildBeach, oceanCycleTrack, prepareBeach, spanishLane } from './miamiBeach';
 import { buildDowntown, prepareDowntown } from './miamiDowntown';
 import type { Board } from './shops';
 import { groundAt } from './terrain';
@@ -51,6 +51,8 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
   // Behind the colonnades, on both sides of the central alley.
   varna: [{ x: 385, z: 60, r: 125, tries: 420, view: (x, z) => Math.abs((x - 316) * 0.55 - (z - 32) * 0.835) < 11 || Math.hypot(x - GATE_SQUARE[0], z - GATE_SQUARE[1]) < 33 }],
 };
+
+export const cycleTrack = (id: CityId) => (id === 'miami-beach' ? oceanCycleTrack() : undefined);
 
 /** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
 export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas'>, id: CityId) {

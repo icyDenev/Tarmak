@@ -43,7 +43,7 @@ export interface Portrait extends Look {
   height?: number;
   /** Colour of a steep roof with dormer windows. */
   mansard?: string;
-  /** Shops all along the ground floor. */
+  /** Shops all along the ground floor; false for a private house without any. */
   shops?: boolean;
   /** Every part of a tower that the map draws in several pieces looks like this. */
   whole?: boolean;

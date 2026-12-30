@@ -264,7 +264,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   const wallTop = total - Math.max(0, roofH);
   const near = Math.abs(cx) < map.half && Math.abs(cz) < map.half;
   const grounded = b.base < 1;
-  const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near;
+  const trades = grounded && total > 4 && id !== 'church' && b.landmark !== 'nypl' && near && b.portrait?.shops !== false;
 
   // ---- which walls face a street, a yard or a neighbour
   const sides: Side[] = [];

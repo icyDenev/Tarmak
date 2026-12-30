@@ -34,7 +34,7 @@ export const MIAMI_PORTRAITS: Portrait[] = [
   { at: [-766, -741], ...STONE, wall: '#ecdcc2' },
   { at: [-159, -181], ...STONE, wall: '#e5d8c4' },
   // ---- the old town
-  { at: [-615, -618], style: 'stone', wall: '#f3ecdd', columns: ['stoneWindow'], balcony: null, whole: true, ground: ['stoneBlank'], roof: '#c9bfa9' },
+  { at: [-615, -618], style: 'stone', wall: '#eeece5', columns: ['stoneWindow'], balcony: null, whole: true, ground: ['stoneBlank'], roof: '#c9bfa9' },
   { at: [-160, -600], style: 'stone', wall: '#e9dcc4', columns: ['stoneWindow'], balcony: null, whole: true, height: 62 },
   { at: [-93, -545], style: 'stone', wall: '#eee3cf', columns: ['stoneWindow', 'medArch'], balcony: null, whole: true, height: 48 },
   { at: [-108, -726], style: 'medit', wall: '#f3ead8', columns: ['medWindow', 'medArch'], balcony: null, flat: true, roof: '#b5613f' },
@@ -82,7 +82,10 @@ export function buildDowntown(map: MapPart, out: Places, world: CollisionWorld) 
   tiers(map.buildings, out);
   courthouseTop(map.buildings, out);
   const [a, b] = [at(-239, 61), at(-166, 78)];
-  if (a && b) roofRing(a, out);
+  if (a && b) {
+    roofRing(a, out);
+    for (const q of [a, b]) portholes(q, out);
+  }
   wave(out);
   for (const p of [[30, -2], [40, 80]] as const) {
     const base = at(p[0], p[1]);
@@ -225,11 +228,11 @@ function courthouseTop(buildings: Building[], out: Places) {
   const [x, z, top] = [-615.4, -619.7, b.y + b.height];
   const put = (g: THREE.BufferGeometry, c: string) => out.parts.push(part(g.rotateY(0.05).translate(x, top, z), c));
   for (const f of fronts(b, out, 5)) {
-    f.put(box(f.len + 0.8, 0.7, 0.8, 0, top - 0.3, 0.3), '#f1e8d6');
-    for (let k = -3; k <= 3; k++) f.put(cyl(0.6, 0.55, 11, k * 3.2, top - 12, 0.45, 10), '#f3ecdd');
+    f.put(box(f.len + 0.8, 0.7, 0.8, 0, top - 0.3, 0.3), '#ebe9e1');
+    for (let k = -3; k <= 3; k++) f.put(cyl(0.6, 0.55, 11, k * 3.2, top - 12, 0.45, 10), '#eeece5');
   }
-  for (let i = 0; i < 7; i++) put(box(21 - i * 2.9, 1.9, 21 - i * 2.9, 0, 0.9 + i * 1.85, 0), i % 2 ? '#ddd0b6' : '#e7dcc6');
-  put(new THREE.ConeGeometry(1.6, 3.4, 4).rotateY(Math.PI / 4).toNonIndexed().translate(0, 15.2, 0), '#d6c7a8');
+  for (let i = 0; i < 7; i++) put(box(21 - i * 2.9, 1.9, 21 - i * 2.9, 0, 0.9 + i * 1.85, 0), i % 2 ? '#d9d6cc' : '#e6e4dc');
+  put(new THREE.ConeGeometry(1.6, 3.4, 4).rotateY(Math.PI / 4).toNonIndexed().translate(0, 15.2, 0), '#cfccc0');
 }
 
 /** Two slabs of flats joined by a roof with a great round hole. */
@@ -240,6 +243,15 @@ function roofRing(a: Building, out: Places) {
   deck.holes.push(new THREE.Path().absarc(0, 0, 9.5, 0, Math.PI * 2, true));
   put(new THREE.ExtrudeGeometry(deck, { depth: 1.6, bevelEnabled: false, curveSegments: 20 }).rotateX(-Math.PI / 2).translate(0, 0.5, 0), '#f4f4f1');
   put(new THREE.TorusGeometry(9.4, 0.22, 6, 40).rotateX(Math.PI / 2).translate(0, 0.4, 0), '#ff3b30', GLOW.neon);
+}
+
+/** White parking floors with rows of round holes under the two slabs. */
+function portholes(b: Building, out: Places) {
+  for (const f of fronts(b, out, 6)) {
+    const n = Math.floor((f.len - 1) / 2.9);
+    f.put(box(f.len + 0.3, 17.4, 0.16, 0, b.y + 13.9, 0.1), '#f8f8f5');
+    for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) f.put(new THREE.CircleGeometry(1.02, 14).translate((i - (n - 1) / 2) * 2.9, b.y + 6.7 + k * 2.9, 0.26), '#2c3134');
+  }
 }
 
 /** The wave of pale slats that shades the lanes of the shopping centre and crosses the avenue. */
@@ -275,13 +287,26 @@ function bridge(map: MapPart, out: Places, world: CollisionWorld) {
     if (map.graph.clearance(x, z, 8) < 2.6) continue;
     const y = Math.max(groundAt(x, z), 2);
     const put = (g: THREE.BufferGeometry, c: string, glow = 0, metal = 0) => out.parts.push(part(g.translate(x, y, z), c, glow, metal));
-    put(box(3.6, 5.6, 3.6, 0, 1.2, 0), '#dccbaa');
-    put(box(4, 0.35, 4, 0, 4.1, 0), '#eadcc0');
-    put(cyl(1.7, 1.7, 2.5, 0, 4.25, 0, 8), '#e6d8bb');
-    put(cyl(1.74, 1.74, 1.2, 0, 4.95, 0, 8), '#26343b', 0, 2);
-    put(cyl(2.3, 0.15, 1.7, 0, 6.75, 0, 8), '#4f8f86');
-    put(new THREE.SphereGeometry(0.3, 10, 7).translate(0, 8.6, 0), '#fff0d0', GLOW.lamp);
+    put(box(3.6, 5.6, 3.6, 0, 1.2, 0), '#e9e1cf');
+    put(box(4, 0.35, 4, 0, 4.1, 0), '#f4eee0');
+    put(box(3.3, 2.7, 3.3, 0, 5.6, 0), '#efe7d4');
+    for (const s of [-1, 1]) for (const k of [-0.95, 0, 0.95]) {
+      put(box(0.7, 1.3, 0.05, k, 5.85, s * 1.67), '#26343b', 0, 2);
+      put(box(0.05, 1.3, 0.7, s * 1.67, 5.85, k), '#26343b', 0, 2);
+    }
+    put(box(4.3, 0.22, 4.3, 0, 7.05, 0), '#e2d8c2');
+    put(new THREE.CylinderGeometry(0.1, 2.9, 1.3, 4).rotateY(Math.PI / 4).toNonIndexed().translate(0, 7.8, 0), '#c9beaa');
     world.addBox({ x, z, yaw: 0, hl: 1.8, hw: 1.8 });
+  }
+  // A dark carved column with a bronze flame halfway over the river.
+  const [x, z] = [-93, -84], y = level(x, z, 0) > 0 ? Math.max(groundAt(x, z), 2) : 2;
+  if (map.graph.clearance(x, z, 8) > 1.2) {
+    const put = (g: THREE.BufferGeometry, c: string, metal = 0) => out.parts.push(part(g.translate(x, y, z), c, 0, metal));
+    put(box(2, 1.4, 2, 0, 0.7, 0), '#e4dccb');
+    put(cyl(0.72, 0.6, 10.5, 0, 1.4, 0, 14), '#54473a');
+    put(cyl(0.85, 1.1, 0.7, 0, 11.9, 0, 14), '#463b31');
+    put(new THREE.SphereGeometry(0.9, 12, 8).scale(0.8, 1.9, 0.8).translate(0, 14.1, 0), '#5d4a35', 0.6);
+    world.addPost(x, z, 1);
   }
 }
 

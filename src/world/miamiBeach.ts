@@ -14,7 +14,7 @@ import { groundAt } from './terrain';
  * the names are inventions. Positions are metres east and south of the map's centre.
  */
 
-type Crown = 'step' | 'tower' | 'twin' | 'blade' | 'band' | 'lantern' | 'plain';
+type Crown = 'pylon' | 'fins' | 'bay' | 'step' | 'tower' | 'twin' | 'blade' | 'band' | 'lantern' | 'plain';
 interface Hotel {
   /** A point inside the building. */
   at: [number, number];
@@ -28,17 +28,26 @@ interface Hotel {
   crown: Crown;
   columns: ModuleName[];
   parasol?: string;
-  /** Extra height of the parapet. */
+  /** The name runs down the tower, letter by letter. */
+  upright?: boolean;
+  /** Colours of the board behind an upright name, and of its letters. */
+  board?: [string, string];
+  /** The name stands over the porch instead of on the roof. */
+  low?: boolean;
+  /** Colour of a course above the ground floor. */
+  foot?: string;
+  /** Extra height of the parapet, or of the tower. */
   up?: number;
   style?: Portrait['style'];
 }
 
 const [BROW, BAND, BLOCK, PORT, PLAIN] = ['decoBrow', 'decoBand', 'decoBlock', 'decoPort', 'decoPlain'] as const;
-const PINK = '#ff4f9a', BLUE = '#2f8cff', AQUA = '#27e0d0', RED = '#ff3b30', GOLD = '#ffb020', VIOLET = '#a65cff', LIME = '#6cf06a', WHITE = '#fff1dc';
+const PINK = '#ff4f9a', BLUE = '#2f8cff', AQUA = '#27e0d0', RED = '#ff3b30', GOLD = '#ffb020', VIOLET = '#a65cff', LIME = '#6cf06a', WHITE = '#fff1dc', INKY = '#dfe9ff', EMBER = '#ff7a2a';
 
 /** The neon colours as paint, dark enough to read on a pale wall by day. */
-const INK: Record<string, string> = { [GOLD]: '#c2740c', [AQUA]: '#0e928c', [LIME]: '#2c8f3a', [WHITE]: '#7d5f35', [PINK]: '#dc2f7c' };
+const INK: Record<string, string> = { [GOLD]: '#c2740c', [AQUA]: '#0e928c', [LIME]: '#2c8f3a', [WHITE]: '#7d5f35', [PINK]: '#dc2f7c', [INKY]: '#1c1c1c', [EMBER]: '#b5551c' };
 
+const MANSION: [number, number] = [388, -224];
 const HOTELS: Hotel[] = [
   // ---- 5th to 7th Street
   { at: [245, 556], name: 'THE BENTLING', n: 5, wall: '#f3ead6', trim: '#e8b98f', neon: GOLD, crown: 'step', columns: [BAND, BROW] },
@@ -49,46 +58,46 @@ const HOTELS: Hotel[] = [
   { at: [268, 431], n: 3, wall: '#dcebe4', trim: '#ffffff', neon: LIME, crown: 'step', columns: [BROW, BLOCK] },
   { at: [267, 401], name: 'PARK ECCENTRIC', n: 7, wall: '#eef3f6', trim: '#6fa8d6', neon: BLUE, crown: 'twin', columns: [BAND, BLOCK], parasol: '#4f8fc4' },
   { at: [270, 385], name: 'THE IMPERIOUS', n: 3, wall: '#f5e9d8', trim: '#d98f86', neon: PINK, crown: 'step', columns: [BROW, BLOCK] },
-  { at: [274, 369], name: 'THE MAJESTICK', n: 3, wall: '#e4efe9', trim: '#ffffff', neon: AQUA, crown: 'band', columns: [BAND, BROW] },
+  { at: [274, 369], name: 'THE MAJESTICK', n: 3, trim: '#ffffff', neon: AQUA, crown: 'band', columns: [BAND, BROW], wall: '#f5d596' },
   // ---- 7th to 8th
-  { at: [280, 337], name: 'AVALONG HOTEL', n: 3, wall: '#f6f0dc', trim: '#e9b83f', neon: GOLD, crown: 'step', columns: [BAND, BROW, BLOCK], parasol: '#e9b83f' },
-  { at: [285, 314], name: 'THE BACON', n: 4, wall: '#f3f3ee', trim: '#7fb2d9', neon: BLUE, crown: 'twin', columns: [BROW, BAND, BLOCK], parasol: '#3f7fb8' },
+  { at: [280, 337], name: 'AVALONG HOTEL', n: 3, wall: '#f8f8f5', trim: '#2f8a74', neon: AQUA, crown: 'band', low: true, columns: [BAND], parasol: '#f4f2ea' },
+  { at: [285, 314], name: 'THE BACON', neon: BLUE, n: 5, wall: '#fafaf8', trim: '#4f7fc4', crown: 'bay', columns: [BROW, BLOCK], parasol: '#2f8fb4', low: true },
   { at: [288, 296], n: 3, wall: '#e9e6f0', trim: '#ffffff', neon: VIOLET, crown: 'band', columns: [BROW] },
   { at: [291, 283], name: 'THE BALCONY', n: 3, wall: '#f4f4f1', trim: '#3f7fc0', neon: BLUE, crown: 'blade', columns: [BROW], parasol: '#2f6fb0' },
   { at: [295, 265], name: 'THE BULLYVARD', n: 3, wall: '#f4e2a9', trim: '#7d5fa8', neon: VIOLET, crown: 'step', columns: [BROW, BLOCK], parasol: '#7d5fa8' },
-  { at: [297, 251], name: 'STARLESS', n: 4, wall: '#f6e0d0', trim: '#d9604f', neon: RED, crown: 'tower', columns: [BROW, BLOCK], parasol: '#d9604f' },
+  { at: [297, 251], name: 'STARLESS', n: 4, crown: 'tower', columns: [BROW, BLOCK], parasol: '#d9604f', wall: '#fbe3e6', trim: '#e98aa0', neon: RED },
   { at: [301, 237], name: "DRY WILLIE'S", n: 2, wall: '#e2edf0', trim: '#ffffff', neon: VIOLET, crown: 'band', columns: [BAND], parasol: '#8a5cc0' },
   // ---- 8th to 9th
   { at: [306, 207], name: 'OLDS CAFE', n: 3, wall: '#f3eee2', trim: '#4f8a66', neon: LIME, crown: 'plain', columns: ['medWindow'], parasol: '#2f7d5a', style: 'medit' },
   { at: [305, 192], n: 3, wall: '#f0dfd9', trim: '#ffffff', neon: PINK, crown: 'step', columns: [BROW] },
-  { at: [312, 176], name: 'SURE PARK', n: 3, wall: '#e3efdf', trim: '#ffffff', neon: LIME, crown: 'band', columns: [BROW, BLOCK], parasol: '#5aa36a' },
-  { at: [315, 161], name: 'THE PELICANT', n: 4, wall: '#f5dcc4', trim: '#3f8f9a', neon: AQUA, crown: 'tower', columns: [BROW, BLOCK], parasol: '#e07b3f' },
+  { at: [312, 176], name: 'SURE PARK', n: 3, wall: '#fbfaf6', trim: '#2f66b0', neon: BLUE, style: 'medit', crown: 'plain', columns: ['medWindow', 'medArch', 'medWindow'] },
+  { at: [315, 161], name: 'THE PELICANT', n: 4, wall: '#d6efb0', trim: '#eef6d8', neon: LIME, crown: 'band', low: true, columns: [BAND], parasol: '#4f7f5c' },
   { at: [320, 139], name: 'CASA GRANOLA', n: 5, wall: '#f7ecd2', trim: '#d9a24f', neon: GOLD, crown: 'step', columns: [BAND, BROW, BROW], parasol: '#d9a24f' },
   { at: [322, 116], n: 2, wall: '#ececf2', trim: '#ffffff', neon: BLUE, crown: 'band', columns: [BROW] },
-  { at: [327, 100], name: 'WALLDWARF TOWERS', n: 3, wall: '#f4e8c8', trim: '#ffffff', neon: GOLD, crown: 'lantern', columns: [BROW, BAND], parasol: '#c9b23f' },
+  { at: [327, 100], name: 'WALLDWARF TOWERS', n: 3, crown: 'lantern', columns: [BROW, BAND], wall: '#fbf8f2', trim: '#f0894a', neon: RED, parasol: '#f4ead8' },
   // ---- 9th to 10th
   { at: [334, 64], name: "PAPAYA'S", n: 2, wall: '#f8edb4', trim: '#e0592f', neon: RED, crown: 'step', columns: [BAND, BROW], parasol: '#e0592f', up: 1.6 },
   { at: [338, 41], name: 'THE LOCUS', n: 3, wall: '#dfeee9', trim: '#ffffff', neon: AQUA, crown: 'step', columns: [BROW, BLOCK] },
   { at: [341, 27], n: 2, wall: '#f2dfe4', trim: '#ffffff', neon: PINK, crown: 'band', columns: [BAND], parasol: '#c04f86', up: 1.4 },
-  { at: [346, 3], name: 'BREADWATER', n: 4, wall: '#f6edc4', trim: '#3f7fc0', neon: BLUE, crown: 'tower', columns: [BAND, BROW, BROW, BLOCK], parasol: '#3f7fc0' },
-  { at: [353, -33], name: 'HOTEL EDISOFF', n: 5, wall: '#f0cfa9', trim: '#5f94b5', neon: GOLD, crown: 'plain', columns: ['medArch', 'medWindow'], parasol: '#b0503a', style: 'medit' },
+  { at: [346, 3], name: 'BREADWATER', n: 4, neon: BLUE, crown: 'tower', columns: [BAND, BROW, BROW, BLOCK], upright: true, up: 3.4, parasol: '#a5cc4a', wall: '#fbfaf6', trim: '#2c4c9c', board: ['#1f3a86', '#f4f1e2'] },
+  { at: [353, -33], name: 'HOTEL EDISOFF', n: 5, crown: 'plain', columns: ['medArch', 'medWindow'], style: 'medit', wall: '#fafaf7', trim: '#8fa6d8', foot: '#f6e08c', neon: RED, parasol: '#ea6a3c' },
   // ---- 10th to 11th
-  { at: [380, -88], name: 'THE CLEVERLANDER', n: 4, wall: '#f4f6f4', trim: '#38b6c4', neon: AQUA, crown: 'tower', columns: [BAND, BLOCK], parasol: '#38b6c4' },
+  { at: [380, -88], name: 'THE CLEVERLANDER', neon: AQUA, columns: [BAND, BLOCK], n: 5, wall: '#fafaf6', trim: '#f1efe6', crown: 'step', parasol: '#2fa3a0' },
   { at: [369, -108], n: 3, wall: '#f3e7d9', trim: '#e08f6a', neon: GOLD, crown: 'step', columns: [BROW, BLOCK] },
-  { at: [371, -123], name: 'CONGRUOUS HOTEL', n: 3, wall: '#eef2ee', trim: '#d9705f', neon: RED, crown: 'tower', columns: [BROW, BLOCK], parasol: '#c8463c' },
+  { at: [371, -123], name: 'CONGRUOUS HOTEL', n: 3, crown: 'tower', columns: [BROW, BLOCK], wall: '#fbfbf9', trim: '#ffffff', neon: INKY, upright: true },
   { at: [373, -138], n: 3, wall: '#e2eaf2', trim: '#ffffff', neon: BLUE, crown: 'step', columns: [BROW] },
   { at: [377, -153], n: 3, wall: '#f5e3dc', trim: '#ffffff', neon: PINK, crown: 'band', columns: [BROW, BLOCK] },
   { at: [380, -168], n: 4, wall: '#e5efe2', trim: '#ffffff', neon: LIME, crown: 'step', columns: [BAND, BROW] },
   // ---- the mansion, and 11th to 13th
-  { at: [388, -224], n: 3, wall: '#eddcc0', trim: '#c7a77c', neon: WHITE, crown: 'plain', columns: ['medArch', 'medWindow', 'medWindow'], style: 'medit' },
-  { at: [373, -204], n: 3, wall: '#eddcc0', trim: '#c7a77c', neon: WHITE, crown: 'plain', columns: ['medWindow'], style: 'medit' },
-  { at: [410, -270], name: 'HOTEL VECTOR', n: 8, wall: '#f4f1e6', trim: '#d9cdb0', neon: GOLD, crown: 'step', columns: [BAND, BROW, BLOCK], parasol: '#e6dcc0' },
+  { at: MANSION, n: 3, wall: '#f7f2e6', trim: '#e0d2b4', neon: WHITE, crown: 'plain', columns: ['medArch', 'medWindow', 'medWindow'], style: 'medit' },
+  { at: [373, -204], n: 3, wall: '#f7f2e6', trim: '#e0d2b4', neon: WHITE, crown: 'plain', columns: ['medWindow'], style: 'medit' },
+  { at: [410, -270], name: 'HOTEL VECTOR', n: 8, wall: '#f6f6f2', trim: '#ffffff', neon: EMBER, crown: 'tower', columns: [BAND], parasol: '#c93a68', upright: true, board: ['#f6f6f2', '#8a8f94'] },
   { at: [409, -317], n: 4, wall: '#f3dcd8', trim: '#ffffff', neon: PINK, crown: 'step', columns: [BROW, BLOCK] },
-  { at: [407, -341], name: 'THE TIDINGS', n: 11, wall: '#f3eee0', trim: '#e2d4b4', neon: WHITE, crown: 'step', columns: [BAND, BLOCK, BROW], parasol: '#eee6d2' },
+  { at: [407, -341], name: 'THE TIDINGS', n: 11, neon: WHITE, wall: '#f8eedd', trim: '#f3e6d0', crown: 'step', low: true, columns: [BLOCK, BROW], parasol: '#f5b52f' },
   { at: [415, -365], name: 'HOTEL COMMOTION', n: 4, wall: '#f4e6cb', trim: '#c98a5f', neon: GOLD, crown: 'plain', columns: ['medArch'], parasol: '#c98a5f', style: 'medit' },
   { at: [420, -380], n: 4, wall: '#f0efe8', trim: '#c9d7d0', neon: AQUA, crown: 'band', columns: [BROW] },
-  { at: [420, -393], name: 'THE LESSLIE', n: 4, wall: '#fbe68c', trim: '#ffffff', neon: GOLD, crown: 'tower', columns: [BROW, BLOCK], parasol: '#f2c92f' },
-  { at: [423, -412], name: 'THE CURLYLE', n: 4, wall: '#f6f7f3', trim: '#8fd0bd', neon: LIME, crown: 'twin', columns: [BAND, BROW, BLOCK], parasol: '#59b89d' },
+  { at: [420, -393], name: 'THE LESSLIE', n: 4, neon: GOLD, columns: [BROW, BLOCK], wall: '#fdf8e6', trim: '#f5cf3a', crown: 'bay', parasol: '#f7c62f' },
+  { at: [423, -412], name: 'THE CURLYLE', n: 4, columns: [BAND, BROW, BLOCK], wall: '#fbfbfa', trim: '#eef0f2', neon: RED, crown: 'fins', parasol: '#a7a3d6' },
   { at: [440, -455], name: 'THE CARDOUGHZO', n: 4, wall: '#f5e1c8', trim: '#e3a06f', neon: BLUE, crown: 'band', columns: [BAND, BROW, BROW], parasol: '#e07b3f' },
   { at: [432, -483], name: 'THE CAVIARLIER', n: 4, wall: '#f3d9c2', trim: '#d98a4a', neon: GOLD, crown: 'twin', columns: [BROW, BLOCK] },
   // ---- 14th to 15th
@@ -96,9 +105,9 @@ const HOTELS: Hotel[] = [
   { at: [455, -612], name: 'HOTEL IMPULSE', n: 4, wall: '#eef1f1', trim: '#7fb8c4', neon: AQUA, crown: 'tower', columns: [BAND, BROW, BLOCK] },
   { at: [453, -634], n: 3, wall: '#f0e4ee', trim: '#ffffff', neon: VIOLET, crown: 'step', columns: [BROW, BLOCK] },
   { at: [455, -650], name: 'THE PENGUINE', n: 3, wall: '#f4e3b8', trim: '#3f6f9a', neon: BLUE, crown: 'tower', columns: [BROW, BLOCK], parasol: '#3f6f9a' },
-  { at: [457, -665], name: 'THE CROISSANT', n: 3, wall: '#f4efe4', trim: '#e6b23f', neon: GOLD, crown: 'band', columns: [BAND, BROW] },
-  { at: [459, -679], name: 'THE MACALPINE', n: 3, wall: '#f6f1ee', trim: '#ef9fb0', neon: PINK, crown: 'blade', columns: [BROW, BLOCK], parasol: '#4fb8b4' },
-  { at: [461, -694], name: 'OCEAN PLAZZ', n: 4, wall: '#e6f0ee', trim: '#ffffff', neon: AQUA, crown: 'step', columns: [BAND, BROW] },
+  { at: [457, -665], name: 'THE CROISSANT', n: 3, neon: GOLD, crown: 'band', columns: [BAND, BROW], wall: '#fbfaf5', trim: '#f6e6a2', low: true },
+  { at: [459, -679], name: 'THE MACALPINE', n: 3, wall: '#fce6df', trim: '#f0907f', neon: AQUA, crown: 'pylon', low: true, columns: [BROW], parasol: '#f3e6d8' },
+  { at: [461, -694], name: 'OCEAN PLAZZ', n: 4, crown: 'step', wall: '#eceadb', trim: '#b5c7a6', neon: LIME, low: true, columns: [BAND] },
   { at: [475, -755], n: 3, wall: '#f3e6d6', trim: '#ffffff', neon: GOLD, crown: 'step', columns: [BROW, BROW, BLOCK] },
   // ---- Collins Avenue
   { at: [316, -81], name: 'ESSENCE HOUSE', n: 4, wall: '#f4ecd6', trim: '#d9a05f', neon: AQUA, crown: 'lantern', columns: [BROW, PORT] },
@@ -106,15 +115,18 @@ const HOTELS: Hotel[] = [
   { at: [306, -363], name: 'THE WEBSTAR', n: 3, wall: '#f5e4e2', trim: '#ffffff', neon: PINK, crown: 'tower', columns: [BROW, BLOCK] },
   { at: [263, 187], name: 'TIFFANIQUE', n: 4, wall: '#f3f3f0', trim: '#7fa8c9', neon: BLUE, crown: 'lantern', columns: [BROW, PORT] },
 ];
+/** What an upright sign says: the name without the word that every hotel has. */
+const spelled = (h: Hotel) => h.name!.replace(/ ?(HOTEL|THE) ?/, '');
 /** Heights as the wall painter divides them: a tall ground floor and even storeys. */
-const high = (h: Hotel) => 3.8 + (h.n - 1) * 3.3 + 0.7 + (h.up ?? 0);
+const high = (h: Hotel) => 3.8 + (h.n - 1) * 3.3 + 0.7 + (h.crown === 'tower' ? 0 : h.up ?? 0);
 
-const GEORGIAN: [number, number] = [470, -730], PATROL: [number, number] = [416, -31], WOLF: [number, number] = [204, -101], CITY_HALL: [number, number] = [186, -290];
+const GEORGIAN: [number, number] = [470, -730], PATROL: [number, number] = [416, -31], WOLF: [number, number] = [204, -101], CITY_HALL: [number, number] = [186, -290], HALL_TOP = 37;
 
 export const BEACH_PORTRAITS: Portrait[] = [
   ...HOTELS.map((h): Portrait => ({
     at: h.at, style: h.style ?? 'deco', wall: h.wall, columns: h.columns, height: high(h), storeys: h.n - 1, balcony: null, roof: h.style ? '#b5613f' : '#dcd8ce',
     ground: h.style ? ['medGround'] : ['decoPorch', 'decoPorch', 'decoGround'],
+    ...(h.at === MANSION && { shops: false }),
   })),
   // The one Georgian house on the Drive: white, with columns through all floors.
   { at: GEORGIAN, style: 'old', wall: '#f7f6f1', columns: ['medWindow', 'oldWindowWhite'], height: 14.4, storeys: 3, balcony: null, ground: ['oldArchWhite'], roof: '#8f8c86' },
@@ -122,7 +134,8 @@ export const BEACH_PORTRAITS: Portrait[] = [
   { at: PATROL, style: 'deco', wall: '#f7f6f0', columns: [PORT, BAND, PORT], height: 7.2, storeys: 1, balcony: null, ground: ['decoGround'], roof: '#d8d4ca' },
   // Museum in a storage house of the 1920s: closed walls of pale stucco, Spanish ornament round the door.
   { at: WOLF, style: 'medit', wall: '#efe3c8', columns: [PLAIN, 'medWindow', PLAIN], height: 25, storeys: 6, balcony: null, ground: ['medGround', 'decoPlain'], roof: '#b5613f' },
-  { at: CITY_HALL, style: 'medit', wall: '#f3e6cc', columns: ['medWindow'], balcony: null, storeys: 11, ground: ['medGround'], roof: '#b5613f' },
+  { at: CITY_HALL, style: 'stone', wall: '#ecdcb8', columns: ['oldWindowWhite'], balcony: null, height: 10.5, storeys: 1, ground: ['oldArchWhite'], roof: '#b5613f',
+    add: [{ at: CITY_HALL, size: [15.6, 19], turn: 11, from: 9, to: HALL_TOP, style: 'stone', wall: '#ecdcb8', columns: ['stoneWindow'], balcony: null, roof: '#d8d4ca' }] },
 ];
 
 /** Names on the beach that are no shop: letters only need a place in the sign texture. */
@@ -137,6 +150,7 @@ export function prepareBeach(map: Pick<CityMap, 'buildings' | 'details' | 'plaza
   const { shops, trees } = map.details;
   if (shops.includes(WELCOME)) return;
   shops.push(WELCOME, WATCH, WALK);
+  for (const c of new Set(HOTELS.filter((h) => h.upright).flatMap((h) => [...spelled(h)]))) shops.push(lettering(c, '#ffffff', '#1c1c1c'));
   // The map has the lifeguards' huts as plain blocks.
   map.buildings = map.buildings.filter((b) => !TOWERS.some(([x, z]) => Math.hypot(middle(b.rings[0])[0] - x, middle(b.rings[0])[1] - z) < 9));
   for (const h of HOTELS) {
@@ -150,7 +164,7 @@ export function prepareBeach(map: Pick<CityMap, 'buildings' | 'details' | 'plaza
     else shops.push({ ...sign, trade: 'hotel' });
   }
   // Pavements reach from the kerb to the porches, and to the lawn on the other side.
-  for (const [near, far] of [[-6, -25], [6, 11.5]]) {
+  for (const [near, far] of [[-6, -25], [6, 12]]) {
     const edge = LINE.slice(0, -2);
     map.plazas.push({ rings: [[...edge.flatMap(([x, z]) => [x + near, z]), ...edge.slice().reverse().flatMap(([x, z]) => [x + far, z])]] });
   }
@@ -170,7 +184,8 @@ export function spanishLane(map: Pick<CityMap, 'buildings'>): number {
     let close = false;
     for (let i = 0; i < r.length; i += 2) close ||= r[i] > 28 && r[i] < 272 && Math.abs(r[i + 1] + 763) < 17;
     if (!close || b.portrait || b.base > 1 || b.height > 20) continue;
-    const wall = ['#f3dcb8', '#f0cdb0', '#f4e8cf', '#eec8a4', '#f2d7c4'][n % 5];
+    // The hostel on the corner of Washington Avenue is pink all round.
+    const wall = Math.max(...r.filter((_, i) => i % 2 === 0)) > 235 ? '#f9d2c8' : ['#f3dcb8', '#f0cdb0', '#f4e8cf', '#eec8a4', '#f2d7c4'][n % 5];
     b.portrait = { at: [r[0], r[1]], style: 'medit', wall, columns: [['medWindow', 'medDoor'], ['medArch', 'medWindow'], ['medDoor', 'medArch']][n % 3] as ModuleName[], balcony: 'iron', shops: true, roof: '#b5613f' };
     n++;
   }
@@ -179,6 +194,8 @@ export function spanishLane(map: Pick<CityMap, 'buildings'>): number {
 
 /** Middle of Ocean Drive at a distance south. */
 const LINE: [number, number][] = [[495, -845], [497, -727], [475, -570], [456, -434], [437, -296], [413, -177], [386, -42], [360, 92], [333, 226], [307, 361], [281, 490], [271, 531], [250, 626], [227, 745], [176, 1000]];
+/** The green cycle track between the road and the park. */
+export const oceanCycleTrack = () => LINE.slice(1, 12).flatMap(([x, z]) => [x + 7.3, z]);
 export function drive(z: number): number {
   let i = 1;
   while (i < LINE.length - 1 && LINE[i][1] < z) i++;
@@ -203,9 +220,10 @@ export function buildBeach(map: Pick<CityMap, 'buildings' | 'beaches' | 'water' 
   if (betsy) portico(betsy, out, world);
   if (patrol) patrolHouse(patrol, out);
   if (hall) hallTower(hall, out);
-  const mansion = at([388, -224]);
+  const mansion = at(MANSION);
   if (mansion) gate(mansion, out, world);
   TOWERS.forEach((t, i) => lifeguard(t, i, out, world));
+  benches(map, out, world);
   seaWall(map, out, world);
   shore(map, out);
   welcomeSign(out, world);
@@ -248,15 +266,64 @@ function hotel(b: Building, h: Hotel, map: Pick<CityMap, 'buildings' | 'graph' |
       break;
     }
     case 'tower': {
-      const foot = b.y + 4.2, tip = top + 3.6;
+      const foot = b.y + 4.2, tip = top + 3.6 + (h.up ?? 0);
       face(2.5, tip - foot, 1.1, 0, (tip + foot) / 2, 0.1);
-      for (const x of [-0.75, 0, 0.75]) face(0.24, tip - foot + 0.9 - Math.abs(x), 0.24, x, (tip + foot) / 2 + 0.45 - Math.abs(x) / 2, 0.72, h.trim);
+      for (const x of h.upright ? [-0.95, 0.95] : [-0.75, 0, 0.75]) face(0.24, tip - foot + 0.9 - Math.abs(x), 0.24, x, (tip + foot) / 2 + 0.45 - Math.abs(x) / 2, 0.72, h.trim);
       for (const x of [-1.32, 1.32]) neon(box(0.07, tip - foot, 0.07, x, (tip + foot) / 2, 0.6));
       neon(box(2.7, 0.07, 0.07, 0, tip + 0.05, 0.66));
       face(2.8, 0.16, 1.3, 0, tip + 0.02, 0.1, h.trim);
+      if (h.upright) {
+        // One letter below the other, as on a cinema.
+        const letters = [...spelled(h)], room = Math.min(1.25, (tip - foot - 1) / letters.length);
+        letters.forEach((c, i) => {
+          const shop = map.details.shops.find((s) => s.name === c);
+          if (shop) out.signs.push({ x: f.mid[0] + f.nx * 0.72, y: tip - 0.6 - (i + 0.5) * room, z: f.mid[1] + f.nz * 0.72, yaw, width: 1.15, height: room * 0.98, shop: { ...shop, back: h.board?.[0] ?? h.wall, letters: h.board?.[1] ?? INK[h.neon] ?? h.neon } });
+        });
+        sign = { y: b.y + 4.65, z: 1.82, wide: 4.2 };
+        break;
+      }
       sign = { y: top + 1.75, z: 0.86, wide: 5.4 };
       // The name stands on a board across the tower.
       face(5.6, 1.5, 0.3, 0, top + 1.75, 0.68, h.trim);
+      break;
+    }
+    case 'fins':
+      // Three broad fins that end in round lobes above the roof.
+      for (const x of [-2.6, 0, 2.6]) {
+        const tip = top + 1.9;
+        face(1.3, tip - b.y - 4.2, 0.6, x, (tip + b.y + 4.2) / 2, 0.2);
+        for (const q of [-0.35, 0.35]) face(0.12, tip - b.y - 5, 0.12, x + q, (tip + b.y + 4.6) / 2, 0.54, h.trim);
+        f.put(cyl(0.65, 0.65, 0.6, 0, -0.3, 0, 18).rotateX(Math.PI / 2).translate(x, tip, 0.2), h.wall);
+        f.put(cyl(0.05, 0.02, 5, x, tip + 0.6, 0, 6), '#c9ced0', 0, 0.8);
+      }
+      face(w * 0.98, 0.9, 0.4, 0, top + 0.4, 0);
+      break;
+    case 'pylon': {
+      // A mint fin in the middle, seven thin ledges beside it, round plaques, and a flat roof on top.
+      const tip = top + 4.4, mint = '#a5e2cd';
+      face(0.75, tip - floor(1), 0.75, 0, (tip + floor(1)) / 2, 0.45, mint);
+      face(5, 2.5, 0.5, 0, top + 1.1, -0.1);
+      f.put(box(5.6, 0.3, 3.4, 0, top + 3, -1), h.trim);
+      for (const x of [-2.2, 2.2]) f.put(box(0.3, 1, 0.3, x, top + 2.4, -0.2), h.trim);
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 3; i++) face(1.5, 0.12, 0.2, s * 1.35, top + 1.9 - i * 0.42, 0.12, h.trim);
+        f.put(cyl(0.62, 0.62, 0.14, 0, 0, 0, 20).rotateX(Math.PI / 2).translate(s * w * 0.36, top - 0.75, 0.06), h.trim);
+        neon(box(0.07, tip - floor(1), 0.07, s * 0.42, (tip + floor(1)) / 2, 0.86));
+      }
+      for (const x of [-0.42, 0, 0.42]) face(0.5, 3, 0.24, x * w, b.y + 1.9, 0.16, mint);
+      break;
+    }
+    case 'bay': {
+      // A flat bay with stripes from the porch to a stepped top.
+      const tip = top + 1.5, wide = Math.min(5.2, w * 0.36);
+      for (const s of [-1, 1]) {
+        face(0.9, tip - b.y - 4.2, 0.45, s * (wide / 2), (tip + b.y + 4.2) / 2, 0.12);
+        for (const q of [-0.26, 0, 0.26]) face(0.14, tip - b.y - 4.4, 0.14, s * (wide / 2) + q, (tip + b.y + 4.3) / 2, 0.4, h.trim);
+        face(w * 0.24, 0.6, 0.4, s * (wide / 2 + w * 0.12), top + 0.4, 0);
+      }
+      face(wide + 0.9, 1.6, 0.5, 0, top + 0.75, 0.05);
+      for (const q of [-0.3, -0.1, 0.1, 0.3]) face(0.16, 1.5, 0.12, q * wide, top + 0.75, 0.35, h.trim);
+      neon(box(wide + 0.9, 0.07, 0.07, 0, tip + 0.1, 0.3));
       break;
     }
     case 'twin':
@@ -302,8 +369,11 @@ function hotel(b: Building, h: Hotel, map: Pick<CityMap, 'buildings' | 'graph' |
     default:
       sign = { y: floor(0) + 0.35, z: 0.16, wide: Math.min(w * 0.7, 7) };
   }
+  if (h.foot) face(w + 0.04, 1.3, 0.24, 0, b.y + (spanish ? 4.1 : 4.8), 0.02, h.foot);
+  if (h.low || h.crown === 'fins' || h.crown === 'bay') sign = { y: b.y + 4.65, z: 1.82, wide: Math.min(w * 0.42, 5.4) };
+  if (spanish) sign.z = 0.2;
   const shop = h.name && map.details.shops.find((s) => s.name === h.name);
-  if (shop) out.signs.push({ x: f.mid[0] + f.nx * sign.z, y: sign.y, z: f.mid[1] + f.nz * sign.z, yaw, width: sign.wide, height: Math.min(1.05, sign.wide / 5), shop: h.crown === 'tower' || h.crown === 'blade' ? { ...shop, back: h.trim, letters: '#ffffff' } : shop });
+  if (shop) out.signs.push({ x: f.mid[0] + f.nx * sign.z, y: sign.y, z: f.mid[1] + f.nz * sign.z, yaw, width: sign.wide, height: Math.min(1.05, sign.wide / 5), shop: (h.crown === 'tower' && !h.upright && !h.low) || h.crown === 'blade' ? { ...shop, back: h.trim, letters: '#ffffff' } : shop });
   if (!h.parasol) return;
   const color = new THREE.Color(h.parasol);
   const built = (x: number, z: number) => map.buildings.some((q) => q.base < 1 && [[0, 0], [1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4]].some(([a, c]) => pointInArea(x + a, z + c, q)));
@@ -364,13 +434,18 @@ function patrolHouse(b: Building, out: Places) {
 
 /** The old city hall's stepped top with a lantern. */
 function hallTower(b: Building, out: Places) {
-  const top = b.y + b.height;
-  for (const f of fronts(b, out, 5)) f.put(box(f.len + 0.7, 0.5, 0.8, 0, top - 0.2, 0.3), '#e9d6b0');
+  const top = b.y + HALL_TOP;
+  for (const f of fronts(b, out, 5)) f.put(box(f.len + 0.6, 0.4, 0.7, 0, b.y + b.height - 0.1, 0.25), '#fbf7ec');
   const [x, z] = CITY_HALL;
-  const put = (g: THREE.BufferGeometry, c: string) => out.parts.push(part(g.rotateY(0.13).translate(x, top, z), c));
-  put(box(9, 4.5, 9, 0, 2.2, 0), '#f3e6cc');
-  put(box(9.6, 0.4, 9.6, 0, 4.6, 0), '#e9d6b0');
-  put(new THREE.CylinderGeometry(0.4, 6.4, 2.6, 4).rotateY(Math.PI / 4).toNonIndexed().translate(0, 6.1, 0), '#b5613f');
+  const put = (g: THREE.BufferGeometry, c: string) => out.parts.push(part(g.rotateY(-0.19).translate(x, top, z), c));
+  put(box(16.6, 0.6, 20, 0, 0, 0), '#fbf7ec');
+  put(box(16, 0.3, 19.4, 0, -4.2, 0), '#fbf7ec');
+  put(box(9, 4.5, 9, 0, 2.2, 0), '#ecdcb8');
+  put(box(9.7, 0.5, 9.7, 0, 4.6, 0), '#fbf7ec');
+  for (const a of [-1, 1]) for (const c of [-1, 1]) put(cyl(0.5, 0.2, 1.7, a * 7.2, 0.3, c * 8.9, 8), '#fbf7ec');
+  put(box(5.6, 1.8, 5.6, 0, 5.7, 0), '#ecdcb8');
+  put(box(6.1, 0.35, 6.1, 0, 6.7, 0), '#fbf7ec');
+  put(cyl(0.12, 0.04, 3.4, 0, 6.8, 0, 6), '#dfe3e4');
 }
 
 /** Iron gate and coral stone piers before the mansion. */
@@ -386,6 +461,17 @@ function gate(b: Building, out: Places, world: CollisionWorld) {
     if (i === n || Math.abs(k + 3.2) < 1.7) continue;
     for (let j = 1; j < 11; j++) f.put(box(0.035, 1.5, 0.035, k + 0.3 + j * 0.24, b.y + 1.05, 3.6), '#1f1f1f', 0, 0.8);
     for (const y of [0.45, 1.7]) f.put(box(2.6, 0.05, 0.05, k + 1.6, b.y + y, 3.6), '#c9a24a', 0, 0.8);
+  }
+  // Clipped hedges behind the railing and four cypresses, as on every photo of the house.
+  for (const s of [-1, 1]) {
+    const w = f.len / 2 - 2.6;
+    f.put(box(w, 1.7, 0.9, s * (2.6 + w / 2), b.y + 0.85, 2.7), '#2c4a26');
+    for (const x of [4.6, f.len / 2 - 1.4]) {
+      f.put(cyl(0.7, 0.95, 2.6, s * x, b.y + 0.4, 2.3, 9), '#27431f');
+      f.put(cyl(0.95, 0.05, 4.6, s * x, b.y + 3, 2.3, 9), '#2b4822');
+    }
+    f.put(cyl(0.38, 0.55, 0.75, s * 2.1, b.y, 4.6, 12), '#c9793f');
+    f.put(new THREE.SphereGeometry(0.6, 9, 6).translate(s * 2.1, b.y + 1.15, 4.6), '#3b6b2c');
   }
 }
 
@@ -451,6 +537,25 @@ function seaWall(map: Pick<CityMap, 'beaches' | 'details' | 'graph'>, out: Place
       world.addSegment(last[0], last[1], here[0], here[1]);
     }
     last = here;
+  }
+}
+
+/** The park's benches, painted green, red and blue in turn. */
+function benches(map: Pick<CityMap, 'graph' | 'buildings'>, out: Places, world: CollisionWorld) {
+  const paint = ['#35b544', '#e0382f', '#2fbcd3'];
+  for (let i = 0; i < 36; i++) {
+    const z = -650 + Math.floor(i / 3) * 95 + (i % 3) * 5.5, x = drive(z) + 14.6;
+    if (map.graph.clearance(x, z, 6) < 2 || map.buildings.some((b) => pointInArea(x, z, b))) continue;
+    const y = groundAt(x, z), c = paint[i % 3];
+    // The seats look at the street.
+    const put = (g: THREE.BufferGeometry) => out.parts.push(part(g.rotateY(-Math.PI / 2 + 0.17).translate(x, y, z), c, 0, 0.2));
+    for (let k = 0; k < 4; k++) put(box(1.9, 0.04, 0.1, 0, 0.45, -0.18 + k * 0.13));
+    for (let k = 0; k < 4; k++) put(box(1.9, 0.1, 0.04, 0, 0.56 + k * 0.13, -0.25 - k * 0.03));
+    for (const s of [-0.85, 0.85]) {
+      put(box(0.07, 0.45, 0.5, s, 0.22, 0));
+      put(box(0.07, 0.05, 0.5, s, 0.68, 0));
+    }
+    world.addBox({ x, z, yaw: Math.PI / 2, hl: 0.95, hw: 0.3 });
   }
 }
 

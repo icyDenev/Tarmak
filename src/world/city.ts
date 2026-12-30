@@ -15,7 +15,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
-import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
+import { buildPlaces, clearPlaces, cycleTrack, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
 import { separateOverlaps } from './overlaps';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { signMaterial, type Board, type SignAtlas } from './shops';
@@ -127,7 +127,7 @@ export class City {
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
-    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving);
+    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving, { ...config.dress, cycle: cycleTrack(config.id) });
     this.ground = land.group;
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.world.tag = 0;
