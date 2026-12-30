@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { CityConfig, QualityConfig } from '../config';
+import type { CityConfig, CityId, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
@@ -41,14 +41,15 @@ interface SharedTextures {
   ground: SurfaceSet;
   facade: FacadeSet;
   facadeSize: number;
+  facadeCity: CityId;
 }
 let shared: SharedTextures | null = null;
-/** Textures are made once and reused by every city. */
-export function getTextures(q: QualityConfig): SharedTextures {
+/** The ground is painted once for all cities, the facades again for each city. */
+export function getTextures(q: QualityConfig, city: CityId): SharedTextures {
   if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
-  if (!shared || shared.facadeSize !== q.facade) {
+  if (!shared || shared.facadeSize !== q.facade || shared.facadeCity !== city) {
     shared?.facade.dispose();
-    shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
+    shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade, city), facadeSize: q.facade, facadeCity: city };
   }
   return shared;
 }
@@ -104,7 +105,7 @@ export class City {
     this.breakables = new Breakables(this.world, this.loose, config.american);
     this.group.add(this.breakables.group);
     this.lampHead = config.american ? LAMP_HEAD.american : LAMP_HEAD.european;
-    const tex = getTextures(q);
+    const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
     completeMap(map);
