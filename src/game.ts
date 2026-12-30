@@ -17,12 +17,13 @@ import { Shards } from './engine/shards';
 import type { Pipeline } from './engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from './engine/sky';
 import { NO_REFLECT } from './engine/reflection';
+import { drivingFocus, Track } from './engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from './engine/sunShadow';
 import { makeConeMesh, setCone } from './engine/volumetrics';
 import { Session } from './gameplay/session';
-import { makeRng, pick } from './util';
+import { clamp01, damp, makeRng, pick } from './util';
 import { getCarModel, getStreetModels, PARTS } from './vehicles/carFormat';
-import { Fleet, randomModel } from './vehicles/fleet';
+import { Fleet, MODEL_BODY, randomModel } from './vehicles/fleet';
 import type { DriveInput } from './vehicles/physics';
 import { PlayerCar } from './vehicles/playerCar';
 import { Weathering } from './vehicles/weathering';
@@ -32,7 +33,7 @@ import { City } from './world/city';
 import type { Hole } from './world/collision';
 import { SurfaceMap } from './world/surfaces';
 import { floorAt } from './world/floor';
-import { groundAt, groundNormal } from './world/terrain';
+import { groundAt, groundNormal, groundPose } from './world/terrain';
 import { Leaves } from './world/timber';
 import type { CityMap } from './world/osmLoader';
 import { makePropMaterial, part } from './world/propModels';
@@ -80,6 +81,9 @@ export class Game {
   private shadow: SunShadow;
   private q: QualityConfig;
   private view = new View();
+  /** The player's car, followed for motion blur, and 0..1 how much the camera is at rest. */
+  private carTrack = new Track();
+  private still = 0;
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
   time: TimeId = 'night';
@@ -175,7 +179,7 @@ export class Game {
     await nextFrame();
     g.city.breakables.prepare();
     g.scrap.prepare();
-    for (const t of [...g.traces, g.ripples, pipeline.volumetrics]) t?.prepare(pipeline.renderer);
+    for (const t of [...g.traces, g.ripples, pipeline.volumetrics, pipeline.lens]) t?.prepare(pipeline.renderer);
     // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
     warmUp([g.scene, pipeline.volumetrics.lights], () => {
       for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0, g.unmirrored);
@@ -217,6 +221,7 @@ export class Game {
   update(dt: number, real: number, input: DriveInput) {
     const { session, city, car } = this;
     const v = session.player;
+    if (real > 0) this.slow = dt / real;
     session.view = this.rig.heading;
     session.update(dt, input);
     cityUniforms.uTime.value += dt;
@@ -259,6 +264,7 @@ export class Game {
     const inside = this.rig.mode !== 0 && !session.busted.busted;
     this.playerCar.root.visible = !inside;
     const cam = this.pipeline.camera;
+    this.focus(real);
     city.update(cam.position, session.time);
 
     this.updatePoliceLights(time);
@@ -271,6 +277,52 @@ export class Game {
 
     this.sun.position.copy(this.sun.target.position).addScaledVector(cityUniforms.uSunDir.value, 420);
   }
+
+  /** Tell the lens what is sharp and what moves. `real` is wall-clock time, because that is what the eye sees. */
+  private focus(real: number) {
+    const { rig, session, car } = this;
+    const { lens } = this.pipeline;
+    const v = session.player, { busted } = session.busted, cut = rig.cut;
+    rig.cut = false;
+    // While a finger swings the view round, a full streak would only smear what the player is looking for.
+    lens.follow(rig.jolt, real, cut, rig.look.held ? 0.35 : 1);
+    this.still = damp(this.still, clamp01((4 - v.speed) / 3), 1.6, real);
+    // Someone who is being chased needs to see who is coming.
+    const calm = session.police.units.length ? 0.25 : 1;
+    lens.aim(busted ? { near: 3.4, far: 9.5, blur: 0.009 } : drivingFocus(rig.mode ? 0 : this.still * calm, rig.distance, car.body.length), real, cut);
+
+    const { root, body } = this.playerCar;
+    body.matrixWorld.decompose(this.v, this.quat, this.d);
+    this.carTrack.to(this.v, this.quat, real);
+    if (root.visible) this.moves(this.v, this.quat, car.body, 0, this.carTrack.vel, this.carTrack.turn);
+    if (real <= 0) return;
+    const cam = this.pipeline.camera.position;
+    const slow = this.slow;
+    const near = [...session.traffic.cars.map((c) => ({ c, id: c.model, lift: 0 })), ...session.police.units.map((u) => ({ c: u.car, id: u.model, lift: 0.3 }))]
+      .map((e) => ({ ...e, d: Math.hypot(e.c.x - cam.x, e.c.z - cam.z) })).filter((e) => e.d < 120 && Math.abs(e.c.vx) + Math.abs(e.c.vz) + Math.abs(e.c.yawRate) > 0.1).sort((a, b) => a.d - b.d);
+    for (const { c, id, lift } of near) {
+      const b = MODEL_BODY[id];
+      this.v.set(c.x, groundPose(c.x, c.z, c.yaw, b.wheelbase / 2, b.width / 2, this.quat), c.z);
+      const f = this.d.set(0, 0, 1).applyQuaternion(this.quat);
+      // Uphill and downhill, a car also climbs.
+      const along = c.vx * f.x + c.vz * f.z;
+      this.speed.set(c.vx, along * f.y, c.vz).multiplyScalar(slow);
+      this.moves(this.v, this.quat, b, lift, this.speed, this.d.set(0, c.yawRate * slow, 0));
+    }
+  }
+  private moves(pos: THREE.Vector3, quat: THREE.Quaternion, b: CarConfig['body'], lift: number, vel: THREE.Vector3, turn: THREE.Vector3) {
+    // From just above the road, which is not to move with the car, to the roof.
+    const top = b.height * 1.04 + lift, foot = 0.07;
+    this.mid.set(0, (top + foot) / 2, 0).applyQuaternion(quat).add(pos);
+    this.pipeline.lens.mover(this.box.compose(this.mid, quat, this.half.set(b.width / 2 + 0.14, (top - foot) / 2, b.length / 2 + 0.12)), pos, quat, vel, turn);
+  }
+  private quat = new THREE.Quaternion();
+  private mid = new THREE.Vector3();
+  private half = new THREE.Vector3();
+  private speed = new THREE.Vector3();
+  private box = new THREE.Matrix4();
+  /** Game time per second of real time. */
+  private slow = 1;
 
   /** Let the wheels work the ground, and what they throw up settle on the car. */
   private weatherCar(dt: number) {

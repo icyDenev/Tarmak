@@ -214,6 +214,8 @@ export interface QualityConfig {
   facade: number;
   interiors: boolean;
   aberration: boolean;
+  /** Samples per point for depth of field and motion blur; 0 turns both off. */
+  lens: number;
   rain: number;
   /** Clusters of spray in the air at once. */
   spray: number;
@@ -244,7 +246,7 @@ export const WEATHER: Record<WeatherId, WeatherConfig> = {
 };
 
 export const QUALITY: Record<QualityId, QualityConfig> = {
-  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 1536, shadowReach: 270, shadowSoft: true, occlusion: 12, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7, bumps: 2 },
-  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, shadowReach: 180, shadowSoft: false, occlusion: 8, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5, bumps: 1 },
-  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, shadowReach: 0, shadowSoft: false, occlusion: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0, bumps: 0 },
+  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 1536, shadowReach: 270, shadowSoft: true, occlusion: 12, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, lens: 14, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7, bumps: 2 },
+  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, shadowReach: 180, shadowSoft: false, occlusion: 8, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, lens: 8, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5, bumps: 1 },
+  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, shadowReach: 0, shadowSoft: false, occlusion: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, lens: 0, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0, bumps: 0 },
 };
