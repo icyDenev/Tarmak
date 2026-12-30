@@ -68,7 +68,7 @@ export const SOFIA_MODULES: ModuleSpec[] = [
   } },
   { name: 'bandBlank', cities: ['sofia'], draw: bands },
   { name: 'brickArch', cities: ['sofia'], draw: (p) => { // late Roman brick
-    p.bricks(0, 0, BAY, FLOOR, [178, 118, 90]);
+    p.bricks(0, 0, BAY, FLOOR, [164, 96, 74]);
     p.poly(arch(1.6, 0.86, 0.5, 1.9), '#9c5f48', { z: 0.03, k: OWN });
     p.poly(arch(1.6, 0.6, 0.5, 1.9), '#1b2329', { z: -0.14, r: 0.1, k: GLASS });
     p.bars(1.0, 0.5, 1.2, 1.9, 0.24, '#e6e1d6', 0.045, -0.06);

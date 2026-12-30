@@ -163,7 +163,7 @@ export function buildSofia(out: Places, map: Pick<CityMap, 'buildings' | 'roads'
   theatre(out, world);
   party(out);
   council(out);
-  churches(out);
+  churches(out, world);
   porticoes(out, world);
   parliament(out);
   monuments(out, world);
@@ -270,7 +270,7 @@ function flag(put: Put, x: number, y: number, z: number, w: number) {
   ['#f2f2ee', '#1f8a5b', '#c8302b'].forEach((c, i) => put(box(w, w * 0.2, 0.05, x + w / 2 + 0.05, y - i * w * 0.2, z), c));
 }
 
-function churches(out: Places) {
+function churches(out: Places, world: CollisionWorld) {
   // Russian church: gilded onions, a porch under a green gable, towards the boulevard.
   const top = stand(out, 0, 0, 0, 1, 26.5);
   for (const [x, z, y, r] of [[194.5, -130, 14.8, 1.5], [201, -127.2, 14.8, 1.5], [197.2, -137, 14.8, 1.5], [203.6, -133.8, 14.8, 1.5], [199, -132, 23, 1.2]]) {
@@ -291,6 +291,16 @@ function churches(out: Places) {
   const red = stand(out, 380.5, -227.8, -0.986, -0.165);
   red(gable(12.2, 2.6, 25, 13.5, -25), '#8fae9c');
   red(gable(11.4, 2.4, 0.2, 13.5, 0.02), '#a9705a');
+  // Minaret: pink brick on a square foot, a white gallery, and a pointed lead roof.
+  const minaret = stand(out, -338, -557, 1, 0);
+  world.addPost(-338, -557, 1.7);
+  minaret(box(3, 7, 3, 0, 3.3, 0), '#9c5c46');
+  minaret(cyl(1.35, 1.2, 14.5, 0, 6.8, 0, 12), '#b9775e');
+  minaret(cyl(1.25, 1.9, 1.4, 0, 19.6, 0, 12), '#e9e2d3');
+  minaret(cyl(2, 2, 1, 0, 21, 0, 12), '#f3eee2');
+  minaret(cyl(1, 0.95, 4.6, 0, 21.4, 0, 12), '#b9775e');
+  minaret(cyl(1.25, 0.04, 6, 0, 26, 0, 12), '#7d8a93', 0.6);
+  minaret(cyl(0.06, 0.03, 1.6, 0, 31.8, 0, 5), GOLD, GILT);
   // St Nedelya: an arcaded walk along the west and south sides, great round gables above it.
   const walk = (x: number, z: number, nx: number, nz: number, n: number) => {
     const at = stand(out, x, z, nx, nz), w = n * 3.6;
@@ -316,6 +326,36 @@ function churches(out: Places) {
   south(arches(19, 5.6, 0.5, 3.1, [[-6, 5.2, 4.9], [0, 5.2, 4.9], [6, 5.2, 4.9]]), '#c99b7e');
   south(box(19.4, 0.3, 4.4, 0, 5.7, 1.4), PALE);
   for (const x of [-6, 0, 6]) south(new THREE.SphereGeometry(2.4, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(x, 5.8, 1.2), '#858b8c');
+  // Synagogue: a great white window between two turrets on the street side.
+  const front = stand(out, -457.9, -621.9, -0.22, 0.98);
+  front(arches(13, 17.4, 1, 0.1, [[0, 7.6, 14]]), '#efe8da');
+  front(box(8, 14, 0.3, 0, 7, 0.2), '#d9ccb0');
+  for (const x of [-2.2, 0, 2.2]) {
+    front(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 14, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(x, 8.6, 0.4), DARK, GILT);
+    front(box(1.5, 5, 0.2, x, 6.1, 0.4), DARK, GILT);
+    front(box(1.5, 3.2, 0.2, x, 1.7, 0.4), '#5a4634');
+  }
+  for (const [x, y] of [[-1.1, 10.6], [1.1, 10.6], [0, 12.2]]) front(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 16).rotateX(Math.PI / 2).translate(x, y, 0.4), DARK, GILT);
+  for (let i = 0; i < 9; i++) front(box(0.8, 1.1, 0.5, (i - 4) * 1.3, 17.9, 0.7), '#efe8da');
+  for (const s of [-1, 1]) {
+    front(box(2.6, 21, 2.6, s * 7.4, 10.5, -0.2), '#e6d9c6');
+    front(box(3, 0.4, 3, s * 7.4, 21.1, -0.2), '#f3ede1');
+    front(new THREE.SphereGeometry(1.7, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.6).scale(1, 0.9, 1).translate(s * 7.4, 21.9, -0.2), '#45494c', 0.6);
+  }
+  // Market hall: the white entrance with its round gable, and the clock on the roof.
+  const hall = stand(out, -353.3, -599.5, 0.97, 0.23);
+  hall(arches(17, 9.6, 2, 0.1, [[-5.3, 2.8, 6.2], [0, 4.2, 8.6], [5.3, 2.8, 6.2]]), '#ece3d2');
+  hall(box(16.6, 9, 0.2, 0, 4.5, 0.4), DARK, GILT);
+  hall(new THREE.CylinderGeometry(8.6, 8.6, 2, 24, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, 0.42, 1).translate(0, 9.6, 1.1), '#e6dcc9');
+  hall(new THREE.TorusGeometry(8.6, 0.4, 5, 24, Math.PI).scale(1, 0.42, 1).translate(0, 9.6, 2.1), '#f3ede1');
+  for (const x of [-2.9, 2.9]) hall(cyl(0.5, 0.45, 5.6, x, 0, 2.4, 10), '#e6dcc9');
+  hall(box(2.6, 4, 2.6, 0, 14, -0.6), '#e6dcc9');
+  for (const x of [-1.1, 1.1]) for (const z of [-1.7, 0.5]) hall(box(0.4, 3, 0.4, x, 17.4, z), '#e6dcc9');
+  hall(new THREE.CylinderGeometry(0.95, 0.95, 2.4, 18).rotateX(Math.PI / 2).translate(0, 17.6, -0.6), '#f1eee4');
+  for (const z of [0.64, -1.84]) hall(box(0.08, 0.7, 0.05, 0, 17.9, z), DARK);
+  hall(box(3, 0.3, 3, 0, 19, -0.6), '#e6dcc9');
+  hall(new THREE.SphereGeometry(1.4, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.1, 1).translate(0, 19.1, -0.6), '#5c5f5c', 0.6);
+  hall(cyl(0.07, 0.02, 4, 0, 20.5, -0.6, 5), DARK);
   // Eternal flame and the lion by the red church.
   const soldier = stand(out, 392, -211, 0.1, 1);
   soldier(box(9, 0.5, 5, 0, 0.25, 0), GRANITE);

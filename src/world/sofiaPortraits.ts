@@ -9,7 +9,7 @@ const THEATRE = { style: 'old', wall: '#a85a50', columns: ['theatreBay'], balcon
 const PALACE = { style: 'old', wall: '#ecdcae', columns: ['oldWindowWhite', 'oldArchWhite'], balcony: null, shops: false } as const;
 const UNIVERSITY = { style: 'stone', wall: '#e4dfd2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
 const BATHS = { style: 'church', wall: '#f3e8cc', columns: ['bandArch'], ground: ['bandArch'], shops: false } as const;
-const SYNAGOGUE = { ...BATHS, wall: '#e9e2d6', roof: '#596672' } as const;
+const SYNAGOGUE = { ...BATHS, wall: '#efe9de', roof: '#45494c' } as const;
 const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
 const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
 const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
@@ -75,7 +75,7 @@ export const SOFIA_PIECES: readonly Piece[] = [
   // Banya Bashi mosque.
   { of: [-319, -553, 7.6], storeys: 1, ...BRICK, wall: '#ffffff', top: 16, rise: 6.4, roof: LEAD },
   { of: [-327, -555, 4.3], ...BRICK, top: 7, flat: true, roof: LEAD },
-  { of: [-338, -557, 27.4], ...BRICK, columns: ['brickBlank'], top: 25, rise: 5, roof: LEAD },
+  { of: [-338, -557, 27.4], gone: true, style: 'brick' },
   // Ends of the university's wings.
   { of: [676, 109, 17.5], ...UNIVERSITY, columns: ['pilaster'], mansard: undefined, flat: true, top: 22 },
   { of: [680, 129, 17.5], ...UNIVERSITY, mansard: undefined, top: 24, rise: 3.5 },
@@ -141,12 +141,13 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   {
     at: [-455, -636], ...SYNAGOGUE, height: 14.5, storeys: 1, flat: true,
     add: [
-      { at: [-455, -636], size: [22, 22], turn: 12, sides: 8, from: 14, to: 21, cap: ['d', 9], ...SYNAGOGUE },
-      ...([[-442.5, -621.5], [-436.8, -642.8], [-467.4, -649.6], [-473, -629]] as const).map(([x, z]): Mass => ({ at: [x, z], size: [5.4, 5.4], turn: 12, sides: 8, from: 3, to: 19, cap: ['d', 3.2], ...SYNAGOGUE })),
+      { at: [-455, -636], size: [24, 24], turn: 12, sides: 8, from: 14, to: 17.6, cap: ['d', 9.4], storeys: 1, ...SYNAGOGUE, columns: ['churchRow'] },
+      { at: [-455, -636], size: [5, 5], sides: 10, from: 25.6, to: 28.4, cap: ['d', 2], storeys: 1, ...SYNAGOGUE, columns: ['churchRow'] },
+      ...([[-442.5, -621.5], [-436.8, -642.8], [-467.4, -649.6], [-473, -629]] as const).map(([x, z]): Mass => ({ at: [x, z], size: [7.4, 7.4], turn: 12, sides: 8, from: 3, to: 15.6, cap: ['d', 3.4], storeys: 1, ...SYNAGOGUE })),
     ],
   },
   // Market hall with its clock tower.
-  { at: [-385, -607], ...BATHS, height: 10, storeys: 2, roof: '#8d5140', shops: true, add: [{ at: [-356.5, -600], size: [9, 7], turn: -77, from: 3, to: 17.5, cap: ['y', 3.4], ...BATHS, roof: '#8d5140' }] },
+  { at: [-385, -607], ...BATHS, height: 9.4, storeys: 1, roof: '#8d5140' },
   // Central baths, now the museum of the city.
   { at: [-212, -531], ...BATHS, height: 13, storeys: 1, roof: '#9a5a44', add: [{ at: [-229, -533], size: [15, 15], sides: 14, from: 12, to: 18.5, cap: ['d', 6], ...BATHS, roof: '#7e8a84' }, { at: [-243, -537], size: [13, 5], turn: -78, from: 3, to: 16, cap: ['y', 2.4], ...BATHS, roof: '#9a5a44' }] },
   // Palace of the Holy Synod.
