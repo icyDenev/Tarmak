@@ -16,7 +16,7 @@ import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
-const CHUNK = 250;
+const CHUNK = 125;
 
 class ChunkBuilder {
   /** Height added to everything: the ground floor of the building being added. */
@@ -194,6 +194,10 @@ function spareNames(map: CityMap): Shop[] {
 
 /** Parts of buildings that start higher than this can be driven under. */
 const HEADROOM = 2.3;
+/** Styles whose doors have no roof of their own. */
+const NO_CANOPY = new Set<string>(['nyTenement', 'nyBrownstone', 'nyLoft', 'nyPrewar', 'nyGarage']);
+/** Styles that a car mirrors as a wall of glass. */
+const GLAZED = new Set<string>(['glass', 'nyGlass', 'office']);
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
 const TILES = ['#b5613f', '#a9553a', '#c0714a'];
@@ -256,6 +260,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
   const tint = new THREE.Color(seen?.wall ?? b.color ?? family?.color ?? (b.landmark ? '#f6f1e6' : pick(own, style.tints ?? city.wallTints)));
   const seed = Math.floor(own() * 64);
+  b.tint = tint;
+  b.glazed = GLAZED.has(id);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
   const roofColor = new THREE.Color(seen?.roof ?? pick(own, id === 'medit' ? TILES : city.roofTints));
   const domed = b.roof === 'd' || b.roof === 'y';
@@ -337,7 +343,10 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       const k = s.bays < 3 ? 0 : Math.min(s.bays - 1, Math.floor((s.bays * (d + 0.5)) / doors));
       if (s.bays === 1 && lots.length && s.kind === 'street') break;
       s.ground[k].name = city.american && style.entry === 'entryAlu' ? 'entryNew' : style.entry;
-      if (near && id !== 'old' && id !== 'stone') {
+      if (id === 'nyPrewar' && s.kind === 'street') {
+        const [x, z] = point(s, k + 0.5);
+        fixtures.marquise.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: 1, sy: 1, sz: 1, color: own() < 0.5 ? new THREE.Color('#1f4a35') : new THREE.Color('#5a1c24') });
+      } else if (near && id !== 'old' && id !== 'stone' && !NO_CANOPY.has(id)) {
         const [x, z] = point(s, k + 0.5);
         fixtures.canopy.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: s.len / s.bays / BAY, sy: 1, sz: 1 });
       }
@@ -507,7 +516,7 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
     }
   }
   capRoof(c, rings, wallTop, [ROOF_FLAT, seed, 0, 0], roofColor);
-  if (area > 160 && b.base < 40 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
+  if (area > 160 && b.base < 40 && b.height - b.base > 3 && pointInArea(cx, cz, b)) roofs.push({ x: cx, z: cz, y: b.y + wallTop, yaw: Math.atan2(outer[2] - x0, outer[3] - z0), area });
 }
 
 /** The ring without corners closer than d to the one before. */
@@ -646,6 +655,9 @@ function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof ST
   const { balcony } = h.style;
   let kind: BalconyKind | null = null;
   if (balcony) kind = balcony.kinds[Math.floor(rng() * balcony.kinds.length)];
+  // One column of the front carries the fire escape, from the first floor to the last.
+  const ladder = h.style.escape && s.kind === 'street' && cols.length > 2 && rng() < h.style.escape ? cols.length >> 1 : -1;
+  if (ladder >= 0) for (let f = h.from; f < h.floors; f++) out.fireEscape.push({ ...place(ladder + 0.5, h.upper + f * h.rise + 0.45), sx: 1, sy: h.rise / FLOOR });
   cols.forEach((name, i) => {
     // A column has balconies on every floor or on none.
     const has = kind && balcony!.on === name && rng() < balcony!.share;

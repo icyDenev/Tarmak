@@ -41,7 +41,7 @@ export const TIMES: Record<TimeId, TimePreset> = {
   },
 };
 
-const skyUniforms = {
+export const skyUniforms = {
   uTop: { value: new THREE.Color() },
   uHorizon: { value: new THREE.Color() },
   uSun: { value: new THREE.Color() },
@@ -50,6 +50,23 @@ const skyUniforms = {
   uStars: { value: 0 },
   uGlow: { value: new THREE.Color() },
 };
+
+/** GLSL: the sky without sun disc and stars. Needs uSunDir, uNoise and uTime. */
+export const SKY_GLSL = /* glsl */ `
+uniform vec3 uTop, uHorizon, uSun, uGlow;
+uniform float uClouds;
+vec3 raySky(vec3 d) {
+  float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+  vec3 c = mix(uHorizon, uTop, 1.0 - pow(1.0 - h, 3.2)) + uGlow * exp(-h * 7.0) + uSun * (pow(s, 6.0) * 0.10 + pow(s, 60.0) * 0.25);
+  if (d.y > 0.01) {
+    vec2 uv = d.xz / (d.y + 0.12) * 0.09 + uTime * vec2(0.0006, 0.0003);
+    float n = textureLod(uNoise, uv, 0.0).b * 0.62 + textureLod(uNoise, uv * 3.1 + 0.3, 1.0).g * 0.38;
+    float cov = smoothstep(0.50, 0.78, n) * uClouds * smoothstep(0.01, 0.18, d.y);
+    c = mix(c, uHorizon * 0.9 + uSun * (0.16 + 0.5 * pow(s, 4.0)) + uGlow * 0.8, cov);
+  }
+  return c;
+}
+`;
 
 /** Sky dome: gradient, sun or moon, drifting cloud layer, stars and the city's own light pollution. */
 export function makeSky(): THREE.Mesh {

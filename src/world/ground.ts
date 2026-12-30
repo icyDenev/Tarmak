@@ -6,6 +6,7 @@ import { groundAt, groundSlope, type HeightGrid } from './terrain';
 import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { PUDDLE } from './puddles';
 import type { GraphEdge } from './roadGraph';
+import { MICRO, MICRO_SIZE } from './micro';
 import { GROUND, type SurfaceSet } from './textures';
 
 export const sidewalkWidth = (kind: string) => (kind === 'm' ? 1.2 : kind === 'p' || kind === 's' ? 3.2 : 2.3);
@@ -444,6 +445,8 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uniform vec3 uCenterLine, uWalk;
       vec4 gDetail;
       float gPuddle, gPaint, gDamp, gSnow;
+      vec2 gGrain; // slope of the finest bumps
+      float gCavity, gSun; // light that reaches the gaps between stones, from the sky and from the sun
       uniform sampler2D uTrace, uTraceFar, uWave;
       uniform vec4 uTraceAt, uTraceFarAt, uWaveAt;
       uniform vec2 uTraceFine;
@@ -574,6 +577,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       float scale = asphalt ? 5.0 : layer < 1.5 ? 4.8 : layer < 2.5 ? 2.6 : layer < 3.5 ? 6.0 : layer > 6.5 ? 2.6 : 9.0;
       vec4 lowN = texture2D(uNoise, w2 / ${PUDDLE.broad}.0);
       vec4 g0 = vec4(0.0);
+      gGrain = vec2(0.0); gCavity = gSun = 1.0;
       gPaint = 0.0; gPuddle = 0.0; gDamp = 0.0; gSnow = 0.0;
       if (gWater) {
         vec2 a = texture(uGD, vec3(w2 / 23.0 + uTime * vec2(0.011, 0.006), 6.0)).rg;
@@ -583,9 +587,69 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         if (vG.y > 0.5) diffuseColor.rgb = vec3(0.05, 0.42, 0.52);
       } else {
         vec3 uvw = vec3(w2 / scale, layer);
-        g0 = texture(uGA, uvw);
-        gDetail = texture(uGD, uvw);
+        // Depth of the joints between the stones, in metres.
+        float joint = asphalt ? 0.0 : layer < 1.5 ? 0.011 : layer < 2.5 ? 0.024 : layer > 6.5 ? 0.009 : 0.0;
+        float away = length(vCityPos - cameraPosition), close = smoothstep(16.0, 9.0, away) * (1.0 - uSnow);
+        #if BUMPS > 1
+        // Only where it is needed: asking for a picture with given steps costs phones twice as much.
+        vec2 gx = dFdx(uvw.xy), gy = dFdy(uvw.xy);
+        bool deep = up.y > 0.6 && joint > 0.0 && close > 0.0;
+        if (deep) {
+          // Follow the view ray down between the stones; where it lands is found from the last two heights, so that it moves smoothly.
+          vec3 eye = (cameraPosition - vCityPos) / away;
+          vec2 run = -(eye.xz - up.xz * dot(eye, up)) / max(dot(eye, up), 0.2) * joint * close / scale;
+          float at = 0.0, over = 1.0 - textureGrad(uGD, uvw, gx, gy).a, wasOver = over;
+          for (int i = 1; i <= 7 && over > 0.0; i++) {
+            wasOver = over;
+            at = float(i) / 7.0;
+            over = 1.0 - textureGrad(uGD, vec3(uvw.xy + run * at, layer), gx, gy).a - at;
+          }
+          if (at > 0.0) at -= -over / max(wasOver - over, 0.001) / 7.0;
+          uvw.xy += run * at;
+        }
+        if (deep) {
+          g0 = textureGrad(uGA, uvw, gx, gy);
+          gDetail = textureGrad(uGD, uvw, gx, gy);
+        } else
+        #endif
+        {
+          g0 = texture(uGA, uvw);
+          gDetail = texture(uGD, uvw);
+        }
+        #if BUMPS > 1
+        if (deep && uNight < 0.9) {
+          // A stone next to this spot can stand between it and the sun.
+          vec2 out_ = uSunDir.xz / max(uSunDir.y, 0.12) * joint / scale;
+          float over = max(textureGrad(uGD, vec3(uvw.xy + out_ * 0.3, layer), gx, gy).a - 0.3, textureGrad(uGD, vec3(uvw.xy + out_ * 0.7, layer), gx, gy).a - 0.7) - gDetail.a;
+          gSun = 1.0 - 0.85 * smoothstep(0.0, 0.25, over) * close;
+        }
+        #endif
+        if (joint > 0.0) gCavity = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.7, gDetail.a), 1.0 - uSnow);
+        // The grain: stones in the asphalt, pores, blades, grains.
+        // Past 70 m it is smaller than a pixel.
+        float fine = clamp(14.0 / away, 0.0, 1.0) * smoothstep(70.0, 45.0, away);
+        vec2 kind = asphalt ? vec2(${MICRO.asphalt}.0, ${MICRO_SIZE.asphalt.toFixed(2)}) : layer > 2.5 && layer < 3.5 ? vec2(${MICRO.grass}.0, ${MICRO_SIZE.grass.toFixed(2)})
+          : layer > 3.5 && layer < 4.5 ? vec2(${MICRO.sand}.0, ${MICRO_SIZE.sand.toFixed(2)}) : vec2(${MICRO.concrete}.0, ${MICRO_SIZE.concrete.toFixed(2)});
+        vec4 grain = micro(w2, kind.x, kind.y);
+        gGrain = grain.xy * fine * (1.0 - uSnow);
         vec3 col = g0.rgb;
+        if (asphalt) {
+          // Grey and brownish stones, polished clean in the wheel tracks, in black binder.
+          col *= mix(1.0, 0.42 + 1.05 * grain.w * (0.55 + 0.45 * grain.z), 0.25 + 0.6 * fine);
+          col *= 1.0 + vec3(0.07, 0.0, -0.08) * (fract(grain.w * 7.0) - 0.5) * fine;
+          if (vG.y > 0.0) {
+            float lane = abs(mod(abs(vR.x), 3.3) - 1.65);
+            float track = smoothstep(0.42, 0.12, abs(lane - 0.76)) * smoothstep(0.2, 0.6, lowN.b + 0.15);
+            gDetail.b -= 0.16 * track;
+            gGrain *= 1.0 - 0.3 * track;
+            // What drips from engines ends up between the tracks.
+            col *= 1.0 - 0.16 * smoothstep(0.4, 0.1, lane) * lowN.g;
+          }
+          gCavity = mix(1.0, 0.6 + 0.4 * smoothstep(0.1, 0.6, grain.z), fine);
+        } else if (layer > 2.5 && layer < 3.5) {
+          col *= mix(1.0, 0.45 + 1.35 * grain.w * (0.5 + 0.6 * grain.z), fine);
+          gCavity = mix(1.0, 0.6 + 0.4 * grain.z, fine);
+        } else col *= 1.0 + (grain.w - 0.5) * 0.34 * fine;
         // A second, larger sample breaks up the repetition.
         col *= 0.72 + 0.56 * texture(uGA, vec3(w2 / (scale * 7.3), layer)).a;
         if (layer > 0.5 && layer < 1.5) col *= uWalk;
@@ -609,6 +673,8 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           vec2 m = clamp(markings(), 0.0, 1.0);
           float wear = smoothstep(0.18, 0.5, g0.a * 0.6 + lowN.g * 0.5);
           m *= 0.45 + 0.5 * wear;
+          // Paint goes first from the tops of the stones.
+          if (asphalt) m *= 1.0 - 0.55 * smoothstep(0.55, 0.95, grain.z) * fine * (1.1 - wear);
           col = mix(col, vec3(0.72, 0.72, 0.69), m.x);
           col = mix(col, uCenterLine * 0.8, m.y);
           gPaint = max(m.x, m.y);
@@ -689,13 +755,19 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           }
           col *= mix(1.0, 0.55, gDamp);
         }
+        // Water and snow fill the gaps.
+        float filled = max(gPuddle, gSnow);
+        gCavity = mix(gCavity, 1.0, filled); gSun = mix(gSun, 1.0, filled);
+        gDetail.b = mix(gDetail.b, 0.5, gPaint * 0.7);
         diffuseColor.rgb = col;
       }`,
     roughness: 'roughnessFactor = mix(gDetail.b, vG.x > 2.5 && vG.x < 4.5 ? 0.7 : 0.34 + 0.18 * gDetail.b, gDamp); roughnessFactor = mix(roughnessFactor, 0.045, gPuddle); if (gWater) roughnessFactor = 0.12;',
     metalness: 'metalnessFactor = 0.0;',
+    occlusion: 'gCavity',
+    sunlit: 'gSun',
     snow: '0.0', // laid in the colour step, where the lanes are known
     normal: /* glsl */ `
-      vec2 bump = (gDetail.rg - 0.5) * 2.0;
+      vec2 bump = (gDetail.rg - 0.5) * 2.0 + gGrain * (1.0 - 0.6 * gDamp);
       bump *= gWater ? 0.28 : mix(1.0, 0.04, gPuddle) * (1.0 - gPaint * 0.5);
       // Rings from the rain.
       float range = length(vViewPosition);

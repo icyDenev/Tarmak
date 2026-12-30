@@ -3,9 +3,11 @@ import type { Building, CityMap } from '../osmLoader';
 import type { CityConfig } from '../../config';
 import type { Family } from './families';
 import type { ModuleName } from './modules';
+import { NYC_STYLES, nycStyle } from './planNyc';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower' | 'mimo' | 'medit' | 'condo' | 'office';
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower' | 'mimo' | 'medit' | 'condo' | 'office'
+  | 'nyTenement' | 'nyBrownstone' | 'nyPrewar' | 'nyLoft' | 'nyDeco' | 'nyFlats' | 'nyMullion' | 'nyRibbon' | 'nyPunched' | 'nyGlass' | 'nyGarage';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
 export interface Style {
@@ -26,6 +28,8 @@ export interface Style {
   cornice: number;
   /** Parking decks under tall houses: the module, on how many floors, and in houses of what height. */
   podium?: { on: ModuleName; floors: number; above: number };
+  /** Share of the street walls that carry a fire escape. */
+  escape?: number;
 }
 
 const OLD_TINTS = ['#e3c68d', '#ecdcb6', '#d9b98f', '#e6cdbb', '#cfd8c4', '#d5dadb', '#efe6d2', '#d8a98a', '#e2d3a6'];
@@ -81,6 +85,7 @@ export const STYLES: Record<StyleId, Style> = {
   timber: { motifs: [['timberWindow']], blank: 'timberBlank', ground: ['groundWindow', 'groundBlank'], entry: 'entryOld', shops: 'wood', tints: ['#f4f1ea'], coolers: 0, cornice: 0.7 },
   tower: { motifs: [['ribs']], blank: 'concrete', ground: ['concrete'], entry: null, shops: 'dark', tints: ['#a9a59d'], coolers: 0, cornice: 0 },
   garage: { motifs: [['groundBlank']], blank: 'plain', ground: ['garage', 'groundBlank'], entry: null, shops: 'metal', tints: ['#c4bfb3', '#b8b6ae', '#cfc5b0', '#a9aca8'], coolers: 0, cornice: 0.1 },
+  ...NYC_STYLES,
 };
 
 /** Weighted choice from [style, weight] pairs. */
@@ -100,6 +105,7 @@ export function styleOf(b: Building, x: number, z: number, area: number, city: C
   if (b.landmark === 'nypl') return 'stone';
   const kind = family?.kind ?? b.kind;
   if (kind === 'c') return 'church';
+  if (city.id === 'nyc') return nycStyle(family, x, z, rng);
   if (kind === 'g') return 'glass';
   if (kind === 'b') return 'brick';
   if (kind === 's') return 'stone';
