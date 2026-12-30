@@ -114,6 +114,8 @@ Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and 
 Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
 
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
+- The sun has four shadow maps in one, from about 2 cm per texel by the car to 23 cm at the edge (`src/engine/sunShadow.ts`). The two far ones are drawn in turn. Things that move their vertices in a shader need a depth material with the same movement (`movedDepth`).
+- Ambient occlusion (`src/engine/occlusion.ts`) works at half the resolution. City materials write into alpha how much of their light it must leave alone, so it never dims sunlight, lamps or haze. Medium and High have both effects; Low has neither.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
 ## Surfaces

@@ -3,6 +3,7 @@ import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectCo
 import type { Grade, QualityConfig } from '../config';
 import { grainRepeat, grainShift, LensPass, makeGrain } from './lens';
 import { surfaceDetail } from './cityMaterial';
+import { OcclusionPass } from './occlusion';
 import { NO_REFLECT, PlanarReflection } from './reflection';
 import { VolumetricPass } from './volumetrics';
 
@@ -83,6 +84,7 @@ export class Pipeline {
   readonly reflection: PlanarReflection;
   readonly volumetrics: VolumetricPass;
   readonly lens: LensPass;
+  readonly occlusion: OcclusionPass;
   readonly grade = new GradeEffect();
   readonly hdr: boolean;
   /** Draw calls in the last frame, all passes included. */
@@ -119,9 +121,11 @@ export class Pipeline {
     this.composer = new EffectComposer(r, { frameBufferType: type, multisampling: 0 });
     this.reflection = new PlanarReflection(type);
     this.renderPass = new RenderPass(new THREE.Scene(), this.camera);
-    this.volumetrics = new VolumetricPass(this.camera, type);
+    this.occlusion = new OcclusionPass(this.camera);
+    this.volumetrics = new VolumetricPass(this.camera, type, this.occlusion);
     this.composer.addPass(this.renderPass);
     this.lens = new LensPass(this.camera, this.hdr);
+    this.composer.addPass(this.occlusion);
     this.composer.addPass(this.volumetrics);
     this.composer.addPass(this.lens);
   }
@@ -135,6 +139,7 @@ export class Pipeline {
     this.lens.afford = true;
     this.lens.setTaps(q.lens);
     this.composer.multisampling = q.msaa;
+    this.occlusion.setSamples(q.occlusion);
     this.volumetrics.shafts = q.shafts;
     this.volumetrics.setScale(q.volumetric);
     if (this.finalPass) {

@@ -15,7 +15,7 @@ import type { FacadeSet } from './facade/textures';
 import { findTenants, SignAtlas, type Board } from './shops';
 
 /** Small enough that the shadow pass and a narrow street skip most of the city. */
-const CHUNK = 250;
+const CHUNK = 125;
 
 class ChunkBuilder {
   /** Height added to everything: the ground floor of the building being added. */
