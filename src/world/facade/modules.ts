@@ -1,3 +1,4 @@
+import type { CityId } from '../../config';
 import { makeRng, type Rng } from '../../util';
 
 /**
@@ -171,6 +172,8 @@ export interface ModuleSpec {
   /** The next `alts` - 1 modules are other versions; the shader picks one for each flat. */
   alts?: number;
   high?: number;
+  /** Drawn for these cities only, which saves the others the memory. All alternatives need the same list. */
+  cities?: CityId[];
   draw: (p: ModulePainter) => void;
 }
 
@@ -432,4 +435,6 @@ export type ModuleName = 'plain' | 'oldWindow' | 'oldArch' | 'oldDoor' | 'interW
   | 'newDoor' | 'newWindow' | 'stoneWindow' | 'stoneBlank' | 'churchWindow' | 'brickWindow' | 'brickBlank' | 'grid' | 'glass' | 'decoWindow' | 'decoFin' | 'oldWindowWhite' | 'oldArchWhite' | 'oldDoorWhite' | 'decoWindowWhite' | 'columnWhite' | 'loggiaOpen' | 'loggiaSolid' | 'timberWindow' | 'timberBlank' | 'ribs' | 'concrete'
   | 'groundWindow' | 'groundBlank' | 'groundOld' | 'cellar' | 'entryAlu' | 'entryNew' | 'entryOld' | 'garage' | 'shopDoor' | 'shopPane' | 'shopDoorDark' | 'shopPaneDark' | 'shopDoorWood' | 'shopPaneWood';
 const index = new Map(MODULES.map((m, i) => [m.name, i]));
+/** Numbers of the modules that a city has pictures of. */
+export const modulesOf = (city: CityId) => MODULES.flatMap((m, i) => (!m.cities || m.cities.includes(city) ? [i] : []));
 export const layerOf = (name: ModuleName) => index.get(name)!;

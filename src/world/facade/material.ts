@@ -5,10 +5,10 @@ import { GOODS_H, GOODS_W } from './goods';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR } from './modules';
 import type { FacadeSet } from './textures';
 
-/** Roof codes share the layer attribute with the facade modules. */
-export const ROOF_FLAT = 100;
-export const ROOF_TILE = 101;
-export const ROOF_METAL = 102;
+/** Roof codes share the layer attribute with the facade modules, and stay clear of their numbers. */
+export const ROOF_FLAT = 1000;
+export const ROOF_TILE = 1001;
+export const ROOF_METAL = 1002;
 
 /**
  * Walls and roofs. `aUv` counts bays and storeys. `aFac` holds the module, a seed, and then
@@ -58,10 +58,10 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
     color: /* glsl */ `
       if (uHoles > 0 && breached(vCityPos)) discard;
       fGlow = vec3(0.0); fMask = 0.0;
-      if (vFac.x > 99.0) {
+      if (vFac.x > 999.0) {
         vec3 rn = texture2D(uNoise, vCityPos.xz / 23.0).rgb;
-        if (vFac.x > 101.5) { fDetail = vec4(0.5, 0.5, 0.28, 1.0); diffuseColor.rgb *= 0.9 + 0.2 * rn.r; }
-        else if (vFac.x > 100.5) {
+        if (vFac.x > 1001.5) { fDetail = vec4(0.5, 0.5, 0.28, 1.0); diffuseColor.rgb *= 0.9 + 0.2 * rn.r; }
+        else if (vFac.x > 1000.5) {
           float row = fract(vFUv.y / 0.34), colm = fract(vFUv.x / 0.24);
           float shade = 0.78 + 0.22 * smoothstep(0.0, 0.35, row);
           fDetail = vec4(0.5 + (colm - 0.5) * 0.5, 0.5 + 0.12 * (1.0 - row), 0.82, 0.0);
@@ -77,7 +77,8 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         float alts = texelFetch(uFM, ivec2(1, layer), 0).y;
         if (alts > 1.5) layer += int(h12(home + 3.7) * alts * 0.999);
         vec4 hole = texelFetch(uFM, ivec2(0, layer), 0);
-        float deep = texelFetch(uFM, ivec2(1, layer), 0).x;
+        vec4 more = texelFetch(uFM, ivec2(1, layer), 0);
+        float deep = more.x;
         vec2 gx = dFdx(vFUv), gy = dFdy(vFUv);
         vec3 vd = normalize(vCityPos - cameraPosition);
         vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
@@ -97,8 +98,8 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
           float in_ = min(deep, 1.0);
           dim = t < 1.0 ? mix(0.88, 0.5, t * in_) * (to.y < to.x && rd.y > 0.0 ? 0.6 : 1.0) : 1.0 - in_ * 0.35 - (0.25 + 0.2 * in_) * smoothstep(1.0 - 0.2 - 0.3 * in_, 1.0, q.y);
         }
-        vec4 a = textureGrad(uFA, vec3(st, float(layer)), gx, gy);
-        fDetail = vec4(textureGrad(uFD, vec3(st, float(layer)), gx, gy).rgb, 0.0);
+        vec4 a = textureGrad(uFA, vec3(st, more.z), gx, gy);
+        fDetail = vec4(textureGrad(uFD, vec3(st, more.z), gx, gy).rgb, 0.0);
         if (side > 0.0) { a = vec4(vec3(0.78), 0.0); fDetail = vec4(0.5, 0.5, 0.9, 0.0); }
         fMask = smoothstep(0.7, 0.95, a.a);
         vec3 tint = diffuseColor.rgb;
