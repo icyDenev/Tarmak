@@ -115,17 +115,19 @@ vec3 cityLight(vec3 p, vec3 n) {
 /** Light from all around comes from the probes where there are any, and from the blurred sky elsewhere. */
 const AROUND = THREE.ShaderChunk.lights_fragment_maps
   .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', `
-    if (uBounceOn > 0.5) {
+    float probed = bounceShare(vCityPos);
+    if (probed < 1.0) iblIrradiance += getIBLIrradiance(geometryNormal) * (1.0 - probed);
+    if (probed > 0.0) {
       vec3 n = inverseTransformDirection(geometryNormal, viewMatrix);
       readBounce(vCityPos, n, vCityAGL);
-      iblIrradiance += PI * mix(uSkySide, uSkyUp, n.y * 0.5 + 0.5) * envMapIntensity * skySeen(n) + bounced(n);
-    } else iblIrradiance += getIBLIrradiance(geometryNormal);`)
+      iblIrradiance += (PI * mix(uSkySide, uSkyUp, n.y * 0.5 + 0.5) * envMapIntensity * skySeen(n) + bounced(n)) * probed;
+    }`)
   // A narrow street mirrors its own walls where an open one mirrors the sky. Car paint keeps the full picture.
   .replace('radiance += iblRadiance;', `
     #ifndef USE_CLEARCOAT
-    if (uBounceOn > 0.5) {
+    if (probed > 0.0) {
       vec3 to = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
-      iblRadiance = iblRadiance * clamp(0.15 + skySeen(to), 0.0, 1.0) + bounced(to) * RECIPROCAL_PI;
+      iblRadiance = mix(iblRadiance, iblRadiance * clamp(0.15 + skySeen(to), 0.0, 1.0) + bounced(to) * RECIPROCAL_PI, probed);
     }
     #endif
     radiance += iblRadiance;`);

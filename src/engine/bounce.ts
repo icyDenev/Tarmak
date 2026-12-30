@@ -33,6 +33,8 @@ uniform sampler3D uBounceSky, uBounceSun, uBounceWay;
 uniform vec2 uBounceSize;
 uniform vec3 uBounceScale, uSkyUp, uSkySide, uBounceSunLight, uBounceLampLight;
 vec4 bounceSky, bounceSun, bounceWay;
+/** How far the probes count here: all the way inside their square, not at all beyond it. */
+float bounceShare(vec3 p) { return uBounceOn * smoothstep(0.0, 80.0, uBounceSize.x - max(abs(p.x), abs(p.z))); }
 void readBounce(vec3 p, vec3 n, float agl) {
   // From a few metres in front of a wall, or the light of the yard behind it would show through.
   agl += n.y;
