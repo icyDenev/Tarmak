@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { clamp, makeRng } from '../../util';
 import { tileNoise } from '../textures';
 import { drawScenes, SHOP_SCENES, TRADES } from './goods';
-import { BAY, FLOOR, ModulePainter, MODULES } from './modules';
+import type { CityId } from '../../config';
+import { BAY, FLOOR, ModulePainter, modulesOf, MODULES } from './modules';
 import { ROOM_SCENES, ROOMS } from './rooms';
 
 export interface FacadeSet {
@@ -10,7 +11,7 @@ export interface FacadeSet {
   albedo: THREE.DataArrayTexture;
   /** Normal x and y, roughness. */
   detail: THREE.DataArrayTexture;
-  /** Two texels per layer: the recessed opening (x, y, w, h as shares); its depth and the number of alternatives. */
+  /** Two texels per module: the recessed opening (x, y, w, h as shares); its depth, the number of alternatives, and its layer in the pictures. */
   meta: THREE.DataTexture;
   /** Shop interiors: back wall and window display of every trade. */
   goods: THREE.DataArrayTexture;
@@ -33,13 +34,13 @@ function arrayTexture(data: Uint8Array<ArrayBuffer>, w: number, h: number, layer
   return t;
 }
 
-/** Draw all modules at `n` pixels per side. */
-export function makeFacadeSet(n: number): FacadeSet {
+/** Draw the modules that a city uses at `n` pixels per side. */
+export function makeFacadeSet(n: number, city: CityId): FacadeSet {
   const noise = tileNoise(n, 16, 5, makeRng(99), 0.7);
-  const count = MODULES.length;
+  const used = modulesOf(city), count = used.length;
   const albedo = new Uint8Array(n * n * 4 * count);
   const detail = new Uint8Array(n * n * 4 * count);
-  const meta = new Float32Array(count * 2 * 4);
+  const meta = new Float32Array(MODULES.length * 2 * 4);
   const make = () => {
     const c = document.createElement('canvas');
     c.width = c.height = n;
@@ -47,12 +48,13 @@ export function makeFacadeSet(n: number): FacadeSet {
   };
   const g = make(), d = make();
   const z = new Float32Array(n * n);
-  MODULES.forEach((m, li) => {
+  used.forEach((id, li) => {
+    const m = MODULES[id];
     const high = m.high ?? FLOOR;
-    const p = new ModulePainter(g, d, n, li, high);
+    const p = new ModulePainter(g, d, n, id, high);
     m.draw(p);
     const [x, y, w, h] = p.recess;
-    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, 0, 0], li * 8);
+    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, li, 0], id * 8);
     const c = g.getImageData(0, 0, n, n).data, e = d.getImageData(0, 0, n, n).data;
     // Canvas rows run downwards, texture rows upwards.
     for (let v = 0; v < n; v++)
@@ -78,7 +80,7 @@ export function makeFacadeSet(n: number): FacadeSet {
         detail[o + 1] = (ny * k * 0.5 + 0.5) * 255;
       }
   });
-  const info = new THREE.DataTexture(meta, 2, count, THREE.RGBAFormat, THREE.FloatType);
+  const info = new THREE.DataTexture(meta, 2, MODULES.length, THREE.RGBAFormat, THREE.FloatType);
   info.needsUpdate = true;
   const half = Math.max(128, n / 2);
   const set = {
