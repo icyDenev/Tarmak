@@ -24,7 +24,7 @@ const shutter = (p: ModulePainter, color: string) => {
   p.rect(0.2, 2.7, 2.8, 0.36, '#55585a', { z: 0.14, r: 0.5, k: OWN });
 };
 
-type NycModule = 'nySash' | 'nyWide' | 'nyLoft' | 'nyLot' | 'nyDeco' | 'nyMullion' | 'nyRibbon' | 'nyPunched' | 'nyGlass' | 'nyTenement' | 'nyBrownstone' | 'nyLobby' | 'nyLobbyDoor' | 'nyGranite' | 'nyGate' | 'nyEntry';
+type NycModule = 'nySash' | 'nyWide' | 'nyLoft' | 'nyLot' | 'nyDeco' | 'nyPlain' | 'nyMullion' | 'nyPier' | 'nyRibbon' | 'nyPunched' | 'nyGlass' | 'nyTenement' | 'nyBrownstone' | 'nyLobby' | 'nyLobbyDoor' | 'nyGranite' | 'nyGate' | 'nyEntry';
 export type { NycModule };
 
 const list: (Omit<ModuleSpec, 'cities'>)[] = [
@@ -48,7 +48,11 @@ const list: (Omit<ModuleSpec, 'cities'>)[] = [
   { name: 'nyLotSeams', draw: (p) => { brick(p); p.rect(0, 0, BAY, 0.12, '#bdb6aa', { z: 0.01 }); p.streaks(0, FLOOR, BAY, FLOOR, 0.3); } },
   { name: 'nyLotPatch', draw: (p) => { brick(p); p.rect(0.9, 0.9, 1.3, 1.7, '#c9c0b2', { z: -0.02 }); p.streaks(0, FLOOR, BAY, FLOOR, 0.25); } },
   { name: 'nyLotWindow', draw: (p) => { brick(p); hung(p, 1.1, 0.95, 0.95, 1.55, '#77766f'); p.sill(1.1, 0.95, 0.95, '#c4bcae', 0.07); p.streaks(0, FLOOR, BAY, 1.5, 0.2); } },
-  { name: 'nyDeco', draw: (p) => { // unbroken limestone piers with windows and metal panels between them
+  { name: 'nyPlain', office: true, draw: (p) => { // smooth limestone with steel windows and no trim
+    p.wall('#e9e3d6', 0.9); p.grain = 0.04; for (const y of [0.55, 1.65, 2.75]) p.rect(0, y, BAY, 0.018, '#b9b2a3', { z: -0.01 });
+    for (const x of [0.36, 1.84]) { hung(p, x, 0.85, 1.0, 1.75, '#4a4c4c'); p.rect(x - 0.02, 0.79, 1.04, 0.06, '#d8d1c2', { z: 0.02 }); } p.streaks(0, 0.8, 0.4, 2, 0.12);
+  } },
+  { name: 'nyDeco', office: true, draw: (p) => { // unbroken limestone piers with windows and metal panels between them
     p.wall('#ece6da', 0.88); p.grain = 0.04;
     p.rect(0.55, 0, 2.1, FLOOR, '#6f6d68', { z: -0.1, r: 0.45, k: OWN });
     for (const x of [0.6, 1.66]) {
@@ -76,6 +80,11 @@ const list: (Omit<ModuleSpec, 'cities'>)[] = [
     p.rect(0, 0, BAY, FLOOR, '#c9cbcb', { r: 0.4 }); p.rect(0, 0.06, BAY, 0.86, '#b4b7b8', { z: -0.03, r: 0.25 });
     for (let i = 0; i < 2; i++) p.pane(0.05 + i * 1.6, 0.98, 1.5, 2.26);
     for (const x of [0, 1.6]) { p.rect(x - 0.06, 0, 0.12, FLOOR, '#e6e8e8', { z: 0.16, r: 0.35 }); p.shade(x + 0.06, 0, 0.12, FLOOR, -0.4, 0, true); } p.rect(BAY - 0.06, 0, 0.06, FLOOR, '#e6e8e8', { z: 0.16, r: 0.35 });
+  } },
+  { name: 'nyPier', office: true, draw: (p) => { // stone ribs from the pavement to the roof, dark glass in the slots between
+    p.wall('#e4e0d6', 0.85); p.rect(0, 0, BAY, FLOOR, '#33383b', { z: -0.1, r: 0.4, k: OWN });
+    for (const x of [0.36, 1.96]) p.pane(x, 0.34, 0.88, 2.84);
+    for (const x of [0, 1.24, 2.84]) { const w = x === 1.24 ? 0.72 : 0.36; p.rect(x, 0, w, FLOOR, '#e4e0d6', { z: 0.2, r: 0.85 }); if (x < 2.8) p.shade(x + w, 0, 0.2, FLOOR, -0.45, 0, true); }
   } },
   { name: 'nyRibbon', office: true, draw: (p) => { // bands of brick or metal, and windows from corner to corner
     p.wall('#e4e2dc', 0.7); p.rect(0, 0, BAY, 0.05, '#a8a59d', { z: -0.03 }); p.rect(0, 1.3, BAY, 1.8, '#5b5f61', { z: 0, r: 0.4, k: OWN });

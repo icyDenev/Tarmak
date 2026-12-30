@@ -72,7 +72,7 @@ export const CITIES: CityConfig[] = [
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',
-    american: true, tree: 'street',
+    american: true, tree: 'street', paving: { red: [] },
     facades: { low: ['nyTenement', 'nyTenement', 'nyBrownstone', 'nyLoft'], mid: ['nyPrewar', 'nyLoft', 'nyFlats'], tower: ['nyGlass', 'nyFlats', 'nyDeco', 'nyMullion', 'nyPunched'] },
     wallTints: ['#ffffff', '#e9dfd2', '#d8c9b8', '#cfd4d8', '#c7b8a6', '#e6e2da'],
     roofTints: ['#5d5a57', '#77716a', '#4a4a4c'], hipRoofs: false,

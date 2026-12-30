@@ -20,6 +20,9 @@ export const NYC_LOOKS: Look[] = [
   { at: [210, -350], style: 'nyDeco', wall: '#dccfb4' },
   { at: [205, -285], style: 'nyDeco', wall: '#dccfb4' },
   { at: [180, -247], style: 'nyDeco', wall: '#dccfb4' },
+  // The low buildings on both sides of the gardens, and the wings behind the bronze giant.
+  ...([[181, -277], [198, -279], [190, -293], [172, -293], [169, -287], [175, -298], [171, -259], [179, -244], [162, -243], [153, -258], [150, -253], [156, -264], [208, -323], [201, -313], [223, -350], [227, -361], [237, -336], [227, -318], [225, -332], [209, -359]] as [number, number][]).map((at): Look => ({ at, style: 'nyDeco', wall: '#ddd2ba', columns: ['nyPlain'], ground: ['nyLobby', 'nyPlain'] })),
+  { at: [248, -228], style: 'nyLoft', wall: '#b9ab92', columns: ['nySash'], shops: true }, // the department store beside the cathedral
   { at: [12, -449], style: 'nyDeco', wall: '#d8c9ab' }, // the music hall on Sixth Avenue
   { at: [60, -420], style: 'nyDeco', wall: '#d8c9ab', columns: ['nyLot'] },
   { at: [565, -68], style: 'nyDeco', wall: '#dbd4bf', roof: '#7f8f80' }, // the twin-towered hotel on Park Avenue
@@ -28,7 +31,11 @@ export const NYC_LOOKS: Look[] = [
   { at: [338, 179], style: 'nyPrewar', wall: '#d9cdb0', roof: '#5e7f66' }, // astride Park Avenue under a gilt and green roof
   { at: [-317, 349], style: 'nyDeco', wall: '#2f2a28' },
   { at: [93, 67], style: 'nyPrewar', wall: '#c98d66' },
+  { at: [-307, 827], style: 'nyPrewar', wall: '#e2dac6', columns: ['nySash'], shops: true }, // the former store at Fifth Avenue and 34th
   // Glass and metal of the 1950s to 70s.
+  { at: [-143, -449], style: 'nyMullion', wall: '#cfc8b6', columns: ['nyPier'] }, // three neighbours on Sixth Avenue with limestone ribs from top to bottom
+  { at: [-181, -375], style: 'nyMullion', wall: '#c9beb0', columns: ['nyPier'] },
+  { at: [-197, -293], style: 'nyMullion', wall: '#cfc9ba', columns: ['nyPier'] },
   { at: [667, -268], style: 'nyMullion', wall: '#54432f', roof: '#2b2825' }, // bronze, on Park Avenue at 52nd
   { at: [596, -409], style: 'nyMullion', wall: '#8fbdb0', roof: '#7f8d88' }, // its green neighbour across the avenue
   { at: [277, 286], style: 'nyPunched', wall: '#d2ccbf', roof: '#8c877c' }, // the eight-sided slab above Grand Central

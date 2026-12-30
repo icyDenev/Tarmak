@@ -529,7 +529,8 @@ export class City {
       g.drawImage(spot, x - R, z - R, R * 2, R * 2);
     }
     // Lit screens throw a wider and weaker light than a lamp.
-    g.globalAlpha = 0.36;
+    g.globalCompositeOperation = 'lighten';
+    g.globalAlpha = 0.6;
     for (const l of glows) g.drawImage(spot, (l.x + this.map.half) * k - R * 1.5, (l.z + this.map.half) * k - R * 1.5, R * 3, R * 3);
     g.globalAlpha = 1;
     this.lampCanvas = c;
