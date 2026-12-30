@@ -182,6 +182,11 @@ function massRing(m: Mass): number[] {
   return pts.flatMap(([x, z]) => [m.at[0] + x * Math.cos(a) - z * Math.sin(a), m.at[1] + x * Math.sin(a) + z * Math.cos(a)]);
 }
 
+export const masses = (b: Building, add: readonly Mass[] = []): Building[] => add.map((m) => {
+  const [roof, rise] = m.cap ?? [undefined, 0];
+  return { rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } };
+});
+
 /** Give the buildings of a map their portraits, and add the parts that are missing. Returns how many portraits found their building. */
 export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]): number {
   // A map is kept between runs.
@@ -195,10 +200,7 @@ export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]
     b.portrait = p;
     b.roof = p.style === 'church' ? b.roof : undefined;
     if (p.height) b.height = p.height;
-    for (const m of p.add ?? []) {
-      const [roof, rise] = m.cap ?? [undefined, 0];
-      parts.push({ rings: [massRing(m)], y: b.y, base: m.from, height: m.to + rise, roof, roofHeight: rise || undefined, portrait: { ...m, height: undefined } });
-    }
+    parts.push(...masses(b, p.add));
   }
   map.buildings.push(...parts);
   return found;

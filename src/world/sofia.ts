@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CollisionWorld } from './collision';
-import type { CityMap } from './osmLoader';
+import { masses } from './facade/portraits';
+import type { Building, CityMap } from './osmLoader';
 import type { Places } from './places';
 import { box, cyl, GLOW, part } from './propModels';
 import { SOFIA_PIECES } from './sofiaPortraits';
@@ -45,7 +46,7 @@ function lineGap(x: number, z: number, p: number[], i: number) {
 /** Correct the map's rough shapes and mark the shopping streets. Runs before anything is built; a second run changes nothing. */
 export function prepareSofia(map: Pick<CityMap, 'buildings' | 'details' | 'roads'>): number {
   let found = 0;
-  const gone = new Set<object>();
+  const gone = new Set<object>(), more: Building[] = [];
   for (const p of SOFIA_PIECES) {
     const [x, z, h] = p.of;
     const b = map.buildings.find((q) => {
@@ -60,6 +61,7 @@ export function prepareSofia(map: Pick<CityMap, 'buildings' | 'details' | 'roads
       continue;
     }
     b.portrait = { at: [x, z], ...p };
+    more.push(...masses(b, p.add));
     if (p.base !== undefined) b.base = p.base;
     if (p.top) b.height = p.top;
     if (p.rise) b.roofHeight = p.rise;
@@ -74,6 +76,7 @@ export function prepareSofia(map: Pick<CityMap, 'buildings' | 'details' | 'roads
     b.portrait = { at: [x, z], style: 'glass', wall: '#ffffff', flat: true, shops: false };
   }
   if (gone.size) map.buildings = map.buildings.filter((b) => !gone.has(b));
+  map.buildings.push(...more);
   const s = map.details.statues, keep: number[] = [];
   for (let i = 0; i < s.length; i += 3) if (!REMADE.some(([x, z]) => Math.hypot(s[i] - x, s[i + 1] - z) < 4)) keep.push(s[i], s[i + 1], s[i + 2]);
   map.details.statues = keep;
@@ -103,7 +106,7 @@ function walk(pts: number[], step: number, visit: (x: number, z: number, dx: num
 
 // ---- building blocks ----------------------------------------------------------------------------
 
-const PALE = '#dfd9ca', DARK = '#33302c', BRONZE = '#4d4a3a', GOLD = '#c8952a', GRANITE = '#8f8d88', COPPER = '#7ba08e';
+const PALE = '#dfd9ca', DARK = '#33302c', BRONZE = '#4d4a3a', GOLD = '#c8952a', GRANITE = '#8f8d88', COPPER = '#7ba08e', ROUGH = '#85786a';
 type Spot = [number, number];
 /** Metal value of things that shine without rusting. */
 const GILT = 2;
@@ -159,6 +162,7 @@ export function buildSofia(out: Places, map: Pick<CityMap, 'buildings' | 'roads'
   nevsky(out, world);
   theatre(out, world);
   party(out);
+  council(out);
   churches(out);
   porticoes(out, world);
   parliament(out);
@@ -183,17 +187,20 @@ function nevsky(out: Places, world: CollisionWorld) {
     const [px, pz] = beside(x, z, ...n, k, 5.1);
     world.addPost(px, pz, 0.8);
   }
-  // Round gables over the big windows of the crossing.
-  for (const s of [1, -1]) {
-    const side: Spot = [0.177 * s, -0.984 * s], at = beside(527, -143.5, ...side, 0, 20.6);
-    const wall = stand(out, at[0], at[1], ...side, 26.5);
-    wall(new THREE.CylinderGeometry(7.6, 7.6, 3, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 14.5, -1.2), '#efeadf');
-    wall(new THREE.TorusGeometry(6.6, 0.42, 6, 22, Math.PI).translate(0, 14.5, 0.3), '#fbf8ef');
-    wall(new THREE.CylinderGeometry(5.6, 5.6, 0.2, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 14.5, 0.32), '#1f2528', GILT);
-    for (const k of [-3.3, -1.1, 1.1, 3.3]) wall(box(0.4, k * k > 5 ? 4.2 : 5.3, 0.3, k, 14.5 + (k * k > 5 ? 2.1 : 2.65), 0.42), '#f6f2e8');
-  }
+  // Barrel roofs that end in round gables over the big windows: across the middle and at the west front.
+  const barrel = (cx: number, cz: number, side: Spot, r: number, y: number, off: number, long: number) => {
+    const wall = stand(out, ...beside(cx, cz, ...side, 0, off), ...side, 26.5);
+    const half = (R: number, len: number, z: number) => new THREE.CylinderGeometry(R, R, len, 22, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, y, z);
+    wall(half(r + 0.35, long, -long / 2 - 0.5), COPPER);
+    wall(half(r, 0.6, -0.2), PALE);
+    wall(new THREE.TorusGeometry(r - 0.25, 0.4, 6, 22, Math.PI).translate(0, y, 0.15), '#efeadf');
+    wall(half(r * 0.62, 0.2, 0.12), '#1f2528', GILT);
+    for (const k of [-0.36, -0.12, 0.12, 0.36]) wall(box(0.36, r * (Math.abs(k) > 0.2 ? 0.48 : 0.6), 0.3, k * r, y + r * (Math.abs(k) > 0.2 ? 0.24 : 0.3), 0.24), '#efeadf');
+  };
+  for (const s of [1, -1]) barrel(527, -144.5, [0.177 * s, -0.984 * s], 7, 11.4, 18, 18);
+  barrel(489.5, -151.3, n, 6.2, 16.6, 6.2, 9);
   const top = stand(out, 0, 0, 0, 1, 26.5);
-  for (const [cx, cz, h, s] of [[493, -151, 53, 1.9], [526, -144, 47, 2.1], [540, -141, 24, 1], [532, -126, 24, 1], [538, -157, 24, 1]]) cross(top, cx, h, cz, s);
+  for (const [cx, cz, h, s] of [[493, -151, 50.4, 1.9], [526, -144, 43.4, 2.1]]) cross(top, cx, h, cz, s);
 }
 
 function theatre(out: Places, world: CollisionWorld) {
@@ -230,17 +237,33 @@ function theatre(out: Places, world: CollisionWorld) {
 /** Columns before the end that looks down the Largo, and the spire where the star stood. */
 function party(out: Places) {
   const put = stand(out, -165.5, -321.5, -0.98, -0.2);
-  put(box(25.4, 5, 3, 0, 2.4, 0.4), '#c5bdac');
-  for (const x of [-7.4, 0, 7.4]) put(box(3.6, 4, 0.2, x, 2, 1.95), DARK, 1);
+  put(arches(25.4, 5, 0.9, 1, [[-5.2, 2.7, 4], [0, 2.7, 4], [5.2, 2.7, 4]]), ROUGH);
+  put(box(25.2, 4.9, 0.2, 0, 2.4, 0.85), DARK, 1);
+  steps(put, 17, 3, 1.9, '#8f867a');
   put(box(25.8, 0.4, 3.4, 0, 5.1, 0.5), PALE);
-  colonnade(put, 8, 22, 14.4, 0.8, 5.2, 0.9, '#e9e2d3');
+  colonnade(put, 6, 20.4, 14.4, 0.95, 5.2, 0.9, '#efe9dc');
   put(box(25.6, 2.2, 3.2, 0, 20.8, 0.4), '#ddd5c4');
   put(box(26.2, 0.5, 3.8, 0, 22.1, 0.5), PALE);
   const top = stand(out, -154, -319, -0.98, -0.2, 27.2);
   top(cyl(3, 2.6, 2.2, 0, 44.8, 0, 12), '#d3cbba');
   top(cyl(1.5, 1.1, 2.4, 0, 47, 0, 10), '#d3cbba');
-  top(cyl(0.16, 0.05, 11, 0, 49.4, 0, 6), '#8d9295', 1);
+  top(cyl(0.55, 0.16, 11, 0, 49.4, 0, 8), '#4b4a4a', 0.5);
   flag(top, 0, 58.6, 0, 3.4);
+}
+/** The portico of the Council of Ministers: tall columns over rough dark stone, small ones above, and a gable. */
+function council(out: Places) {
+  const put = stand(out, -206.7, -365.4, -0.21, 0.98);
+  put(arches(19, 6, 1.4, 0.1, [[0, 3, 4.6]]), ROUGH);
+  put(box(3.4, 4.8, 0.2, 0, 2.4, 0.2), DARK, 1);
+  put(box(19.6, 0.4, 1.9, 0, 6.1, 0.9), PALE);
+  colonnade(put, 6, 16.6, 10.6, 0.6, 6.2, 0.95, '#efe9dc');
+  put(box(19, 1.5, 1.7, 0, 17.6, 0.9), '#e9e2d3');
+  colonnade(put, 6, 16.6, 5.6, 0.42, 18.3, 0.95, '#efe9dc');
+  put(box(19.4, 1, 1.9, 0, 24.4, 0.9), '#e9e2d3');
+  put(gable(20.4, 3.6, 2.2, 24.9, -0.2), PALE);
+  put(gable(17, 2.8, 0.14, 25.2, 2), '#cfc6b4');
+  put(cyl(0.08, 0.05, 7, 0, 28.4, 0.4, 6), '#d8d8d4', 0.5);
+  flag(put, 0, 34.8, 0.4, 2.4);
 }
 /** White, green and red. */
 function flag(put: Put, x: number, y: number, z: number, w: number) {
@@ -319,12 +342,6 @@ function porticoes(out: Places, world: CollisionWorld) {
   const bank = stand(out, -99.9, -174.9, 0.79, 0.62);
   colonnade(bank, 8, 32, 14, 0.75, 1, 0.9, '#d9d3c5');
   bank(box(36, 1.6, 2.4, 0, 15.8, 0.7), '#cdc7b8');
-  // Presidency and council of ministers: the taller corner entrances on the Largo.
-  for (const [x, z, nx, nz] of [[-212, -225 - 74, 0.24, -0.97], [-187, -363, 0.2, 0.98]]) {
-    const corner = stand(out, x, z, nx, nz);
-    colonnade(corner, 4, 9, 9.5, 0.6, 0.2, 0.8, '#e4ddce');
-    corner(box(11, 1.1, 2.2, 0, 10.2, 0.6), PALE);
-  }
 }
 
 /** A lion that strides along local x, on its plinth. */

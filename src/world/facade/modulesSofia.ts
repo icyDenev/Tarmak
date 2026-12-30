@@ -1,6 +1,6 @@
 import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
 
-export type SofiaModule = 'churchTwin' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
+export type SofiaModule = 'churchTwin' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade';
 
 const OWN = 0.5, GLASS = 1;
 /** Outline of an opening with a round top: middle, half width, foot and springing line. */
@@ -29,6 +29,17 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     for (const x of [1.23, 1.97]) p.rect(x - 0.06, 0.4, 0.12, 1.6, '#f3efe4', { z: 0.08 });
     p.rect(0, 3.16, BAY, 0.14, '#f6f2e8', { z: 0.14 });
     p.shade(0, 3.0, BAY, 0.16, -0.3, 0);
+  } },
+  { name: 'churchRow', cities: ['sofia'], draw: (p) => { // one round window to a bay, its arch resting on small columns
+    p.wall('#fdfaf2', 0.86);
+    p.blocks(8, 2, 'rgba(120,110,94,0.3)');
+    p.poly(arch(1.6, 1.46, 0.35, 1.72), '#fbf7ec', { z: 0.2 });
+    p.poly(arch(1.6, 1.1, 0.35, 1.72), '#e4decf', { z: 0 });
+    p.poly(arch(1.6, 0.66, 0.5, 1.72), '#1b2329', { z: -0.2, r: 0.1, k: GLASS });
+    p.bars(1.0, 0.5, 1.2, 1.6, 0.4, '#5d5a52', 0.04, -0.12);
+    p.rect(0.86, 0.42, 1.48, 0.12, '#f6f2e8', { z: 0.12 });
+    p.rect(0, 0, BAY, 0.2, '#efe9db', { z: 0.14 });
+    p.shade(0, 0.2, BAY, 0.14, 0, -0.2);
   } },
   { name: 'bandArch', cities: ['sofia'], draw: (p) => {
     bands(p);
@@ -59,6 +70,15 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     }
     p.shade(0.48, 0, 0.2, FLOOR, -0.35, 0, true);
     p.shade(2.6, 0, 0.12, FLOOR, 0, -0.15, true);
+  } },
+  { name: 'arcadeDark', cities: ['sofia'], draw: (p) => { // the dark rough stone at the foot of the Largo
+    p.wall('#8b7868', 0.95);
+    p.blocks(7, 2, 'rgba(40,32,26,0.75)');
+    p.poly(arch(1.6, 1.3, 0, 1.72), '#9a8676', { z: 0.14 });
+    p.poly(arch(1.6, 1.02, 0, 1.72), '#2b2521', { z: -0.3, r: 0.6, k: OWN });
+    for (const [x, w] of [[0.76, 0.5], [1.34, 0.52], [1.94, 0.5]]) p.pane(x, 0.3, w, 1.4);
+    p.rect(1.4, 2.72, 0.4, 0.4, '#a08c7b', { z: 0.2 });
+    p.rect(0, 3.12, BAY, 0.18, '#cfc5b3', { z: 0.16 });
   } },
   { name: 'arcade', cities: ['sofia'], draw: (p) => { // shops behind rusticated arches
     p.wall('#e6dfd0', 0.9);

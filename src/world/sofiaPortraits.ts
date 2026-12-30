@@ -3,8 +3,8 @@ import type { Mass, Look, Portrait } from './facade/portraits';
 /** Lead and copper roofs, gilding. */
 const COPPER = '#7ba08e', LEAD = '#858b8c', GOLD = '#d9a531';
 const NEVSKY = { style: 'church', wall: '#ffffff', columns: ['churchTwin'], shops: false, flat: true, roof: COPPER } as const;
-const LARGO = { style: 'stone', wall: '#ddd5c4', columns: ['stoneWindow', 'pilaster', 'pilaster'], ground: ['arcade'], flat: true, roof: '#7a7468', shops: false } as const;
-const PARTY = { style: 'stone', wall: '#d9d2c2', columns: ['pilaster'], flat: true, roof: '#7a7468', shops: false } as const;
+const LARGO = { style: 'stone', wall: '#f2eada', columns: ['stoneWindow', 'pilaster', 'pilaster'], ground: ['arcadeDark'], flat: true, roof: '#7a7468', shops: false } as const;
+const PARTY = { style: 'stone', wall: '#f3ecdc', columns: ['pilaster'], flat: true, roof: '#7a7468', shops: false } as const;
 const THEATRE = { style: 'old', wall: '#b5544a', columns: ['oldWindowWhite', 'oldArchWhite'], balcony: null, shops: false, roof: '#6d7f74' } as const;
 const PALACE = { style: 'old', wall: '#ecdcae', columns: ['oldWindowWhite', 'oldArchWhite'], balcony: null, shops: false } as const;
 const UNIVERSITY = { style: 'stone', wall: '#e4dfd2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
@@ -31,21 +31,30 @@ export interface Piece extends Look {
   gone?: boolean;
   mansard?: string;
   shops?: boolean;
+  add?: Mass[];
 }
 export const SOFIA_PIECES: readonly Piece[] = [
   // Alexander Nevsky: gilded domes over the bell tower and the middle, green copper on the rest.
-  { of: [522, -144, 15], storeys: 1, ...NEVSKY, top: 16 },
-  { of: [493, -150, 20], storeys: 2, ...NEVSKY, top: 20, columns: ['churchTwin'] },
-  { of: [505, -148, 31], storeys: 2, ...NEVSKY, base: 15, top: 25.5 },
-  { of: [494, -150, 41.5], storeys: 3, ...NEVSKY, base: 15, top: 40 },
-  { of: [493, -151, 50.5], storeys: 1, ...NEVSKY, base: 39, top: 50.5, rise: 6, roof: GOLD },
-  { of: [526, -144, 40], storeys: 1, ...NEVSKY, base: 22, top: 43, rise: 9.6, roof: GOLD },
-  { of: [524, -138, 26], ...NEVSKY, base: 14, top: 27, rise: 7 },
-  { of: [527, -151, 31], ...NEVSKY, base: 14, top: 27, rise: 7 },
-  { of: [533, -142, 31], ...NEVSKY, base: 14, top: 29, rise: 7 },
-  { of: [540, -141, 20], ...NEVSKY, base: 14, top: 22.5, rise: 4 },
-  { of: [532, -126, 19], ...NEVSKY, base: 14, top: 22.5, rise: 4 },
-  { of: [538, -157, 19], ...NEVSKY, base: 14, top: 22.5, rise: 4 },
+  {
+    of: [522, -144, 15], ...NEVSKY, top: 8.8, storeys: 1, columns: ['churchRow'],
+    add: [
+      { at: [527, -144.5], size: [28, 33], turn: 10, from: 8.6, to: 16, storeys: 1, ...NEVSKY },
+      { at: [526, -144], size: [25, 25], turn: 10, sides: 8, from: 15.8, to: 27.4, storeys: 2, ...NEVSKY, columns: ['stoneBlank'] },
+      { at: [489.5, -151.3], size: [11, 17], turn: 10, from: 8.6, to: 17, storeys: 1, ...NEVSKY },
+      ...([[495, -139.8], [498.6, -160]] as const).map(([x, z]): Mass => ({ at: [x, z], size: [8.6, 8.6], turn: 10, sides: 8, from: 8.6, to: 20.5, cap: ['d', 4], storeys: 2, ...NEVSKY })),
+    ],
+  },
+  { of: [493, -150, 20], ...NEVSKY, top: 12.4, storeys: 2, columns: ['churchRow'] },
+  { of: [505, -148, 31], ...NEVSKY, base: 12.2, top: 18, storeys: 1, columns: ['churchRow'] },
+  { of: [494, -150, 41.5], ...NEVSKY, base: 12.2, top: 38.6, storeys: 3 },
+  { of: [493, -151, 50.5], ...NEVSKY, base: 38.4, top: 50.5, rise: 4.6, storeys: 1, columns: ['churchRow'], roof: GOLD },
+  { of: [526, -144, 40], ...NEVSKY, base: 27.2, top: 43.5, rise: 9.4, storeys: 1, columns: ['churchRow'], roof: GOLD },
+  { of: [524, -138, 26], ...NEVSKY, base: 15.8, top: 27, rise: 6.4, storeys: 1, columns: ['churchRow'] },
+  { of: [527, -151, 31], ...NEVSKY, base: 15.8, top: 27, rise: 6.4, storeys: 1, columns: ['churchRow'] },
+  { of: [533, -142, 31], ...NEVSKY, base: 15.8, top: 27, rise: 6.4, storeys: 1, columns: ['churchRow'] },
+  { of: [540, -141, 20], ...NEVSKY, base: 8.6, top: 17.5, rise: 4, storeys: 1, columns: ['churchRow'] },
+  { of: [532, -126, 19], ...NEVSKY, base: 8.6, top: 17, rise: 4, storeys: 1, columns: ['churchRow'] },
+  { of: [538, -157, 19], ...NEVSKY, base: 8.6, top: 17, rise: 4, storeys: 1, columns: ['churchRow'] },
   { of: [488, -131, 11], gone: true, style: 'church' },
   { of: [495, -169, 11], gone: true, style: 'church' },
   // The former party headquarters: columns in front, a stepped tower with a spire behind them.
