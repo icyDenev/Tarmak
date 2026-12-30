@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { Grade, QualityConfig } from '../config';
+import { OcclusionPass } from './occlusion';
 import { NO_REFLECT, PlanarReflection } from './reflection';
 import { VolumetricPass } from './volumetrics';
 
@@ -59,6 +60,7 @@ export class Pipeline {
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.25, 1600);
   readonly reflection: PlanarReflection;
   readonly volumetrics: VolumetricPass;
+  readonly occlusion: OcclusionPass;
   readonly grade = new GradeEffect();
   readonly hdr: boolean;
   /** Draw calls in the last frame, all passes included. */
@@ -92,8 +94,10 @@ export class Pipeline {
     this.composer = new EffectComposer(r, { frameBufferType: type, multisampling: 0 });
     this.reflection = new PlanarReflection(type);
     this.renderPass = new RenderPass(new THREE.Scene(), this.camera);
-    this.volumetrics = new VolumetricPass(this.camera, type);
+    this.occlusion = new OcclusionPass(this.camera);
+    this.volumetrics = new VolumetricPass(this.camera, type, this.occlusion);
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.occlusion);
     this.composer.addPass(this.volumetrics);
   }
 
@@ -102,6 +106,7 @@ export class Pipeline {
     this.dynamicScale = this.scaleLimit = 1;
     this.calm = 0;
     this.composer.multisampling = q.msaa;
+    this.occlusion.setSamples(q.occlusion);
     this.volumetrics.shafts = q.shafts;
     this.volumetrics.setScale(q.volumetric);
     if (this.finalPass) {

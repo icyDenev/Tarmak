@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
+import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityConfig, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
 import { CameraRig } from './engine/cameraRig';
 import { View } from './engine/cull';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
@@ -17,6 +17,7 @@ import { Shards } from './engine/shards';
 import type { Pipeline } from './engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from './engine/sky';
 import { NO_REFLECT } from './engine/reflection';
+import { type Hero, shadowUniforms, SunShadow } from './engine/sunShadow';
 import { makeConeMesh, setCone } from './engine/volumetrics';
 import { Session } from './gameplay/session';
 import { makeRng, pick } from './util';
@@ -39,9 +40,6 @@ import { makePropMaterial, part } from './world/propModels';
 const RED = new THREE.Color(1, 0.05, 0.04);
 const BLUE = new THREE.Color(0.08, 0.22, 1);
 const PARKED_COLORS = ['#c9ccd0', '#8a9097', '#16181c', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50'].map((c) => new THREE.Color(c));
-
-/** Half the side of the square around the car in which the sun throws shadows, in metres. */
-const SHADOW_RANGE = 95;
 
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
@@ -78,18 +76,22 @@ export class Game {
   private weather: WeatherId = 'clear';
   readonly weathering = new Weathering();
   private env: EnvironmentMaker;
-  private shadowSize = 0;
+  private hero: Hero = { meshes: [], at: new THREE.Vector3(), radius: 0, scattered: false };
+  private shadow: SunShadow;
+  private q: QualityConfig;
   private view = new View();
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
   time: TimeId = 'night';
 
-  private constructor(private pipeline: Pipeline, readonly cityConfig: CityConfig, readonly car: CarConfig) {
+  private constructor(private pipeline: Pipeline, readonly cityConfig: CityConfig, readonly car: CarConfig, q: QualityConfig) {
+    this.q = q;
     this.rig = new CameraRig(pipeline.camera);
     this.env = new EnvironmentMaker(pipeline.renderer);
     this.scene.add(this.sky, this.sun, this.sun.target);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.25;
+    this.shadow = new SunShadow(pipeline.renderer, this.hero);
+    // It has everything the renderer asks for; only the declared type is narrower.
+    this.sun.shadow = this.shadow as unknown as THREE.DirectionalLightShadow;
     const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
     const body = new THREE.Mesh(mergeGeometries([
       part(new THREE.SphereGeometry(1, 16, 12).scale(1.05, 1.1, 2.1), '#101a2e'), part(new THREE.SphereGeometry(0.93, 14, 10).scale(1.03, 0.95, 1.1).translate(0, 0.12, 1.15), '#06080c', 0, 1),
@@ -106,7 +108,7 @@ export class Game {
 
   static async create(pipeline: Pipeline, map: CityMap, cityConfig: CityConfig, car: CarConfig, color: string, mode: ModeId, time: TimeId, weather: WeatherId, quality: QualityId, progress: (f: number, label: string) => void): Promise<Game> {
     const q = QUALITY[quality];
-    const g = new Game(pipeline, cityConfig, car);
+    const g = new Game(pipeline, cityConfig, car, q);
     progress(0.35, 'Laying the streets');
     await nextFrame();
     g.city = new City(map, cityConfig, q, pipeline.reflection);
@@ -118,6 +120,8 @@ export class Game {
     g.session = new Session(g.city, cityConfig, car, model, mode, q);
     g.fleet = new Fleet(street);
     g.playerCar = new PlayerCar(car, model, color);
+    g.hero.meshes = g.playerCar.casters;
+    g.hero.radius = Math.hypot(car.body.length, car.body.width, car.body.height) / 2 + 0.4;
     g.marks = new TyreMarks();
     g.particles = new Particles();
     g.shards = new Shards();
@@ -138,7 +142,6 @@ export class Game {
       p.model = taxi ? 'taxi' : randomModel(r, true);
       p.color = taxi ? new THREE.Color(cityConfig.taxi) : pick(rng, PARKED_COLORS);
     }
-    g.shadowSize = q.shadow;
     pipeline.camera.far = q.viewDistance + 400;
     pipeline.volumetrics.lights.add(g.city.coneMesh, g.playerCar.beams, g.policeCones, g.spotCone);
     g.weather = weather;
@@ -189,20 +192,23 @@ export class Game {
     this.scene.environmentIntensity = t.ambient;
     this.sun.color.copy(t.sun);
     this.sun.intensity = t.sunPower;
-    const casts = this.shadowSize > 0 && t.night < 0.9;
+    const { shadow, q } = this;
+    const casts = q.shadow > 0 && t.night < 0.9;
     this.sun.castShadow = casts;
-    if (casts && this.sun.shadow.mapSize.x !== this.shadowSize) {
-      this.sun.shadow.mapSize.set(this.shadowSize, this.shadowSize);
-      this.sun.shadow.map?.dispose();
-      this.sun.shadow.map = null;
+    if (casts && shadow.mapSize.x !== q.shadow) {
+      shadow.mapSize.set(q.shadow, q.shadow);
+      shadow.map?.dispose();
+      shadow.map = null;
     }
+    shadow.invalidate();
+    shadowUniforms.uShadowSoft.value = q.shadowSoft ? 1 : 0;
     this.pipeline.setBloom(t.bloom);
     this.pipeline.volumetrics.shaftColor.copy(t.sun).multiplyScalar(t.night > 0.9 ? 0.035 : t.night > 0.2 ? 0.5 : 0.12);
     if (this.rain) this.rain.visible = WEATHER[this.weather].rain > 0;
   }
 
   setQuality(id: QualityId) {
-    this.shadowSize = QUALITY[id].shadow;
+    this.q = QUALITY[id];
     traceUniforms.uTraceFine.value.y = QUALITY[id].relief;
     this.setTime(this.time);
   }
@@ -243,6 +249,8 @@ export class Game {
     this.scatter();
     this.dropStreetFurniture(dt);
     this.playerCar.update(v, dt, night, session.damage, city.loose);
+    this.hero.at.copy(this.playerCar.root.position).y += car.body.height / 2;
+    this.hero.scattered = session.damage.panels.some((p) => p.state === 'gone');
     this.weatherCar(dt);
     this.shards.update(dt);
     this.breaches.update(city.world.holes);
@@ -261,25 +269,7 @@ export class Game {
     const h = this.pipeline.renderer.domElement.height;
     this.particles.update(dt, v, track, rear + 0.2, dry, h / (2 * Math.tan((cam.fov * Math.PI) / 360)));
 
-    // The sun follows the car and the view; snapping to texels keeps shadow edges still.
-    const range = SHADOW_RANGE;
-    const texel = (range * 2) / Math.max(1, this.shadowSize);
-    // The steps run along the shadow map's own axes, as seen from the sun.
-    const sunDir = cityUniforms.uSunDir.value;
-    const right = this.v.set(0, 1, 0).cross(sunDir).normalize();
-    const up = this.d.crossVectors(sunDir, right);
-    const at = this.sun.target.position.set(v.x + Math.sin(this.rig.heading) * 45, groundAt(v.x, v.z), v.z + Math.cos(this.rig.heading) * 45);
-    const [r, u] = [at.dot(right), at.dot(up)];
-    at.addScaledVector(right, Math.round(r / texel) * texel - r).addScaledVector(up, Math.round(u / texel) * texel - u);
-    this.sun.position.copy(at).addScaledVector(sunDir, 420);
-    const sc = this.sun.shadow.camera;
-    if (sc.right !== range) {
-      sc.left = sc.bottom = -range;
-      sc.right = sc.top = range;
-      sc.near = 10;
-      sc.far = 800;
-      sc.updateProjectionMatrix();
-    }
+    this.sun.position.copy(this.sun.target.position).addScaledVector(cityUniforms.uSunDir.value, 420);
   }
 
   /** Let the wheels work the ground, and what they throw up settle on the car. */
@@ -522,8 +512,8 @@ export class Game {
     // A wet street mirrors along its own slope; on dry days the only mirror is the water.
     if (wetRoad) reflection.setMirror(this.v.set(v.x, groundAt(v.x, v.z), v.z), groundNormal(v.x, v.z, this.d));
     else if (water !== null) reflection.setMirror(this.v.set(0, water, 0), this.d.set(0, 1, 0));
-    const { sun } = this;
-    this.view.update(this.pipeline.camera, this.pipeline.mirror, sun.castShadow ? { target: sun.target.position, sun: cityUniforms.uSunDir.value, range: SHADOW_RANGE } : null);
+    this.view.update(this.pipeline.camera, this.pipeline.mirror, this.sun.castShadow ? this.shadow.aim(this.pipeline.camera, groundAt(v.x, v.z), cityUniforms.uSunDir.value, this.q.shadowReach) : null);
+    shadowUniforms.uCascadeOn.value = 1;
     this.city.cull(this.view);
     this.drawFleet();
     // On dry days only open water mirrors, and traffic is never close enough to show in it.
@@ -561,7 +551,9 @@ export class Game {
       m.dispose();
     }
     this.heliMat.dispose();
-    this.sun.shadow.map?.dispose();
+    shadowUniforms.uCascadeOn.value = 0;
+    this.shadow.map?.depthTexture?.dispose();
+    this.shadow.map?.dispose();
     this.sky.geometry.dispose();
     (this.sky.material as THREE.Material).dispose();
   }

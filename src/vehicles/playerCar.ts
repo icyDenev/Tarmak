@@ -16,6 +16,8 @@ import type { Weathering } from './weathering';
  */
 export class PlayerCar {
   readonly root = new THREE.Group();
+  /** The parts that throw a shadow. */
+  readonly casters: THREE.Object3D[] = [];
   /** Body parts that pitch and roll on the suspension. */
   readonly body = new THREE.Group();
   readonly beams = makeConeMesh(2, 0.05);
@@ -45,6 +47,7 @@ export class PlayerCar {
     this.setColor(color);
     [model.body, model.glass].forEach((geo, i) => {
       const mesh = new THREE.Mesh(geo, i ? glass : this.paint);
+      if (!i) this.casters.push(mesh);
       mesh.castShadow = i === 0;
       mesh.receiveShadow = i === 0;
       mesh.customDepthMaterial = depth;
@@ -63,6 +66,7 @@ export class PlayerCar {
     };
     this.wheels = spinning(model.wheel);
     this.wheels.castShadow = this.wheels.receiveShadow = true;
+    this.casters.push(this.wheels);
     this.calipers = spinning(model.caliper);
     this.root.add(this.body);
     this.trash.push(this.paint, glass, depth, this.beams, this.beams.geometry, this.beams.material as THREE.Material);
