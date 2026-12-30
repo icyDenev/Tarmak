@@ -530,13 +530,20 @@ function monuments(out: Places, world: CollisionWorld) {
   // Vasil Levski: a cross-shaped pillar of grey granite.
   {
     const put = stand(out, LEVSKI[0], LEVSKI[1], 1, 0);
-    for (let i = 0; i < 4; i++) put(box(7 - i * 1.1, 0.32, 7 - i * 1.1, 0, 0.16 + i * 0.32, 0), GRANITE);
-    put(box(2.6, 1.6, 2.6, 0, 2.1, 0), '#a3a19b');
-    put(box(1.9, 6.4, 1.5, 0, 6.1, 0), '#a3a19b');
-    put(box(1.5, 6.4, 1.9, 0, 6.1, 0), '#a3a19b');
-    put(box(2.5, 0.5, 2.5, 0, 9.5, 0), GRANITE);
-    for (const s of [-1, 1]) put(new THREE.SphereGeometry(0.45, 10, 8).scale(0.9, 1.2, 0.35).translate(0, 5.2, s * 0.98), BRONZE, 0.3);
-    cross(put, 0, 9.7, 0, 0.9);
+    const grey = '#9b978f', taper = (w0: number, w1: number, h: number, y: number) => new THREE.CylinderGeometry(w1 / Math.SQRT2, w0 / Math.SQRT2, h, 4).rotateY(Math.PI / 4).translate(0, y + h / 2, 0);
+    for (let i = 0; i < 3; i++) put(box(7 - i * 1.1, 0.32, 7 - i * 1.1, 0, 0.16 + i * 0.32, 0), GRANITE);
+    put(taper(3.7, 3.5, 1.6, 0.9), grey);
+    put(taper(2.9, 2.5, 4.4, 2.5), grey);
+    put(taper(2.7, 3.9, 0.7, 6.9), grey);
+    put(box(4, 0.25, 4, 0, 7.7, 0), '#87837b');
+    put(taper(2.1, 0.95, 5.6, 7.8), '#a5a198');
+    put(taper(0.95, 0.05, 0.5, 13.4), '#a5a198');
+    for (const t of [0, 1, 2, 3]) {
+      const turn = (t * Math.PI) / 2;
+      put(box(1.7, 1.2, 0.3, 0, 3.9, 1.4).rotateY(turn), '#8a867e');
+      put(new THREE.CylinderGeometry(0.62, 0.62, 0.3, 18).rotateX(Math.PI / 2).translate(0, 5.5, 1.28).rotateY(turn), t === 1 ? BRONZE : '#8a867e', t === 1 ? 0.3 : 0);
+      put(new THREE.CylinderGeometry(0.34, 0.34, 0.2, 14).rotateX(Math.PI / 2).translate(0, 10.6, 0.8).rotateY(turn), '#8a867e');
+    }
     world.addBox({ x: LEVSKI[0], z: LEVSKI[1], yaw: 0, hl: 3.4, hw: 3.4 });
   }
 }
@@ -562,18 +569,30 @@ function eaglesBridge(out: Places, world: CollisionWorld) {
   for (const [x, z] of EAGLES) {
     const d = Math.hypot(899 - x, 442 - z) || 1;
     const put = stand(out, x, z, (x - 899) / d, (z - 442) / d);
+    // A square granite pillar that narrows upwards, four lanterns on iron arms, a ball, and the eagle with its wings spread.
+    const verdigris = '#4f6a60', square = (w0: number, w1: number, h: number, y: number) => new THREE.CylinderGeometry(w1 / Math.SQRT2, w0 / Math.SQRT2, h, 4).rotateY(Math.PI / 4).translate(0, y + h / 2, 0);
     put(box(2.4, 1.4, 2.4, 0, 0.7, 0), GRANITE);
     put(box(1.9, 0.5, 1.9, 0, 1.6, 0), '#a8a59e');
-    put(cyl(0.68, 0.56, 5.6, 0, 1.8, 0, 16), '#a09d97');
-    for (const y of [2.6, 5.6]) put(cyl(0.72, 0.72, 0.3, 0, y, 0, 16), BRONZE, 0.3);
-    put(cyl(0.6, 0.95, 0.5, 0, 7.4, 0, 16), '#b3b0a8');
-    put(box(1.8, 0.3, 1.8, 0, 8, 0), '#a8a59e');
-    put(new THREE.SphereGeometry(0.45, 10, 8).scale(0.8, 1.35, 0.8).translate(0, 8.85, 0), '#3a3a34', 0.3);
-    put(new THREE.SphereGeometry(0.22, 8, 7).translate(0, 9.6, 0.16), '#3a3a34', 0.3);
-    put(new THREE.ConeGeometry(0.08, 0.28, 6).rotateX(Math.PI / 2).translate(0, 9.58, 0.45), '#3a3a34', 0.3);
+    put(square(1.45, 1.05, 6, 1.8), '#b0aa9e');
+    put(square(1.1, 1.7, 0.4, 7.8), '#b0aa9e');
+    put(box(1.75, 0.22, 1.75, 0, 8.3, 0), '#a8a295');
+    put(square(1.3, 0.6, 0.4, 8.4), '#b0aa9e');
+    put(new THREE.SphereGeometry(0.42, 12, 9).translate(0, 9.1, 0), '#aba598');
+    put(box(1.45, 0.16, 1.45, 0, 4.9, 0), '#2c2e2d', 0.4);
+    for (const t of [0, 1, 2, 3]) {
+      const turn = (t * Math.PI) / 2;
+      put(box(0.09, 0.09, 1.1, 0, 4.9, 1.2).rotateY(turn), '#2c2e2d', 0.4);
+      put(box(0.07, 0.9, 0.07, 0, 4.6, 0.8).rotateX(-0.2).rotateY(turn), '#2c2e2d', 0.4);
+      put(cyl(0.17, 0.32, 0.75, 0, 5, 1.7, 6).rotateY(turn), '#f1ead2', 0, GLOW.lamp);
+      put(cyl(0.36, 0.08, 0.3, 0, 5.75, 1.7, 6).rotateY(turn), '#2c2e2d', 0.4);
+    }
+    put(new THREE.SphereGeometry(0.36, 10, 8).scale(0.95, 0.8, 1.9).rotateX(-0.25).translate(0, 9.8, 0), verdigris, 0.2);
+    put(new THREE.SphereGeometry(0.2, 8, 7).translate(0, 10.1, 0.72), verdigris, 0.2);
+    put(new THREE.ConeGeometry(0.08, 0.28, 6).rotateX(Math.PI / 2 + 0.4).translate(0, 10.05, 0.96), verdigris, 0.2);
+    put(box(0.55, 0.06, 0.8, 0, 9.65, -0.85), verdigris, 0.2);
     for (const s of [-1, 1]) {
-      const wing = new THREE.Shape([[0, 0], [0.5, 0.75], [1.5, 1.2], [2, 0.95], [1.75, 0.35], [1.3, -0.2], [0.7, -0.5], [0, -0.55]].map(([a, b]) => new THREE.Vector2(a * s, b)));
-      put(slab(wing, 0.12, -0.06).rotateY(-0.35 * s).translate(0.2 * s, 9.05, -0.1), '#3a3a34', 0.3);
+      const wing = new THREE.Shape([[0, 0.3], [0.9, 0.5], [2, 0.35], [2.4, 0.1], [2.25, -0.35], [1.7, -0.6], [0.9, -0.7], [0, -0.5]].map(([a, b]) => new THREE.Vector2(a * s, b)));
+      put(slab(wing, 0.12, -0.06).rotateX(-1.15).rotateZ(0.14 * s).translate(0.15 * s, 9.95, 0), verdigris, 0.2);
     }
     world.addBox({ x, z, yaw: 0, hl: 1.2, hw: 1.2 });
   }
@@ -614,6 +633,9 @@ function palaceOfCulture(out: Places, y: number) {
   ring(116, 78, 3, 28, '#efede6');
   ring(92, 60, 9, 31, '#5d666d', GILT);
   ring(96, 64, 3.4, 40, '#efede6');
-  for (let i = 0; i <= 26; i++) for (const s of [-1, 1]) put(box(0.9, 17, 1.6, (i / 26 - 0.5) * 72, 19.5, s * 37.4), '#f1efe8');
+  ring(97, 65, 1.6, 43.4, '#7f9a8c');
+  // Broad white piers in pairs, and a closed white middle over the entrance.
+  for (const s of [-1, 1]) put(box(19, 21, 1.8, 0, 19.5, s * 37.8), '#f1efe8');
+  for (let i = 0; i <= 14; i++) for (const s of [-1, 1]) if (Math.abs(i - 7) > 1) put(box(2.9, 17, 1.6, (i / 14 - 0.5) * 72, 19.5, s * 37.4), '#f1efe8');
   for (let i = 0; i <= 14; i++) for (const s of [-1, 1]) put(box(1.6, 17, 0.9, s * 56.4, 19.5, (i / 14 - 0.5) * 32), '#f1efe8');
 }

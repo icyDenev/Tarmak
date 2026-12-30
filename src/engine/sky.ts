@@ -97,7 +97,7 @@ export function makeSky(): THREE.Mesh {
           float az = atan(d.x, d.z), back = 3.14159 - abs(az);
           vec2 way = normalize(d.xz);
           float rough = texture2D(uNoise, way * 0.31).g - 0.5, fine = texture2D(uNoise, way * 1.7).b - 0.5;
-          float ridge = 0.128 * exp(-pow(abs(az + 0.33) / 0.62, 2.6));
+          float ridge = 0.142 * exp(-pow(abs(az + 0.33) / 0.62, 2.6));
           ridge = max(ridge, 0.040 * exp(-pow((az - 0.95) / 0.40, 2.0)));
           ridge = max(ridge, 0.040 * exp(-pow((az + 1.30) / 0.32, 2.0)));
           ridge = max(ridge, 0.040 * exp(-pow(back / 1.05, 4.0)));
