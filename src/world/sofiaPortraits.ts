@@ -13,7 +13,7 @@ const SYNAGOGUE = { ...BATHS, wall: '#efe9de', roof: '#45494c' } as const;
 const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
 const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
 const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
-const SEVEN = { ...BRICK, columns: ['sevenArch', 'sevenBlank'], ground: ['sevenArch', 'sevenBlank'], roof: LEAD } as const;
+const SEVEN = { ...BRICK, style: 'banded', columns: ['sevenArch', 'sevenBlank'], ground: ['sevenArch', 'sevenBlank'], roof: LEAD } as const;
 const SEVEN_ROW = { style: 'church', wall: '#e4dccd', columns: ['churchRow'], ground: ['churchRow'], shops: false, storeys: 1, roof: LEAD } as const;
 const PARLIAMENT = { style: 'old', wall: '#fffdf6', columns: ['oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
@@ -77,8 +77,14 @@ export const SOFIA_PIECES: readonly Piece[] = [
   { of: [-159, -213, 10], ...CIVIC, wall: '#cfc0a6', columns: ['churchWindow'], roof: LEAD, top: 11 },
   ...([[-172, -216], [-162, -221], [-151, -225], [-168, -206], [-158, -210], [-147, -214], [-164, -195], [-153, -199], [-142, -203]] as const).map(([x, z]): Piece => ({ of: [x, z, 11], style: 'church', wall: '#cfc0a6', roof: LEAD, base: 10.5, top: 14.6, rise: 3 })),
   // Banya Bashi mosque.
-  { of: [-319, -553, 7.6], storeys: 1, ...BRICK, wall: '#ffffff', top: 16, rise: 6.4, roof: LEAD },
-  { of: [-327, -555, 4.3], ...BRICK, top: 7, flat: true, roof: LEAD },
+  {
+    of: [-319, -553, 7.6], ...SEVEN, columns: ['sevenBlank'], base: 14.4, top: 21, rise: 5.6, storeys: 1,
+    add: [
+      { at: [-319, -553], size: [19.4, 19.4], turn: 10, from: 0, to: 11.2, ...SEVEN, storeys: 2 },
+      { at: [-319, -553], size: [17.8, 17.8], turn: 10, sides: 8, from: 11, to: 14.6, ...SEVEN, storeys: 1 },
+    ],
+  },
+  { of: [-327, -555, 4.3], ...SEVEN, top: 6, flat: true },
   { of: [-338, -557, 27.4], gone: true, style: 'brick' },
   // Ends of the university's wings.
   { of: [676, 109, 17.5], ...UNIVERSITY, columns: ['pilaster'], mansard: undefined, flat: true, top: 22 },
@@ -106,10 +112,10 @@ export const SOFIA_PIECES: readonly Piece[] = [
   // The towers over the crossing of St Sofia, and the small parts of the rotunda.
   { of: [411, -222, 14.2], storeys: 1, ...BRICK, top: 14.5 },
   { of: [411, -222, 17.5], storeys: 1, ...BRICK, top: 17 },
-  { of: [-298, -266, 15], ...BRICK, top: 14, rise: 3 },
+  { of: [-298, -266, 15], ...BRICK, flat: false, columns: ['brickBlank', 'brickArch', 'brickBlank'], top: 13.4, rise: 3.2, storeys: 2, roof: '#a5573f' },
   { of: [-292, -269, 4.3], ...BRICK, top: 5, flat: true },
   { of: [-295, -259, 4.3], ...BRICK, top: 5, flat: true },
-  { of: [-295, -265, 8], ...BRICK, top: 7, rise: 1 },
+  { of: [-295, -265, 8], ...BRICK, columns: ['brickBlank', 'brickArch', 'brickBlank'], ground: ['brickBlank'], top: 7, rise: 1, roof: '#7a5a48' },
   { of: [-34, 16, 4.3], ...THEATRE, top: 7, flat: true },
   { of: [-23, 2, 4.3], ...THEATRE, top: 7, flat: true },
 ];

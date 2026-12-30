@@ -4,7 +4,7 @@ import type { CityConfig } from '../../config';
 import type { ModuleName } from './modules';
 
 /** What a building looks like, from the age and trade it most likely has. */
-export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower';
+export type StyleId = 'old' | 'inter' | 'flats' | 'panel' | 'new' | 'stone' | 'church' | 'brick' | 'banded' | 'grid' | 'glass' | 'deco' | 'garage' | 'timber' | 'tower';
 export type BalconyKind = 'iron' | 'solid' | 'bars' | 'glass';
 
 export interface Style {
@@ -53,6 +53,7 @@ export const STYLES: Record<StyleId, Style> = {
   stone: { motifs: [['stoneWindow']], blank: 'stoneBlank', ground: ['groundOld'], entry: 'entryOld', shops: 'dark', tints: null, coolers: 0, cornice: 0.6 },
   church: { motifs: [['churchWindow', 'stoneBlank'], ['churchWindow']], blank: 'stoneBlank', ground: ['stoneBlank'], entry: 'entryOld', shops: 'wood', tints: ['#efe6d0', '#e8dcc2', '#f3eee2'], coolers: 0, cornice: 0.5 },
   brick: { motifs: [['brickWindow'], ['brickWindow', 'brickWindow', 'brickBlank']], blank: 'brickBlank', ground: ['brickWindow'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0.03, cornice: 0.45 },
+  banded: { motifs: [['sevenArch', 'sevenBlank']], blank: 'sevenBlank', ground: ['sevenBlank'], entry: 'entryOld', shops: 'dark', tints: null, coolers: 0, cornice: 0.45 },
   grid: { motifs: [['grid']], blank: 'plain', ground: ['grid'], entry: 'entryNew', shops: 'dark', tints: null, coolers: 0, cornice: 0 },
   glass: { motifs: [['glass']], blank: 'glass', ground: ['glass'], entry: null, shops: 'dark', tints: ['#ffffff'], coolers: 0, cornice: 0 },
   deco: { motifs: [['decoWindow', 'decoFin', 'decoWindow'], ['decoWindow']], blank: 'plain', ground: ['groundWindow'], entry: 'entryNew', shops: 'metal', tints: null, coolers: 0.05, cornice: 0.3 },

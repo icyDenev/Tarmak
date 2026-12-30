@@ -210,20 +210,25 @@ function theatre(out: Places, world: CollisionWorld) {
   const n: Spot = [-0.77, -0.64], [x, z] = [-34.4, 4];
   const put = stand(out, x, z, ...n);
   steps(put, 18, 6, 0.8);
-  colonnade(put, 6, 15.4, 11.2, 0.66, 1.1, 0.4);
+  // Two pairs at the ends, two columns between them.
+  const COLUMNS = [-7.7, -6.1, -2, 2, 6.1, 7.7];
+  for (const k of COLUMNS) colonnade((g, ...rest) => put(g.translate(k, 0, 0), ...rest), 1, 0, 11.2, 0.6, 1.1, 0.4);
+  for (const k of [-4.05, 0, 4.05]) put(arches(2.6, 4.2, 0.2, 0, [[0, 1.7, 3.4]]).translate(k, 1, -1.2), PALE);
   put(box(17.6, 1.5, 3.4, 0, 13, -0.5), PALE);
   put(box(18.2, 0.35, 4, 0, 13.9, -0.4), '#f6f2e8');
   put(gable(18, 4.4, 2.6, 14, -1.6), PALE);
   put(gable(15.4, 3.5, 0.16, 14.3, 1), '#c9b88e', 0.2);
   for (let i = 0; i < 9; i++) put(new THREE.SphereGeometry(0.42 - Math.abs(i - 4) * 0.045, 7, 6).scale(0.8, 1.5 - Math.abs(i - 4) * 0.12, 0.5).translate((i - 4) * 1.3, 15.1 + (4 - Math.abs(i - 4)) * 0.22, 1.2), GOLD, GILT);
-  for (const k of [-7.7, -4.62, -1.54, 1.54, 4.62, 7.7]) world.addPost(...beside(x, z, ...n, k, 0.4), 0.65);
+  for (const k of COLUMNS) world.addPost(...beside(x, z, ...n, k, 0.4), 0.65);
   for (const s of [-1, 1]) {
     const at = beside(x, z, ...n, s * 11.8, -7.8), tower = stand(out, at[0], at[1], ...n, 23);
-    tower(box(7.2, 6, 7.2, 0, 19.6, 0), '#a54a40');
-    for (const y of [16.8, 22.4]) tower(box(7.8, 0.5, 7.8, 0, y, 0), PALE);
-    for (const [a, b] of [[-3.3, 3.62], [3.3, 3.62], [-1.1, 3.62], [1.1, 3.62]]) tower(box(0.55, 5, 0.3, a, 19.6, b), PALE);
-    for (const a of [-2.2, 0, 2.2]) tower(box(1.3, 3, 0.1, a, 19.5, 3.66), DARK, GILT);
-    tower(new THREE.SphereGeometry(3.2, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1).translate(0, 22.6, 0), '#6d7f74');
+    tower(box(5.8, 6, 5.8, 0, 19.6, 0), '#a54a40');
+    tower(box(7.8, 0.5, 7.8, 0, 16.8, 0), PALE);
+    tower(box(6.6, 0.5, 6.6, 0, 22.4, 0), PALE);
+    for (const [a, b] of [[-2.6, 2.92], [2.6, 2.92], [-1.1, 2.92], [1.1, 2.92]]) tower(box(0.6, 5, 0.3, a, 19.6, b), PALE);
+    tower(box(1.3, 3, 0.1, 0, 19.5, 2.96), DARK, GILT);
+    for (const t of [-1, 1]) tower(box(1.5, 3, 0.12, 0, 19.5, 2.92).rotateY((Math.PI / 2) * t), DARK, GILT);
+    tower(new THREE.SphereGeometry(3.2, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.95, 0.72, 0.95).translate(0, 22.6, 0), '#6d7f74');
     // Chariot with its lions and the goddess who drives it.
     tower(box(2.6, 0.9, 1.5, 0, 24.9, 0), BRONZE);
     tower(cyl(0.42, 0.24, 1.7, 0, 25.3, 0, 8), BRONZE);
