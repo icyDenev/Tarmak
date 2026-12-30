@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { rayUniforms } from './rays';
 
 /** Objects on this layer are left out of the mirror image (they are small, flat or below the water line). */
 export const NO_REFLECT = 1;
@@ -78,6 +79,8 @@ export class PlanarReflection {
     m[14] = this.clip.w;
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
 
+    // In a wet road the car's own paint need not be exact.
+    rayUniforms.uRaySharp.value = 0;
     const was = hide.map((o) => o.visible);
     for (const o of hide) o.visible = false;
     const shadows = renderer.shadowMap.autoUpdate;
@@ -89,6 +92,7 @@ export class PlanarReflection {
     renderer.setRenderTarget(old);
     renderer.shadowMap.autoUpdate = shadows;
     hide.forEach((o, i) => (o.visible = was[i]));
+    rayUniforms.uRaySharp.value = 1;
   }
 
   dispose() {

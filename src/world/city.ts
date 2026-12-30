@@ -4,6 +4,7 @@ import type { CityConfig, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { InstanceField, type Placement } from '../engine/instancing';
+import type { RayScene } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { makeRng } from '../util';
@@ -83,6 +84,8 @@ export class City {
   readonly breakables: Breakables;
   /** Everything that lies or flies about: parts, poles, trees, rubble. */
   readonly loose: LooseThings;
+  /** What the car can mirror. */
+  readonly rayScene: RayScene;
   private fields: InstanceField[] = [];
   private lamps!: InstanceField;
   private signals!: InstanceField;
@@ -158,6 +161,10 @@ export class City {
     field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false, config.american ? 'hydrant' : 'bench');
     field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
     field(smallProps.railing(), propMat, shore, 260, 420, false, false);
+    this.rayScene = {
+      map, lamps: street.lamps, lampHead: this.lampHead,
+      trees: [...street.trees.map((item) => ({ item, kind: config.tree })), ...street.conifers.map((item) => ({ item, kind: 'conifer' as const })), ...(config.tree === 'palm' ? street.parkTrees.map((item) => ({ item, kind: 'boulevard' as const })) : [])],
+    };
     const rng = makeRng(88);
     const roofItems = built.roofs.map((r): Placement => ({ x: r.x, y: r.y, z: r.z, yaw: r.yaw, sx: 0.8 + rng() * 0.9, sy: 0.8 + rng() * 0.8 }));
     const tanks = config.id === 'nyc' ? roofItems.filter((_, i) => i % 3 === 0) : [];

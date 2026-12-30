@@ -107,6 +107,15 @@ Settings, Graphics has a speed readout for trying the game on a phone. "Game" is
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
+## Reflections on the car
+
+Paint, glass and chrome on the player's car mirror what is really around it: trees, houses, street lamps, police lights, other cars, the road and the sky. Phones have no ray tracing hardware that a web page can use, so the rays run in the car's own shader, through a simplified city.
+
+- `src/engine/rayField.ts` keeps a map of the 380 m around the car. Every point knows how far it is to the next wall, tree crown and lamp, so a ray can jump over empty space. The map is worked out in small pieces as the car moves, and again where a tree or lamp falls.
+- `src/engine/rays.ts` follows the rays. Trees are leafy balls on trunks, houses have their real outline, height and colour with a simple pattern of windows, cars are boxes. Shop signs, balconies, people and shadows do not show in the paint.
+- On High and Medium every pixel of smooth paint sends its own ray. Tight curves, rough metal and the Low setting use a small panorama, drawn from the car with the same rays in every frame. `rays` and `panorama` in `QUALITY` set how much is spent.
+- If trees change shape in `propModels.ts`, change `CROWNS` in `rayField.ts` too.
+
 ## Credits
 
 The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one in the garage, if you publish the game.
