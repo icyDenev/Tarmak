@@ -7,13 +7,13 @@ const LARGO = { style: 'stone', wall: '#f2eada', columns: ['stoneWindow', 'pilas
 const PARTY = { style: 'stone', wall: '#f3ecdc', columns: ['pilaster'], flat: true, roof: '#7a7468', shops: false } as const;
 const THEATRE = { style: 'old', wall: '#a85a50', columns: ['theatreBay'], balcony: null, shops: false, roof: '#6d7f74' } as const;
 const PALACE = { style: 'old', wall: '#ecdcae', columns: ['oldWindowWhite', 'oldArchWhite'], balcony: null, shops: false } as const;
-const UNIVERSITY = { style: 'stone', wall: '#e4dfd2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
+const UNIVERSITY = { style: 'stone', wall: '#f6f0e2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
 const BATHS = { style: 'church', wall: '#f3e8cc', columns: ['bandArch'], ground: ['bandArch'], shops: false } as const;
 const SYNAGOGUE = { ...BATHS, wall: '#efe9de', roof: '#45494c' } as const;
 const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
 const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
 const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
-const PARLIAMENT = { style: 'old', wall: '#f4f1e8', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
+const PARLIAMENT = { style: 'old', wall: '#fffdf6', columns: ['oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
 const CIVIC = { style: 'stone', flat: true, shops: false } as const;
 
@@ -68,7 +68,7 @@ export const SOFIA_PIECES: readonly Piece[] = [
   { of: [-255, -344, 17.5], ...GLAZED }, { of: [-273, -348, 17.5], ...GLAZED }, { of: [-290, -353, 4.3], ...GLAZED },
   { of: [193, -119, 4.3], gone: true, style: 'church' },
   // A terrace that the map has as a building.
-  { of: [508, 20, 4.3], gone: true, style: 'stone' },
+  { of: [508, 20, 4.3], ...PARLIAMENT, top: 8.4, storeys: 1 },
   // Old mosque, now the archaeological museum: nine low domes of lead.
   { of: [-159, -213, 10], ...CIVIC, wall: '#cfc0a6', columns: ['churchWindow'], roof: LEAD, top: 11 },
   ...([[-172, -216], [-162, -221], [-151, -225], [-168, -206], [-158, -210], [-147, -214], [-164, -195], [-153, -199], [-142, -203]] as const).map(([x, z]): Piece => ({ of: [x, z, 11], style: 'church', wall: '#cfc0a6', roof: LEAD, base: 10.5, top: 14.6, rise: 3 })),
@@ -82,9 +82,9 @@ export const SOFIA_PIECES: readonly Piece[] = [
   { of: [674, 88, 17.5], ...UNIVERSITY, mansard: undefined, top: 24, rise: 3.5 },
   { of: [716, 179, 10.9], ...UNIVERSITY, columns: ['pilaster'], mansard: undefined, flat: true, top: 19.5 },
   // Academy of sciences.
-  { of: [448, 27, 14.2], ...CIVIC, wall: '#e5d9bd', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
-  { of: [464, -42, 14.2], ...CIVIC, wall: '#e5d9bd', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
-  { of: [461, -8, 10.9], ...CIVIC, wall: '#e5d9bd', top: 12, roof: LEAD },
+  { of: [448, 27, 14.2], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
+  { of: [464, -42, 14.2], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
+  { of: [461, -8, 10.9], ...CIVIC, wall: '#f7dfa4', top: 12, roof: LEAD },
   // Holy Seven church: round, with bands of brick.
   { of: [91, 505, 10.9], storeys: 1, ...BATHS, top: 21, rise: 8, roof: LEAD },
   { of: [91, 505, 17.5], storeys: 1, ...BATHS, top: 10.5, flat: true, roof: LEAD },
@@ -154,14 +154,14 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   { at: [394, -105], ...BATHS, height: 13.5, storeys: 2, roof: '#5d8a6f', add: [domed(377, -92, 5, 3, 17, 2.8, { ...BATHS, roof: '#5d8a6f' })] },
   { at: [-330, -176], ...BATHS, wall: '#eadfce', height: 14, roof: '#8d5140' },
   // Courts.
-  { at: [-531, -90], ...CIVIC, wall: '#ddd5c5', columns: ['pilaster'], height: 24, roof: '#8f897c' },
+  { at: [-531, -90], ...CIVIC, wall: '#f6f0e4', columns: ['pilaster'], height: 24, roof: '#8f897c' },
   // University and the National Library behind it.
   { at: [700, 112], ...UNIVERSITY, height: 20.5 }, { at: [713, 160.5], ...UNIVERSITY, height: 17 }, { at: [672, 60], ...UNIVERSITY, height: 17 },
-  { at: [780, 0], ...CIVIC, wall: '#eae5d8', columns: ['pilaster'], height: 15.5, roof: '#a39f94' },
+  { at: [780, 0], ...CIVIC, wall: '#f7ecd2', columns: ['pilaster'], height: 15.5, roof: '#a39f94' },
   // Parliament.
-  { at: [524, -13], ...PARLIAMENT, height: 11 },
+  { at: [524, -13], ...PARLIAMENT, height: 13.6, storeys: 2 },
   // Academy of sciences.
-  { at: [453, -25], ...CIVIC, wall: '#e5d9bd', columns: ['pilaster', 'stoneWindow'], height: 18.5, roof: LEAD }, { at: [412, -15.5], ...CIVIC, wall: '#e5d9bd', height: 16, roof: LEAD },
+  { at: [453, -25], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster', 'stoneWindow'], height: 18.5, roof: LEAD }, { at: [412, -15.5], ...CIVIC, wall: '#f7dfa4', height: 16, roof: LEAD },
   // The hotel that bends round the square.
   { at: [500, 170], style: 'grid', wall: '#e9e6dd', height: 9, flat: true, shops: false }, { at: [480, 143], style: 'grid', wall: '#efece4', height: 28, flat: true, shops: false },
   { at: [326, -355], ...CIVIC, wall: '#e6decc', height: 19, columns: ['stoneWindow', 'pilaster'], roof: '#8f897c' },

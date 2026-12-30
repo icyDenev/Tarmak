@@ -24,6 +24,7 @@ const RIDER = [476, 84], WISDOM = [-417, -383], SOLDIER_LION = [397, -187], LEVS
 const REMADE = [...EAGLES, ...LIONS, RIDER, WISDOM, SOLDIER_LION];
 
 /** The palace of culture stands just past the edge of the map, at the end of the boulevard. */
+const FRONT = [497, 42.1], ACADEMY = [429.3, 22.2];
 const NDK = { x: -612, z: 1088 };
 export const sofiaScenery = (x: number, z: number) => Math.hypot(x - NDK.x, z - NDK.z) < 125;
 
@@ -106,7 +107,7 @@ function walk(pts: number[], step: number, visit: (x: number, z: number, dx: num
 
 // ---- building blocks ----------------------------------------------------------------------------
 
-const PALE = '#dfd9ca', DARK = '#33302c', BRONZE = '#4d4a3a', GOLD = '#c8952a', GRANITE = '#8f8d88', COPPER = '#7ba08e', ROUGH = '#85786a';
+const PALE = '#dfd9ca', DARK = '#33302c', BRONZE = '#5a5644', GOLD = '#c8952a', GRANITE = '#8f8d88', COPPER = '#7ba08e', ROUGH = '#85786a';
 type Spot = [number, number];
 /** Metal value of things that shine without rusting. */
 const GILT = 2;
@@ -383,13 +384,25 @@ function porticoes(out: Places, world: CollisionWorld) {
   steps(uni, 15, 8, 2, '#c4beb0');
   uni(arches(15, 7.4, 1, 2, [[-4.6, 3, 5.8], [0, 3, 5.8], [4.6, 3, 5.8]]), '#e4dfd2');
   uni(box(15.6, 0.4, 3.4, 0, 7.6, 1.5), PALE);
-  colonnade(uni, 6, 13, 9.6, 0.6, 7.8, 2.2);
-  uni(box(15.4, 1.4, 3.2, 0, 18, 1.4), '#e4dfd2');
-  uni(gable(16, 3.6, 3, 18.7, -0.1), '#e9e4d8');
+  for (const x of [-7, -5.9, -2.3, 2.3, 5.9, 7]) {
+    uni(cyl(0.62, 0.54, 10.6, x, 8, 2.2, 12), PALE);
+    uni(box(1.5, 0.8, 1.5, x, 18.6, 2.2), PALE);
+  }
+  for (const x of [-4.1, 0, 4.1]) {
+    uni(box(2.4, 5.6, 0.2, x, 12.4, 0.7), DARK, GILT);
+    uni(new THREE.CylinderGeometry(1.2, 1.2, 0.2, 14, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(x, 15.2, 0.7), DARK, GILT);
+    uni(box(3, 0.9, 1, x, 8.8, 1.2), '#e4dfd2');
+  }
+  uni(box(16.4, 2, 3.4, 0, 20, 1.4), '#efe9da');
+  uni(box(17, 0.5, 4, 0, 21.2, 1.4), PALE);
+  // The green copper dome over the rounded front, with its round windows.
+  uni(new THREE.SphereGeometry(10.5, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.55, 0.9).translate(0, 22, -9.5), COPPER);
+  uni(cyl(3.6, 3.6, 0.8, 0, 27.4, -9.5, 18), '#a9bcaa');
+  for (let i = -2; i <= 2; i++) uni(new THREE.CylinderGeometry(0.7, 0.7, 0.8, 12).rotateX(Math.PI / 2).rotateY(i * 0.42).translate(Math.sin(i * 0.42) * 9.9, 23.6, Math.cos(i * 0.42) * 9 - 9.5), '#d9d4c4');
   // National Library.
   const library = stand(out, 746.8, -41.5, -0.98, -0.2);
   steps(library, 28, 5, 2.4);
-  colonnade(library, 8, 25, 11.4, 0.7, 0.9, 2);
+  colonnade(library, 12, 26, 11.4, 0.6, 0.9, 2, '#efe5cc');
   library(box(28, 2, 3.6, 0, 13.2, 1.4), '#eae5d8');
   // Opera, towards Vrabcha.
   const opera = stand(out, 327, -327.7, 0.14, 0.99);
@@ -418,23 +431,43 @@ function lion(put: Put, s: number) {
 }
 
 function parliament(out: Places) {
-  // Towards the monument: a raised middle with three arched windows, the motto and the flags.
-  const put = stand(out, 502.7, 31.8, -0.44, 0.9);
-  put(box(13, 14.6, 1.6, 0, 7.2, 0.2), '#f4f1e8');
-  put(arches(13, 6.6, 0.5, 1, [[-3.9, 2.3, 5], [0, 2.3, 5], [3.9, 2.3, 5]], 5.4), '#fbf9f2');
-  put(box(12, 5, 0.1, 0, 7.6, 1.02), DARK, GILT);
-  for (const x of [-3.9, 0, 3.9]) put(box(1.9, 3.4, 0.12, x, 2.2, 1.04), x ? DARK : '#54341f');
-  for (const y of [5.1, 12.4]) put(box(13.6, 0.36, 2.2, 0, y, 0.4), '#fdfbf5');
-  put(box(9.4, 0.8, 0.12, 0, 13.4, 1.05), '#d8cfae');
-  put(gable(13.6, 2.6, 1.8, 14.5, -0.5), '#fbf9f2');
-  put(cyl(0.07, 0.04, 5.6, 0, 16.6, 0, 6), '#d9dcdc');
-  flag(put, 0, 21.8, 0, 2.4);
-  steps(put, 8, 4, 1.4);
-  for (const x of [-10.4, 10.4]) {
-    put(box(6, 1, 1.4, x, 13, 0), '#fbf9f2');
-    put(cyl(0.05, 0.04, 4, x, 2.6, 0.8, 6), '#d9dcdc');
-    flag(put, x, 6.3, 0.8, 1.6);
+  // Low white wings in front, a higher block behind them, and three wooden doors under the motto.
+  const put = stand(out, FRONT[0], FRONT[1], -0.44, 0.9);
+  put(arches(13.4, 9.4, 0.8, 0.1, [[-3, 2.2, 5.4], [0, 2.2, 5.4], [3, 2.2, 5.4]], 0.6), '#f6f2e6');
+  put(box(12, 6, 0.2, 0, 3.4, 0.15), '#9a5f2e');
+  for (const x of [-3, 0, 3]) {
+    for (const s of [-0.55, 0.55]) for (const y of [2.2, 3.9]) put(box(0.6, 1.2, 0.06, x + s, y, 0.28), DARK, GILT);
+    put(box(0.1, 4, 0.1, x, 2.6, 0.28), '#6f421d');
   }
+  put(box(9.4, 0.8, 0.12, 0, 8.4, 0.96), '#d9d2bd');
+  put(box(14, 0.4, 1.6, 0, 9.9, 0.5), '#fbf9f2');
+  steps(put, 10, 5, 0.9, '#a9a49a');
+  for (const x of [-6.4, 6.4]) {
+    put(box(1.6, 1.2, 3, x, 0.6, 2.2), '#a9a49a');
+    put(cyl(0.12, 0.08, 4, x, 1.2, 2.2, 8), DARK);
+    for (const [a, c] of [[0, 0], [-0.6, 0], [0.6, 0], [0, 0.6], [0, -0.6]]) put(cyl(0.16, 0.24, 0.55, x + a, a || c ? 4.6 : 5.3, 2.2 + c, 6), '#f4e9c8', 0, GLOW.lamp);
+  }
+  // The higher block: a parapet with urns and the round crest.
+  const block = stand(out, 502.7, 31.8, -0.44, 0.9);
+  block(box(29, 0.9, 0.6, 0, 14, -0.4), '#fbf9f2');
+  block(new THREE.CylinderGeometry(2.4, 2.4, 0.7, 20, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 14.2, -0.1), '#fbf9f2');
+  block(box(4.8, 1, 0.7, 0, 13.9, -0.1), '#fbf9f2');
+  block(new THREE.CylinderGeometry(1, 1, 0.1, 14).rotateX(Math.PI / 2).translate(0, 15, 0.28), DARK, 0.4);
+  for (const x of [-10, -6.4, 6.4, 10]) block(cyl(0.3, 0.7, 0.9, x, 14.4, -0.3, 10), DARK, 0.4);
+  for (const x of [-14, 14]) {
+    block(box(1.6, 2, 1.6, x, 14.6, -0.6), '#fbf9f2');
+    block(cyl(1, 0.2, 1.2, x, 15.6, -0.6, 8), DARK, 0.4);
+  }
+  block(cyl(0.07, 0.04, 5.6, 0, 16.4, -0.4, 6), '#d9dcdc');
+  flag(block, 0, 21.6, -0.4, 2.4);
+  // Academy of sciences: the gabled entrance on the boulevard.
+  const academy = stand(out, ACADEMY[0], ACADEMY[1], -0.46, 0.89);
+  for (const x of [-7.4, -5.9, 5.9, 7.4]) academy(box(0.8, 11.4, 0.5, x, 12.8, 0.3), '#f6f0e0');
+  academy(box(17, 1.2, 1.2, 0, 19, 0.3), '#f6f0e0');
+  academy(gable(18, 4.6, 1.6, 19.6, -0.6), '#f6f0e0');
+  academy(gable(15.4, 3.6, 0.12, 19.9, 1), '#efd189');
+  colonnade(academy, 4, 7, 4.4, 0.4, 0.3, 1.8, '#e8e2d4');
+  academy(box(8.6, 0.7, 2.6, 0, 5, 1.2), '#e8e2d4');
 }
 
 function monuments(out: Places, world: CollisionWorld) {
@@ -442,12 +475,12 @@ function monuments(out: Places, world: CollisionWorld) {
   {
     const put = stand(out, RIDER[0], RIDER[1], 0.44, -0.9);
     for (let i = 0; i < 3; i++) put(cyl(6.2 - i, 6 - i, 0.3, 0, i * 0.3, 0, 28), '#8b8983');
-    put(cyl(3.3, 3.1, 2.4, 0, 0.9, 0, 22), '#4a4846');
-    for (let i = 0; i < 20; i++) put(cyl(0.3, 0.2, 1.7, Math.sin(i * 0.314) * 3.25, 3.3, Math.cos(i * 0.314) * 3.25, 6), BRONZE, 0.2);
-    put(cyl(3.3, 3.3, 1.7, 0, 3.3, 0, 22), BRONZE, 0.2);
-    put(cyl(3.7, 3.9, 0.35, 0, 5, 0, 22), '#5c5a57');
-    put(cyl(2.4, 2.1, 2.6, 0, 5.35, 0, 18), '#4a4846');
-    put(cyl(2.5, 2.5, 0.35, 0, 7.95, 0, 18), '#5c5a57');
+    put(cyl(2.6, 2.4, 2.8, 0, 0.9, 0, 22), '#35363a', 0.3);
+    for (let i = 0; i < 20; i++) put(cyl(0.3, 0.2, 1.7, Math.sin(i * 0.314) * 2.6, 3.6, Math.cos(i * 0.314) * 2.6, 6), BRONZE, 0.2);
+    put(cyl(2.55, 2.55, 1.7, 0, 3.6, 0, 22), BRONZE, 0.2);
+    put(cyl(2.9, 3.1, 0.35, 0, 5.2, 0, 22), '#47484c', 0.3);
+    put(cyl(1.6, 1.45, 2.6, 0, 5.5, 0, 18), '#35363a', 0.3);
+    put(cyl(1.9, 2, 0.35, 0, 8, 0, 18), '#47484c', 0.3);
     horse(put, 8.3, 1.75);
     world.addPost(RIDER[0], RIDER[1], 6.1);
   }
