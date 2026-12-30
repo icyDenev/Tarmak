@@ -37,56 +37,46 @@ const PLACES = {
 };
 const place = (x, z) => [42.6945 - z / 111080, 23.3265 + x / 81960];
 const BAD = /interior|inside|museum|icon|fresco|coat of arms|\bmap\b|football|portrait|bird|\bcat\b|dog|insect|flower|airport|coin|stamp|manuscript|banknote|meeting|president|minister|protest|1[89]\d\d|интериор|икона|стенопис|музей|протест/i;
-const groups = {};
-for (const [name, [x, z, ...words]] of Object.entries(PLACES)) {
-  const found = new Map(), add = (t, rank) => { if (/\.jpe?g$/i.test(t) && !(found.get(t) <= rank)) found.set(t, rank); };
-  const [lat, lon] = place(x, z);
-  const d = await query(`list=geosearch&gscoord=${lat.toFixed(6)}|${lon.toFixed(6)}&gsradius=160&gslimit=70&gsnamespace=6`);
-  for (const p of d.query?.geosearch ?? []) add(p.title, 1 + p.dist / 160);
-  await sleep(1000);
-  for (const q of words) {
-    const e = await query(`list=search&srnamespace=6&srlimit=40&srsearch=${encodeURIComponent(q)}`);
-    (e.query?.search ?? []).forEach((p, i) => add(p.title, 0.6 + i / 30));
-    await sleep(1000);
-  }
-  const list = [...found], usable = [];
-  for (let i = 0; i < list.length; i += 40) {
-    const e = await query(`prop=imageinfo|coordinates&colimit=max&iiprop=url|size|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal&titles=${encodeURIComponent(list.slice(i, i + 40).map(([t]) => t).join('|'))}`);
-    for (const p of e.query?.pages ?? []) {
-      const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-      const licence = txt('LicenseShortName'), c = p.coordinates?.[0];
-      if (!v || v.width < 700 || !/^(cc0|cc by|public domain|pd)/i.test(licence) || /\b(nc|nd)\b/i.test(licence)) continue;
-      if (c && Math.hypot((c.lat - lat) * 111080, (c.lon - lon) * 81960) > 700) continue;
-      const about = `${p.title} ${txt('ImageDescription')}`, year = +(txt('DateTimeOriginal').match(/(19|20)\d\d/)?.[0] ?? 2012);
-      const rank = found.get(p.title) + (BAD.test(about) ? 4 : 0) + (year < 2005 ? 3 : 0);
-      if (rank < 4) usable.push({ rank, place: name, url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
-    }
-    await sleep(1000);
-  }
-  groups[name] = usable.sort((a, b) => a.rank - b.rank);
-  console.log(name, list.length, usable.length);
-}
-/** One of each place in turn, so that a stop leaves some of all. */
-const usable = [], taken = new Set();
-for (let k = 0; usable.length < LIMIT && k < 80; k++) for (const g of Object.values(groups)) {
-  while (g.length && taken.has(g[0].title)) g.shift();
-  if (g.length) { taken.add(g[0].title); usable.push(g.shift()); }
-}
-/** Hand over what there is, so that a stop loses little. */
+const PROPS = 'prop=imageinfo|coordinates&colimit=max&iiprop=url|size|extmetadata&iiurlwidth=960&iiextmetadatafilter=LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal';
 async function save() {
   await writeFile(`${out}/credits.json`, JSON.stringify(credits, null, 1));
   execSync('bash scripts/photos/commit.sh', { stdio: 'inherit' });
 }
-const credits = [], t0 = Date.now();
-for (const { url, rank, ...u } of usable.slice(0, LIMIT)) {
-  if (Date.now() - t0 > 75 * 60000) break;
-  const r = await get(url);
-  if (!r) continue;
-  const file = `${String(credits.length).padStart(3, '0')}.jpg`;
-  await writeFile(`${out}/img/${file}`, Buffer.from(await r.arrayBuffer()));
-  credits.push({ file, rank: +rank.toFixed(2), ...u });
-  if (credits.length % 75 === 0) await save();
-  await sleep(1200);
+const credits = [], taken = new Set(), PER_PLACE = 17;
+let done = 0;
+for (const [name, [x, z, ...words]] of Object.entries(PLACES)) {
+  const [lat, lon] = place(x, z), usable = new Map();
+  const asks = words.map((q) => `generator=search&gsrnamespace=6&gsrlimit=40&gsrsearch=${encodeURIComponent(q)}`);
+  asks.push(`generator=geosearch&ggscoord=${lat.toFixed(6)}|${lon.toFixed(6)}&ggsradius=160&ggslimit=50&ggsnamespace=6`);
+  for (const [n, ask] of asks.entries()) {
+    const e = await query(`${ask}&${PROPS}`);
+    for (const p of e.query?.pages ?? []) {
+      const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      const licence = txt('LicenseShortName'), c = p.coordinates?.[0];
+      if (!v || taken.has(p.title) || !/\.jpe?g$/i.test(p.title) || v.width < 700 || !/^(cc0|cc by|public domain|pd)/i.test(licence) || /\b(nc|nd)\b/i.test(licence)) continue;
+      const far = c ? Math.hypot((c.lat - lat) * 111080, (c.lon - lon) * 81960) : 100;
+      if (far > 700) continue;
+      const about = `${p.title} ${txt('ImageDescription')}`, year = +(txt('DateTimeOriginal').match(/(19|20)\d\d/)?.[0] ?? 2012);
+      const rank = (n < words.length ? 0.6 + (p.index ?? 20) / 30 : 1 + far / 160) + (BAD.test(about) ? 4 : 0) + (year < 2005 ? 3 : 0);
+      if (rank < 4 && !(usable.get(p.title)?.rank <= rank)) usable.set(p.title, { rank, place: name, url: v.thumburl ?? v.url, title: p.title, page: v.descriptionurl, author: txt('Artist'), licence, licenceUrl: txt('LicenseUrl'), date: txt('DateTimeOriginal'), about: txt('ImageDescription').slice(0, 160), lat: c?.lat, lon: c?.lon });
+    }
+    // Commons allows about ten lookups a minute.
+    await sleep(3000);
+  }
+  let n = 0;
+  for (const { url, rank, ...u } of [...usable.values()].sort((a, b) => a.rank - b.rank)) {
+    if (n >= PER_PLACE || credits.length >= LIMIT) break;
+    const r = await get(url);
+    if (!r) continue;
+    n++;
+    taken.add(u.title);
+    const file = `${String(credits.length).padStart(3, '0')}.jpg`;
+    await writeFile(`${out}/img/${file}`, Buffer.from(await r.arrayBuffer()));
+    credits.push({ file, rank: +rank.toFixed(2), ...u });
+    await sleep(1200);
+  }
+  console.log(name, usable.size, n);
+  if (++done % 4 === 0) await save();
 }
 await save();
 console.log('saved', credits.length);
