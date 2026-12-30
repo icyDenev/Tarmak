@@ -229,6 +229,23 @@ export interface QualityConfig {
   relief: number;
   /** See `surfaceDetail` in cityMaterial.ts: 0 plain, 1 bumps under lamps and on walls, 2 raised stones as well. */
   bumps: number;
+  smoke: SmokeConfig;
+}
+
+/** Simulated tyre smoke. Its cells are 3.5 cm wide near the car at every quality; see src/engine/tyreSmoke.ts. */
+export interface SmokeConfig {
+  /** Cells across and up in the box of small cells around the rear wheels. */
+  fine: [number, number];
+  /** Cells across and up in the bigger boxes around it. */
+  outer: [number, number];
+  /** Smoke cells to a side of each cell in which the movement of the air is worked out. */
+  flow: 1 | 2;
+  /** Rounds of evening out the air pressure. */
+  rounds: number;
+  /** Undo most of the blur that carrying smoke from cell to cell brings. */
+  crisp: boolean;
+  /** Most steps that a line of sight takes through the smoke. */
+  steps: number;
 }
 
 export interface WeatherConfig {
@@ -249,7 +266,7 @@ export const WEATHER: Record<WeatherId, WeatherConfig> = {
 };
 
 export const QUALITY: Record<QualityId, QualityConfig> = {
-  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, rays: 44, panorama: 256, shadow: 1536, shadowReach: 270, shadowSoft: true, occlusion: 12, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, lens: 14, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7, bumps: 2 },
-  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, rays: 30, panorama: 256, shadow: 1024, shadowReach: 180, shadowSoft: false, occlusion: 8, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, lens: 8, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5, bumps: 1 },
-  low: { pixelRatio: 1, msaa: 0, reflection: 0, rays: 0, panorama: 160, shadow: 0, shadowReach: 0, shadowSoft: false, occlusion: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, lens: 0, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0, bumps: 0 },
+  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, rays: 44, panorama: 256, shadow: 1536, shadowReach: 270, shadowSoft: true, occlusion: 12, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, lens: 14, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7, bumps: 2, smoke: { fine: [128, 48], outer: [96, 24], flow: 1, rounds: 14, crisp: true, steps: 80 } },
+  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, rays: 30, panorama: 256, shadow: 1024, shadowReach: 180, shadowSoft: false, occlusion: 8, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, lens: 8, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5, bumps: 1, smoke: { fine: [112, 40], outer: [64, 20], flow: 2, rounds: 9, crisp: true, steps: 52 } },
+  low: { pixelRatio: 1, msaa: 0, reflection: 0, rays: 0, panorama: 160, shadow: 0, shadowReach: 0, shadowSoft: false, occlusion: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, lens: 0, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0, bumps: 0, smoke: { fine: [80, 32], outer: [48, 16], flow: 2, rounds: 6, crisp: false, steps: 32 } },
 };
