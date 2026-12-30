@@ -60,8 +60,8 @@ describe('well-known places of Sofia', () => {
   });
   it('gilds the domes of Alexander Nevsky and puts no other dome of flats on top', () => {
     const at = (x: number, z: number, h: number) => map.buildings.find((b) => b.portrait?.at[0] === x && b.portrait.at[1] === z && b.height === h);
-    expect(at(526, -144, 43)?.portrait?.style).toBe('church');
-    expect(at(526, -144, 43)?.roofHeight).toBe(9.6);
+    expect(at(526, -144, 43.5)?.portrait?.style).toBe('church');
+    expect(at(526, -144, 43.5)?.roofHeight).toBe(9.4);
   });
   it('builds the porticoes, monuments and bridge', () => {
     expect(places.parts.length).toBeGreaterThan(100);
