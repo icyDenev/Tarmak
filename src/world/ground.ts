@@ -1045,7 +1045,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
             // Straw and bare earth between the green.
             float light = dot(col, vec3(0.35, 0.5, 0.15)), dry = smoothstep(0.36, 0.62, zone.g * 0.5 + texture2D(uNoise, w2 / 7.0).b * 0.5);
             col = mix(mix(col, vec3(light) * vec3(0.95, 1.0, 0.62), 0.35), light * vec3(1.75, 1.45, 0.85), 0.7 * dry);
-            col = mix(col, vec3(0.24, 0.19, 0.125) * (0.7 + 0.6 * g0.a), 0.75 * smoothstep(0.60, 0.72, lowN.b * 0.5 + texture2D(uNoise, w2 / 2.6).g * 0.5));
+            col = mix(col, vec3(0.24, 0.19, 0.125) * (0.7 + 0.6 * g0.a), 0.55 * smoothstep(0.54, 0.78, lowN.b * 0.5 + texture2D(uNoise, w2 / 2.6).g * 0.5));
           }
           // Old concrete seen from the side: pale, with streaks where the rain runs down.
           if (!roofed && up.y < 0.4 && layer > 4.5 && layer < 5.5) col *= vec3(1.75, 1.68, 1.52) * (0.72 + 0.5 * texture2D(uNoise, vec2(w2.x / 1.9, w2.y / 14.0)).g);
