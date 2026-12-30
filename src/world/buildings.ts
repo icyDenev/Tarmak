@@ -194,6 +194,8 @@ function spareNames(map: CityMap): Shop[] {
 
 /** Parts of buildings that start higher than this can be driven under. */
 const HEADROOM = 2.3;
+/** Styles whose doors have no roof of their own. */
+const NO_CANOPY = new Set<string>(['nyTenement', 'nyBrownstone', 'nyLoft', 'nyPrewar', 'nyGarage']);
 const AWNINGS = new Set(['cafe', 'bakery', 'grocery', 'flowers', 'food', 'fast', 'wine', 'bar']);
 const GREY = new THREE.Color('#a39d92');
 
@@ -336,7 +338,10 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
       const k = s.bays < 3 ? 0 : Math.min(s.bays - 1, Math.floor((s.bays * (d + 0.5)) / doors));
       if (s.bays === 1 && lots.length && s.kind === 'street') break;
       s.ground[k].name = city.american && style.entry === 'entryAlu' ? 'entryNew' : style.entry;
-      if (near && id !== 'old' && id !== 'stone') {
+      if (id === 'nyPrewar' && s.kind === 'street') {
+        const [x, z] = point(s, k + 0.5);
+        fixtures.marquise.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: 1, sy: 1, sz: 1, color: own() < 0.5 ? new THREE.Color('#1f4a35') : new THREE.Color('#5a1c24') });
+      } else if (near && id !== 'old' && id !== 'stone' && !NO_CANOPY.has(id)) {
         const [x, z] = point(s, k + 0.5);
         fixtures.canopy.push({ x, y: b.y + s.ground[k].y - 0.04, z, yaw: Math.atan2(s.nx, s.nz), sx: s.len / s.bays / BAY, sy: 1, sz: 1 });
       }
@@ -641,6 +646,9 @@ function furnish(s: Side, cols: ModuleName[], h: { id: string; style: (typeof ST
   const { balcony } = h.style;
   let kind: BalconyKind | null = null;
   if (balcony) kind = balcony.kinds[Math.floor(rng() * balcony.kinds.length)];
+  // One column of the front carries the fire escape, from the first floor to the last.
+  const ladder = h.style.escape && s.kind === 'street' && cols.length > 2 && rng() < h.style.escape ? cols.length >> 1 : -1;
+  if (ladder >= 0) for (let f = h.from; f < h.floors; f++) out.fireEscape.push({ ...place(ladder + 0.5, h.upper + f * h.rise + 0.45), sx: 1, sy: h.rise / FLOOR });
   cols.forEach((name, i) => {
     // A column has balconies on every floor or on none.
     const has = kind && balcony!.on === name && rng() < balcony!.share;
