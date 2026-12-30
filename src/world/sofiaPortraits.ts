@@ -9,6 +9,8 @@ const THEATRE = { style: 'old', wall: '#a85a50', columns: ['theatreBay'], balcon
 const PALACE = { style: 'old', wall: '#ecdcae', columns: ['oldWindowWhite', 'oldArchWhite'], balcony: null, shops: false } as const;
 const UNIVERSITY = { style: 'stone', wall: '#f6f0e2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
 const BATHS = { style: 'church', wall: '#f3e8cc', columns: ['bandArch'], ground: ['bandArch'], shops: false } as const;
+const OCTAGON = { ...BATHS, storeys: 1, sides: 8, roof: '#857b70' } as const;
+const SYNOD = { ...BATHS, columns: ['synodArch'], ground: ['synodArch'], roof: '#8a5a48' } as const;
 const SYNAGOGUE = { ...BATHS, wall: '#efe9de', roof: '#45494c' } as const;
 const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
 const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
@@ -19,6 +21,7 @@ const PARLIAMENT = { style: 'old', wall: '#fffdf6', columns: ['oldWindowWhite'],
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
 const ACADEMY = { style: 'old', wall: '#f8e2ac', columns: ['oldArchWhite'], balcony: null, shops: false, roof: '#8a4a3a' } as const;
 const CLUB = { style: 'old', wall: '#f6e3b4', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: null, shops: false, roof: '#8b8f90' } as const;
+const GALLERY = { style: 'stone', wall: '#fbf8ee', columns: ['stoneWindow', 'pilaster'], flat: true, shops: false, roof: '#4a5154' } as const;
 const CIVIC = { style: 'stone', flat: true, shops: false } as const;
 
 /** A drum with a dome. */
@@ -169,9 +172,17 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   // Market hall with its clock tower.
   { at: [-385, -607], ...BATHS, height: 9.4, storeys: 1, roof: '#8d5140' },
   // Central baths, now the museum of the city.
-  { at: [-212, -531], ...BATHS, height: 13, storeys: 1, roof: '#9a5a44', add: [{ at: [-229, -533], size: [15, 15], sides: 14, from: 12, to: 18.5, cap: ['d', 6], ...BATHS, roof: '#7e8a84' }, { at: [-243, -537], size: [13, 5], turn: -78, from: 3, to: 16, cap: ['y', 2.4], ...BATHS, roof: '#9a5a44' }] },
+  // One tall storey under red tiles, an octagon with a dome behind the great arch of the entrance, a small one at each corner.
+  {
+    at: [-212, -531], ...BATHS, height: 10.4, storeys: 1, columns: ['bathBay'], ground: ['bandBlank'], roof: '#a4483a',
+    add: [
+      domed(-234, -535.4, 11.4, 10, 17.6, 5, { ...OCTAGON, storeys: 2 }),
+      { at: [-242, -537], size: [16.4, 8], turn: -78, from: 0, to: 11.6, ...BATHS, columns: ['bandBlank'], ground: ['bandBlank'], flat: true, storeys: 2, roof: '#6d665c' },
+      domed(-245.5, -506.5, 9.6, 10, 13.6, 3.6, OCTAGON), domed(-231.5, -567, 9.6, 10, 13.6, 3.6, OCTAGON),
+    ],
+  },
   // Palace of the Holy Synod.
-  { at: [394, -105], ...BATHS, height: 13.5, storeys: 2, roof: '#5d8a6f', add: [domed(377, -92, 5, 3, 17, 2.8, { ...BATHS, roof: '#5d8a6f' })] },
+  { at: [394, -105], ...SYNOD, height: 13.5, storeys: 2, add: [{ at: [390.8, -122], size: [11.4, 5], turn: 10.5, from: 0, to: 15.6, ...SYNOD, columns: ['synodBlank'], storeys: 3, flat: true }] },
   { at: [-330, -176], ...BATHS, wall: '#eadfce', height: 14, roof: '#8d5140' },
   // Courts.
   { at: [-531, -90], ...CIVIC, wall: '#f6f0e4', columns: ['pilaster'], height: 24, roof: '#8f897c' },
@@ -209,7 +220,12 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   { at: [-120.5, 157], ...CIVIC, wall: '#c9c5ba', height: 22 },
   { at: [-190, 330], style: 'stone', wall: '#d9cfba', height: 21, flat: true, shops: true, columns: ['stoneWindow'] },
   // National Gallery's white wing, and the Academy of Arts.
-  { at: [628, -188], ...CIVIC, wall: '#eeebe2', height: 16, columns: ['pilaster'], roof: '#b9b7ae' },
-  { at: [655, -222], ...CIVIC, wall: '#eeebe2', height: 15, columns: ['pilaster', 'stoneBlank'], roof: '#b9b7ae' },
+  {
+    at: [628, -188], ...GALLERY, height: 20, storeys: 3,
+  },
+  {
+    at: [655, -222], ...GALLERY, height: 14, storeys: 2,
+    add: [{ at: [634.8, -229.5], size: [14.6, 14.6], turn: 10.4, from: 0, to: 18, storeys: 3, ...GALLERY }, { at: [619.9, -147.4], size: [14.6, 14.6], turn: 10.4, from: 0, to: 18, storeys: 3, ...GALLERY }],
+  },
   { at: [637, -31], style: 'old', wall: '#e9cf97', columns: ['oldArchWhite'], balcony: null, shops: false, height: 14.5, roof: '#a5573f' },
 ];

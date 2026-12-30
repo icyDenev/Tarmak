@@ -1,6 +1,6 @@
 import { BAY, FLOOR, type ModulePainter, type ModuleSpec } from './modules';
 
-export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade' | 'terrace' | 'sevenArch' | 'sevenBlank' | 'bankWindow';
+export type SofiaModule = 'churchTwin' | 'theatreBay' | 'churchRow' | 'arcadeDark' | 'bandArch' | 'bandBlank' | 'brickArch' | 'pilaster' | 'arcade' | 'terrace' | 'sevenArch' | 'sevenBlank' | 'bankWindow' | 'bathBay' | 'synodArch' | 'synodBlank';
 
 const OWN = 0.5, GLASS = 1;
 /** Outline of an opening with a round top: middle, half width, foot and springing line. */
@@ -9,12 +9,12 @@ const arch = (x: number, r: number, y0: number, y1: number): [number, number][] 
 ];
 const RED = '#a9614a';
 /** Plaster with courses of red brick. */
-const bands = (p: ModulePainter) => {
+const bands = (p: ModulePainter, red = RED, joint = '#7d4434') => {
   p.wall('#fbf4e4', 0.9);
   for (let y = 0.1; y < FLOOR; y += 0.55) {
-    p.rect(0, y, BAY, 0.2, RED, { z: 0.015, k: OWN });
-    p.rect(0, y + 0.095, BAY, 0.012, '#7d4434', { k: OWN });
-    for (let x = 0; x < BAY; x += 0.25) p.rect(x, y, 0.012, 0.2, '#7d4434', { k: OWN });
+    p.rect(0, y, BAY, 0.2, red, { z: 0.015, k: OWN });
+    p.rect(0, y + 0.095, BAY, 0.012, joint, { k: OWN });
+    for (let x = 0; x < BAY; x += 0.25) p.rect(x, y, 0.012, 0.2, joint, { k: OWN });
   }
 };
 
@@ -50,6 +50,33 @@ export const SOFIA_MODULES: ModuleSpec[] = [
     p.window(1, 0.8, 1.2, 1.74, '#4b4238', 2, 0, 0.3);
     p.sill(0.84, 0.72, 1.52, '#d8cdb5', 0.12);
   } },
+  { name: 'bathBay', cities: ['sofia'], draw: (p) => { // drawn half as high as it is built: a wide window in three lights under a striped arch, yellow plaster round it
+    bands(p);
+    const round = (r: number, h: number): [number, number][] => [[1.6 - r, 0], ...Array.from({ length: 17 }, (_, i): [number, number] => [1.6 - Math.cos((i / 16) * Math.PI) * r, 1.75 + Math.sin((i / 16) * Math.PI) * h]), [1.6 + r, 0]];
+    p.poly(round(1.36, 0.72), '#efe7d6', { z: 0.1, k: OWN });
+    for (let i = 0; i < 9; i++) {
+      const a = ((i + 0.3) / 9) * Math.PI, b = a + 0.17;
+      p.poly([[a, 1.36, 0.72], [b, 1.36, 0.72], [b, 1.1, 0.58], [a, 1.1, 0.58]].map(([t, r, h]): [number, number] => [1.6 - Math.cos(t) * r, 1.75 + Math.sin(t) * h]), RED, { z: 0.11, k: OWN });
+    }
+    p.poly(round(1.1, 0.56), '#dba545', { z: -0.02, k: OWN });
+    for (const [x, w] of [[0.72, 0.5], [1.32, 0.56], [1.98, 0.5]]) {
+      p.rect(x, 0.35, w, 0.85, '#1b2329', { z: -0.12, r: 0.08, k: GLASS });
+      p.rect(x, 1.45, w, w > 0.52 ? 0.72 : 0.52, '#1b2329', { z: -0.12, r: 0.08, k: GLASS });
+      p.rect(x + w / 2 - 0.02, 0.35, 0.04, 1.6, '#e9e3d4', { z: -0.08, k: OWN });
+    }
+    p.rect(0.5, 1.24, 2.2, 0.14, '#efe7d6', { z: 0.08, k: OWN });
+    p.rect(0, 2.8, BAY, 0.3, '#9aa07c', { z: 0.06, k: OWN });
+    p.rect(0, 3.12, BAY, 0.18, '#efe7d6', { z: 0.2, k: OWN });
+  } },
+  { name: 'synodArch', cities: ['sofia'], draw: (p) => { // tan and cream courses, round window in a white hood
+    bands(p, '#cf9a6c', '#b98659');
+    p.poly(arch(1.6, 0.98, 0.5, 1.8), '#f3ecdc', { z: 0.1, k: OWN });
+    p.poly(arch(1.6, 0.74, 0.5, 1.8), '#8b4a3a', { z: 0.06, k: OWN });
+    p.poly(arch(1.6, 0.6, 0.5, 1.8), '#1b2329', { z: -0.14, r: 0.08, k: GLASS });
+    p.rect(1.55, 0.5, 0.1, 1.9, '#e9e3d4', { z: -0.08, k: OWN });
+    p.rect(0.6, 0.38, 2, 0.14, '#f3ecdc', { z: 0.14, k: OWN });
+  } },
+  { name: 'synodBlank', cities: ['sofia'], draw: (p) => bands(p, '#cf9a6c', '#b98659') },
   { name: 'terrace', cities: ['sofia'], draw: (p) => { // glazed café pavilion: black frame, warm light, tables inside
     p.rect(0, 0, BAY, FLOOR, '#1d1e20', { r: 0.5, k: OWN });
     for (const x of [0.06, 1.63]) {

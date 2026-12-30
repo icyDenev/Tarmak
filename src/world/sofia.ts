@@ -470,6 +470,58 @@ function porticoes(out: Places, world: CollisionWorld) {
   for (let i = 0; i < 12; i++) clock(box(0.18, 0.5, 0.1, 0, 1.45, 0).rotateZ((i / 12) * Math.PI * 2).translate(-3.6, 27.6, 0.1), '#3a352c');
   clock(box(0.14, 1.2, 0.1, 0, 0.5, 0).translate(-3.6, 27.6, 0.12), '#3a352c');
   clock(box(0.14, 0.9, 0.1, 0, 0.35, 0).rotateZ(-2).translate(-3.6, 27.6, 0.12), '#3a352c');
+  // Mineral baths: a round gable with a striped arch over a glazed wall, and a small porch.
+  const baths = stand(out, -246.2, -537.9, -0.978, -0.208);
+  const drum = (r: number, len: number, y: number, z: number) => new THREE.CylinderGeometry(r, r, len, 24, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, y, z);
+  baths(box(12, 9.8, 1, 0, 4.9, -0.1), '#ead9b4');
+  baths(drum(6, 7, 9.8, -3), '#ead9b4');
+  baths(drum(6.4, 0.7, 9.8, 0.2), '#dcd0b6');
+  baths(drum(4, 0.2, 9.4, 0.62), DARK, GILT);
+  baths(box(8, 9, 0.2, 0, 4.9, 0.62), DARK, GILT);
+  for (let i = 0; i <= 14; i++) baths(box(0.42, 1.2, 0.2, 0, 4.7, 0.66).rotateZ((i / 14 - 0.5) * Math.PI).translate(0, 9.6, 0), i % 2 ? '#a9614a' : '#f6efe0');
+  for (const k of [-2.2, 0, 2.2]) baths(box(0.16, 9, 0.12, k, 8, 0.76), '#e9e3d4');
+  for (const y of [6.4, 9.4]) baths(box(8, 0.18, 0.12, 0, y, 0.76), '#e9e3d4');
+  baths(arches(4.6, 5.6, 0.5, 2, [[0, 2.2, 4.4]]), '#f3ecdc');
+  baths(gable(5, 1, 2, 5.6, 0.6), '#f3ecdc');
+  steps(baths, 6, 4, 2.6, '#c9c0ac');
+  for (const s of [-1, 1]) baths(cyl(2.2, 2.2, 11, s * 8, 0, -0.8, 14), '#f0e6d0');
+  for (const s of [-1, 1]) for (let y = 0.8; y < 10.6; y += 1) baths(cyl(2.24, 2.24, 0.2, s * 8, y, -0.8, 14), '#a9614a');
+  for (const s of [-1, 1]) baths(new THREE.SphereGeometry(2.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(s * 8, 11, -0.8), '#857b70');
+  // Holy Synod: three arches under small green domes, a round gable with a gilded picture above.
+  const synod = stand(out, 391.3, -124.6, 0.186, -0.983);
+  synod(arches(11.6, 5.8, 0.6, 2.6, [[-3.7, 3, 4.9], [0, 3, 4.9], [3.7, 3, 4.9]]), '#e6d6bb');
+  for (const s of [-1, 1]) synod(arches(3, 5.8, 0.5, 0, [[0, 2, 4.4]]).rotateY((Math.PI / 2) * s).translate(s * 5.5, 0, 1.4), '#e6d6bb');
+  synod(box(12, 0.3, 3.4, 0, 5.9, 1.5), '#e6d6bb');
+  for (const k of [-3.7, 0, 3.7]) {
+    synod(new THREE.SphereGeometry(1.5, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 0.9).translate(k, 6, 1.6), '#5f9a7e');
+    synod(box(1.7, 2.6, 0.16, k, 9.4, 0.16), DARK, GILT);
+    synod(drum(0.85, 0.16, 10.7, 0.16).translate(k, 0, 0), DARK, GILT);
+    synod(new THREE.TorusGeometry(1.1, 0.2, 6, 16, Math.PI).translate(k, 10.7, 0.2), '#f3ecdc');
+    synod(box(0.14, 3, 0.1, k, 9.6, 0.28), '#e9e3d4');
+  }
+  synod(box(11.8, 1.4, 0.3, 0, 13.9, 0.15), '#7a5444');
+  synod(drum(2.6, 0.9, 15, -0.2), '#efe6d2');
+  synod(drum(1.7, 0.12, 15, 0.3), GOLD, 0.5);
+  steps(synod, 11, 4, 3.2, '#c9c0ac');
+  // National Gallery's foreign wing: dark hipped roofs, two turrets with spires, a round gable between them.
+  const hip = (x: number, z: number, y: number, w: number, top: number, h: number) => stand(out, x, z, -0.984, -0.18, 27.4)(new THREE.CylinderGeometry(top / Math.SQRT2, w / Math.SQRT2, h, 4).rotateY(Math.PI / 4).translate(0, y + h / 2, 0), '#4a5154', 0.2);
+  for (const [x, z] of [[634.8, -229.5], [619.9, -147.4]]) {
+    hip(x, z, 18.05, 15, 11, 3.2);
+    hip(x, z, 21.2, 11, 7, 0.8);
+  }
+  hip(628.2, -188.2, 20.05, 20, 14, 3.6);
+  const wing = stand(out, 617.8, -190, -0.984, -0.18, 27.4);
+  for (const s of [-1, 1]) {
+    wing(new THREE.LatheGeometry([[3.1, 0], [3, 0.8], [2.5, 2.6], [1.5, 3.8], [0.9, 4.2], [0.8, 5.4], [1, 5.6], [0.4, 6.6], [0.06, 7], [0.04, 9.6]].map(([r, y]) => new THREE.Vector2(r, y)), 14).translate(s * 8.2, 20.1, -3), '#4a5154', 0.2);
+    wing(box(5.8, 20, 0.5, s * 8.2, 10, 0.2), '#f4f0e4');
+    for (const y of [4.6, 9.8, 15.4]) wing(box(1.4, 2.6, 0.1, s * 8.2, y, 0.46), DARK, GILT);
+  }
+  wing(box(10.4, 1.4, 0.6, 0, 20.6, 0.1), '#f4f0e4');
+  wing(drum(3.3, 0.8, 21.2, 0.1), '#f4f0e4');
+  wing(drum(1.3, 0.1, 21.5, 0.56), DARK, GILT);
+  wing(arches(11, 5.4, 0.8, 1, [[-3.9, 1.9, 4.2], [-1.3, 1.9, 4.2], [1.3, 1.9, 4.2], [3.9, 1.9, 4.2]]), '#f4f0e4');
+  wing(box(11.4, 0.4, 2.2, 0, 5.6, 0.9), '#f4f0e4');
+  steps(wing, 14, 7, 2, '#c4beb0');
   // Tall zinc bell on the corner of the insurers' house of around 1910.
   const bell = stand(out, 170.2, -94.2, 0, -1);
   bell(new THREE.LatheGeometry([[5.5, 0], [5.4, 1.2], [5, 3.4], [4.1, 5.8], [3, 7.4], [3.1, 7.9], [2.2, 8.3], [2, 9.8], [2.3, 10.1], [1.4, 10.6], [1.3, 12], [1.6, 12.3], [1.1, 13.4], [0.3, 14.3], [0.08, 16]].map(([r, y]) => new THREE.Vector2(r, y)), 16).translate(0, 26, 0), '#87939a', 0.35);
