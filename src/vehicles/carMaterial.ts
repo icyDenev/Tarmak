@@ -192,11 +192,12 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
       uniform float uOpen;
       float cRough, cMetal, cCoat, cAo, cFlake;
       bool skin;
+      vec3 cTilt; // slope of weave and tread, in the car's own axes
       bool is(int k) { return vSurf.x == k; }
       // Light guides behind the red lenses, blurred out with distance.
       float ribs(float y) { return mix(1.0, 0.25 + 1.5 * smoothstep(0.25, 0.4, abs(fract(y * 42.0) - 0.5)), clamp(1.4 - fwidth(y) * 90.0, 0.0, 1.0)); }`,
     color: /* glsl */ `
-      cRough = 0.5; cMetal = 0.0; cCoat = 0.0; cAo = mix(vAo, max(vAo, 0.55), uOpen); cFlake = 0.0;
+      cRough = 0.5; cMetal = 0.0; cCoat = 0.0; cAo = mix(vAo, max(vAo, 0.55), uOpen); cFlake = 0.0; cTilt = vec3(0.0);
       vec3 cc = mix(vec3(0.012), vec3(0.03), uOpen);
       bool painted = is(${SURF.paint}) || is(${SURF.paint2});
       if (painted) { cc = is(${SURF.paint}) ? uPaint : vec3(0.03); cRough = 0.34; cMetal = 0.55; cCoat = 1.0; cFlake = 1.0; }
@@ -206,6 +207,9 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
         float twill = step(0.5, fract((floor(w.x) + floor(w.y)) * 0.25)) ;
         float show = clamp(1.0 - length(fwidth(w)) * 1.2, 0.0, 1.0);
         cc = vec3(0.016) * mix(1.0, 0.45 + 1.1 * twill, show); cRough = 0.4; cMetal = 0.2; cCoat = 1.0;
+        // Threads curve over and under each other, along one way and then the other.
+        vec2 t = (fract(w) - 0.5) * 0.7 * show * (twill > 0.5 ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+        cTilt = abs(vObj.x) > 0.95 ? vec3(0.0, t.y, t.x) : vec3(t.x, 0.0, t.y);
       }
       else if (is(${SURF.dark})) { cc = mix(vec3(0.018), vec3(0.05, 0.052, 0.055), uOpen); cRough = 0.7; cMetal = 0.4; }
       else if (is(${SURF.cabin})) { cc = vec3(0.02, 0.02, 0.022); cRough = 0.55; }
@@ -232,6 +236,10 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
         float run = smoothstep(0.93, 0.96, r / uHubs.w) * step(abs(vObj.x), 0.125);
         cc *= 1.0 - 0.75 * clamp(groove, 0.0, 1.0) * run;
         cc *= 1.0 + 0.5 * (1.0 - run) * step(0.8, fract(r * 70.0));
+        // The rings stand proud of the wall and catch the light on one flank.
+        float wave = (fract(r * 70.0) - 0.9) * 10.0, keep = clamp(1.5 - fwidth(r) * 220.0, 0.0, 1.0);
+        cTilt.yz = vObj.yz / max(r, 0.01) * wave * step(0.0, wave + 1.0) * 0.5 * (1.0 - run) * keep;
+        cRough = mix(0.72, 0.9, run);
       }
       ${own ? OWN_COLOR : ''}
       if (${own ? 'false' : '!gl_FrontFacing'} && (painted || is(${SURF.carbon}))) { cc = uPaint * 0.12 + 0.035; cRough = 0.65; cMetal = 0.2; cCoat = 0.0; cFlake = 0.0; }
@@ -266,7 +274,7 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
     metalness: 'metalnessFactor = cMetal;',
     // Flakes tilt only the base coat; the clearcoat above stays mirror-smooth.
     // Folds too fine for the mesh.
-    normal: 'if (vWear > 0.04 && skin) normal = normalize(normal + (texture2D(uNoise, vObj.zy * 0.62 + vObj.x * 0.7).agb - 0.5) * min(vWear, 0.6) * 1.5 + (texture2D(uNoise, vObj.xz * 2.3 + vObj.y).agb - 0.5) * min(vWear, 0.6) * 0.5);\nif (cFlake > 0.0) normal = normalize(normal + (texture2D(uFlakes, vObj.xz * 9.0 + vObj.y * 7.0).xyz * 2.0 - 1.0) * vec3(0.10, 0.10, 0.0) * cFlake * clamp(6.0 / length(vViewPosition), 0.0, 1.0));',
+    normal: 'if (dot(cTilt, cTilt) > 0.0) normal = normalize(normal + (viewMatrix * uToWorld * vec4(cTilt, 0.0)).xyz);\nif (vWear > 0.04 && skin) normal = normalize(normal + (texture2D(uNoise, vObj.zy * 0.62 + vObj.x * 0.7).agb - 0.5) * min(vWear, 0.6) * 1.5 + (texture2D(uNoise, vObj.xz * 2.3 + vObj.y).agb - 0.5) * min(vWear, 0.6) * 0.5);\nif (cFlake > 0.0) normal = normalize(normal + (texture2D(uFlakes, vObj.xz * 9.0 + vObj.y * 7.0).xyz * 2.0 - 1.0) * vec3(0.10, 0.10, 0.0) * cFlake * clamp(6.0 / length(vViewPosition), 0.0, 1.0));',
     snow: '0.0',
     physical: 'material.clearcoat *= cCoat * (1.0 - gCrust);',
     occlusion: 'cAo',

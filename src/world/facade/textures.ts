@@ -10,7 +10,7 @@ export interface FacadeSet {
   albedo: THREE.DataArrayTexture;
   /** Normal x and y, roughness. */
   detail: THREE.DataArrayTexture;
-  /** Two texels per layer: the recessed opening (x, y, w, h as shares); its depth and the number of alternatives. */
+  /** Two texels per layer: the recessed opening (x, y, w, h as shares); its depth, the number of alternatives, and how coarse its plaster is. */
   meta: THREE.DataTexture;
   /** Shop interiors: back wall and window display of every trade. */
   goods: THREE.DataArrayTexture;
@@ -52,7 +52,7 @@ export function makeFacadeSet(n: number): FacadeSet {
     const p = new ModulePainter(g, d, n, li, high);
     m.draw(p);
     const [x, y, w, h] = p.recess;
-    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, 0, 0], li * 8);
+    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, clamp(p.grain * 7, 0.2, 1), 0], li * 8);
     const c = g.getImageData(0, 0, n, n).data, e = d.getImageData(0, 0, n, n).data;
     // Canvas rows run downwards, texture rows upwards.
     for (let v = 0; v < n; v++)

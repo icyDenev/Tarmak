@@ -25,6 +25,7 @@ import { pointInArea, type Area, type CityMap } from './osmLoader';
 import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
 import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind } from './facade/furniture';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
+import { makeMicroTexture } from './micro';
 import { makeGroundTextures, makeNoiseTexture, type SurfaceSet } from './textures';
 
 export interface ParkedCar {
@@ -46,7 +47,8 @@ interface SharedTextures {
 let shared: SharedTextures | null = null;
 /** Textures are made once and reused by every city. */
 export function getTextures(q: QualityConfig): SharedTextures {
-  if (!cityUniforms.uNoise.value) cityUniforms.uNoise.value = makeNoiseTexture();
+  cityUniforms.uNoise.value ??= makeNoiseTexture();
+  cityUniforms.uMicro.value ??= makeMicroTexture(q.bumps ? 2 : 1);
   if (!shared || shared.facadeSize !== q.facade) {
     shared?.facade.dispose();
     shared = { ground: shared?.ground ?? makeGroundTextures(512), facade: makeFacadeSet(q.facade), facadeSize: q.facade };
@@ -138,6 +140,7 @@ export class City {
       // Every prop shares one shader, which reads a per-instance state.
       geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
       f.mesh.castShadow = shadow;
+      if (mat.userData.depth) f.mesh.customDepthMaterial = mat.userData.depth;
       f.mesh.receiveShadow = true;
       if (!mirror) f.mesh.layers.set(NO_REFLECT);
       this.group.add(f.mesh);
@@ -151,16 +154,16 @@ export class City {
       return f;
     };
     this.lamps = field(lampGeometry(config.american), propMat, street.lamps, 420 * k, 420, true, true, 'lamp');
-    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, false, true, 'signal');
+    this.signals = field(signalGeometry(config.american), propMat, street.signals, 380 * k, 200, true, true, 'signal');
     this.lamps.onList = () => this.showStates();
     this.signals.onList = () => this.showSignals(true);
     field(treeGeometry(config.tree), leafMat, street.trees, 330 * k, 420, true, true, 'tree');
     if (config.tree === 'palm') field(treeGeometry('boulevard'), leafMat, street.parkTrees, 300 * k, 260, true, false, 'tree');
-    field(smallProps.bollard(), propMat, street.bollards, 90, 160, false, false, 'bollard');
-    field(smallProps.bin(), propMat, street.bins, 110, 70, false, false, 'bin');
-    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, false, false, config.american ? 'hydrant' : 'bench');
-    field(smallProps.barrier(), propMat, street.barriers, 400, 120, false, true);
-    field(smallProps.railing(), propMat, shore, 260, 420, false, false);
+    field(smallProps.bollard(), propMat, street.bollards, 90, 160, true, false, 'bollard');
+    field(smallProps.bin(), propMat, street.bins, 110, 70, true, false, 'bin');
+    field(config.american ? smallProps.hydrant() : smallProps.bench(), propMat, street.extras, 110, 70, true, false, config.american ? 'hydrant' : 'bench');
+    field(smallProps.barrier(), propMat, street.barriers, 400, 120, true, true);
+    field(smallProps.railing(), propMat, shore, 260, 420, true, false);
     this.rayScene = {
       map, lamps: street.lamps, lampHead: this.lampHead,
       trees: [...street.trees.map((item) => ({ item, kind: config.tree })), ...street.conifers.map((item) => ({ item, kind: 'conifer' as const })), ...(config.tree === 'palm' ? street.parkTrees.map((item) => ({ item, kind: 'boulevard' as const })) : [])],
@@ -174,10 +177,10 @@ export class City {
     if (street.statues.length) field(smallProps.statue(), propMat, street.statues, 200, 40, true, false);
     if (street.fountains.length) field(smallProps.fountain(), propMat, street.fountains, 220, 30, true, false);
     const marks = buildLandmarks(map);
-    if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, false, false, 'bin');
+    if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, true, false, 'bin');
     for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
       const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
-      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), kind !== 'lounger', false, beach ? 'bin' : undefined);
+      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), true, false, beach ? 'bin' : undefined);
     }
     for (const geometry of [marks.geometry, places.parts.length ? mergeGeometries(places.parts) : null]) {
       if (!geometry) continue;
@@ -191,7 +194,7 @@ export class City {
     for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
       if (!items.length) continue;
       const [radius, cap] = FIXTURE_REACH[kind];
-      field(fixtureGeometry[kind](), ON_PAVEMENT.has(kind) ? propMat : wallMat, items, radius * k, Math.round(cap * k), kind === 'balconySolid' || kind === 'balconyClosed' || kind === 'awning', false, ON_PAVEMENT.has(kind) ? 'bin' : 'roof');
+      field(fixtureGeometry[kind](), ON_PAVEMENT.has(kind) ? propMat : wallMat, items, radius * k, Math.round(cap * k), kind !== 'cross' && kind !== 'spectacles', false, ON_PAVEMENT.has(kind) ? 'bin' : 'roof');
     }
 
     // Cones of light under the lamps.

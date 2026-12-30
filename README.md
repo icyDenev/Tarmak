@@ -92,6 +92,15 @@ Terrain: Miami and New York come from the [USGS 3D Elevation Program](https://ww
 
 Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
 
+## Camera effects
+
+Depth of field, motion blur and film grain, in `src/engine/lens.ts`. They can be switched off together under Settings, Graphics.
+
+- Blur along the streak and over the lens is gathered in one pass at half resolution and laid over the sharp picture in the last pass. Streaks follow a shutter time (`SHUTTER`), so they are the same length at any frame rate.
+- Streaks come from the depth of each point and the way the camera moved. Whatever moves by itself needs a box, passed to `LensPass.mover` every frame, or it is blurred as if it stood still. The player's car, traffic and police have one.
+- Under way only the far distance is soft. When the car stops, the focus closes in on it, less so while police are about.
+- Low quality has grain only. When the frame rate drops, the blur goes before the resolution does.
+
 ## Crash damage
 
 Gentle knocks dent the bodywork where they land. From about 9 km/h into something solid, the player's car becomes a soft body until it is back on its wheels and calm: 336 weighted points joined by 2270 struts that spring back a little and then bend for good, worked out 960 times a second. Those sums are written in C (`scripts/crash/crash.c`) and compiled to WebAssembly, four struts at a time; `src/vehicles/softbody.ts` sets them up. Walls, posts, trees, other cars and the road push on those points, and four springs with tyres carry them (`src/vehicles/softcrash.ts`), so the car can fold in any direction, spin, climb and roll over. Only the player's car does this; traffic and police cars dent. After a change to `crash.c`, run `npm run crash:build` (needs clang and lld 16 or newer) and commit the new `src/vehicles/crashCode.ts`; a test fails if you forget.
@@ -105,6 +114,8 @@ Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and 
 Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
 
 - Props and cars outside the picture, its mirror image and the shadows that fall into it are not drawn (`src/engine/cull.ts`). New props that go through `InstanceField` get this for free.
+- The sun has four shadow maps in one, from about 2 cm per texel by the car to 23 cm at the edge (`src/engine/sunShadow.ts`). The two far ones are drawn in turn. Things that move their vertices in a shader need a depth material with the same movement (`movedDepth`).
+- Ambient occlusion (`src/engine/occlusion.ts`) works at half the resolution. City materials write into alpha how much of their light it must leave alone, so it never dims sunlight, lamps or haze. Medium and High have both effects; Low has neither.
 - Everything that can appear later is drawn once while the game loads (`src/engine/warm.ts`), because building a shader in the middle of a crash holds up the picture. Effects that are drawn outside the main scene need a `prepare` of their own.
 
 ## Reflections on the car
@@ -115,6 +126,12 @@ Paint, glass and chrome on the player's car mirror what is really around it: tre
 - `src/engine/rays.ts` follows the rays. Trees are leafy balls on trunks, houses have their real outline, height and colour with a simple pattern of windows, cars are boxes. Shop signs, balconies, people and shadows do not show in the paint.
 - On High and Medium every pixel of smooth paint sends its own ray. Tight curves, rough metal and the Low setting use a small panorama, drawn from the car with the same rays in every frame. `rays` and `panorama` in `QUALITY` set how much is spent.
 - If trees change shape in `propModels.ts`, change `CROWNS` in `rayField.ts` too.
+
+## Surfaces
+
+The coarse pictures of the ground (`src/world/textures.ts`) and of the walls (`src/world/facade/`) hold colour, slope and roughness. On top lies a shared grain a few millimetres high (`src/world/micro.ts`): stones in the asphalt, pores, plaster, turf, sand. Lamps, headlights and police lights leave highlights as well as light (`cityLight` in `src/engine/cityMaterial.ts`).
+
+How much of this is worked out depends on `bumps` in the quality settings, and it is compiled into the shaders (`BUMPS`), so Low does not carry the code for the rest. Use `texture()` rather than `textureGrad()` for anything drawn everywhere; the latter made Low about half as slow again.
 
 ## Credits
 
