@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect, ToneMappingMode } from 'postprocessing';
 import type { Grade, QualityConfig } from '../config';
 import { grainRepeat, grainShift, LensPass, makeGrain } from './lens';
+import { surfaceDetail } from './cityMaterial';
 import { NO_REFLECT, PlanarReflection } from './reflection';
 import { VolumetricPass } from './volumetrics';
 
@@ -127,6 +128,7 @@ export class Pipeline {
 
   setQuality(q: QualityConfig) {
     this.q = q;
+    surfaceDetail.bumps = q.bumps;
     this.dynamicScale = this.scaleLimit = 1;
     this.calm = 0;
     this.lensRest = 30;
