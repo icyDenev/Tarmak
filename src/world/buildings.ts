@@ -245,6 +245,8 @@ function addBuilding(c: ChunkBuilder, b: Building, self: number, site: Site, rng
   }
   if (seen && id !== 'inter') style = { ...style, coolers: 0 };
   const tint = new THREE.Color(seen?.wall ?? b.color ?? (b.landmark ? '#f6f1e6' : pick(rng, style.tints ?? city.wallTints)));
+  b.tint = tint;
+  b.glazed = id === 'glass';
   const seed = Math.floor(rng() * 64);
   const plain = seen?.ground ? { ...style, ground: seen.ground } : style;
   const roofColor = new THREE.Color(seen?.roof ?? pick(rng, city.roofTints));

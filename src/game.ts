@@ -16,6 +16,7 @@ import { makeSnowfall, overcastGrade, withWeather } from './engine/weather';
 import { Shards } from './engine/shards';
 import type { Pipeline } from './engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from './engine/sky';
+import { CarRays } from './engine/rays';
 import { NO_REFLECT } from './engine/reflection';
 import { drivingFocus, Track } from './engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from './engine/sunShadow';
@@ -52,6 +53,7 @@ export class Game {
   session!: Session;
   private playerCar!: PlayerCar;
   private fleet!: Fleet;
+  private rays!: CarRays;
   private marks!: TyreMarks;
   private particles!: Particles;
   private shards!: Shards;
@@ -124,6 +126,10 @@ export class Game {
     g.session = new Session(g.city, cityConfig, car, model, mode, q);
     g.fleet = new Fleet(street);
     g.playerCar = new PlayerCar(car, model, color);
+    g.playerCar.setRays(q.rays);
+    g.rays = new CarRays(g.city.rayScene, cityConfig.litWindows, pipeline.hdr);
+    g.rays.setSize(q.panorama);
+    g.rays.fill(pipeline.renderer, g.session.player.x, g.session.player.z);
     g.hero.meshes = g.playerCar.casters;
     g.hero.radius = Math.hypot(car.body.length, car.body.width, car.body.height) / 2 + 0.4;
     g.marks = new TyreMarks();
@@ -212,6 +218,8 @@ export class Game {
   }
 
   setQuality(id: QualityId) {
+    this.playerCar.setRays(QUALITY[id].rays);
+    this.rays.setSize(QUALITY[id].panorama);
     this.q = QUALITY[id];
     traceUniforms.uTraceFine.value.y = QUALITY[id].relief;
     this.setTime(this.time);
@@ -358,6 +366,7 @@ export class Game {
   private dropStreetFurniture(dt: number) {
     const { city, shards } = this;
     for (const s of city.breakThings(dt)) {
+      if (s.kind === 'tree' || s.kind === 'lamp') this.rays.spoil(s.x, s.z);
       if (s.kind === 'tree') {
         this.rustle(s, Math.hypot(s.vx, s.vz) * 1.4);
         const y = s.item.y + 0.5;
@@ -532,17 +541,21 @@ export class Game {
 
   /** List the cars that can be seen. */
   private drawFleet() {
-    const { session, fleet, city, car } = this;
+    const { session, fleet, city, car, rays } = this;
+    rays.begin();
     const v = session.player, cam = this.pipeline.camera;
     fleet.begin(this.view);
     if (this.playerCar.root.visible) fleet.addShadow(v.x, v.z, v.yaw, car.body.length, car.body.width);
     city.parked.forEach((p) => {
       if (p.gone) return;
+      if (Math.abs(p.x - v.x) + Math.abs(p.z - v.z) < 60) rays.add(p.x, p.z, p.yaw, MODEL_BODY[p.model!], p.color!, false);
       const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
       const d = Math.hypot(dx, dz);
       // Far cars grow into place, so that none pops up.
       if (d < 150) fleet.add(p.model!, p.x, p.z, p.yaw, p.color!, 0, 0, 0, 0, 0, 0, undefined, Math.min(1, (150 - d) / 20));
     });
+    for (const t of session.traffic.cars) rays.add(t.x, t.z, t.yaw, MODEL_BODY[t.model], t.color, true);
+    for (const u of session.police.units) rays.add(u.car.x, u.car.z, u.car.yaw, MODEL_BODY[u.model], POLICE_PAINT, true);
     for (const t of session.traffic.cars) fleet.add(t.model, t.x, t.z, t.yaw, t.color, t.braking, 1, t.spin, t.phase, 0, 0, t.bruises);
     for (const u of session.police.units) fleet.add(u.model, u.car.x, u.car.z, u.car.yaw, WHITE, u.car.braking ? 1 : 0, 2, u.spin, u.phase, u.car.pitch, u.car.roll, u.car.bruises);
     fleet.end();
@@ -568,6 +581,7 @@ export class Game {
     shadowUniforms.uCascadeOn.value = 1;
     this.city.cull(this.view);
     this.drawFleet();
+    this.rays.render(this.pipeline.renderer, v, this.sun, this.playerCar.root.visible);
     // On dry days only open water mirrors, and traffic is never close enough to show in it.
     this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...this.unmirrored, this.fleet.group] : this.unmirrored);
   }
@@ -577,6 +591,7 @@ export class Game {
     this.env.dispose();
     this.fleet.dispose();
     this.playerCar.dispose();
+    this.rays.dispose();
     this.session.damage.crumple.dispose();
     this.marks.dispose();
     this.particles.dispose();
@@ -611,4 +626,6 @@ export class Game {
   }
 }
 const WHITE = new THREE.Color(1, 1, 1);
+/** Black and white, as rays see a patrol car from afar. */
+const POLICE_PAINT = new THREE.Color(0.3, 0.3, 0.32);
 const SPOT = new THREE.Color(0.85, 0.93, 1);

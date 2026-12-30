@@ -253,6 +253,8 @@ export interface PatchOptions {
   /** Runs on `outgoingLight` before haze. */
   output?: string;
   beginNormal?: string;
+  /** Replaces the step that looks up what the surface mirrors. */
+  surroundings?: string;
   uniforms?: Record<string, THREE.IUniform>;
   key: string;
 }
@@ -275,6 +277,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}\n${SNOW(o.snow ?? SNOW_LIES)}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
+      .replace('#include <lights_fragment_maps>', o.surroundings ?? '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${o.sunlit ? `reflectedLight.directDiffuse *= ${o.sunlit}; reflectedLight.directSpecular *= ${o.sunlit};` : ''}
         {
