@@ -232,6 +232,8 @@ export interface QualityConfig {
   waves: number;
   /** Steps taken to find the floor of a rut, which gives it visible depth. 0 shades it only. */
   relief: number;
+  /** See `surfaceDetail` in cityMaterial.ts: 0 plain, 1 bumps under lamps and on walls, 2 raised stones as well. */
+  bumps: number;
 }
 
 export interface WeatherConfig {
@@ -252,7 +254,7 @@ export const WEATHER: Record<WeatherId, WeatherConfig> = {
 };
 
 export const QUALITY: Record<QualityId, QualityConfig> = {
-  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 2048, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7 },
-  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5 },
-  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0 },
+  high: { pixelRatio: 2, msaa: 4, reflection: 0.5, shadow: 2048, volumetric: 0.5, shafts: true, bloomLevels: 6, viewDistance: 1500, propScale: 1, traffic: 22, lampMap: 2048, facade: 512, interiors: true, aberration: true, rain: 900, spray: 1500, traces: 2048, waves: 256, relief: 7, bumps: 2 },
+  medium: { pixelRatio: 1.5, msaa: 2, reflection: 0.33, shadow: 1024, volumetric: 0.4, shafts: true, bloomLevels: 6, viewDistance: 1100, propScale: 0.75, traffic: 16, lampMap: 1024, facade: 256, interiors: true, aberration: true, rain: 500, spray: 850, traces: 1024, waves: 256, relief: 5, bumps: 1 },
+  low: { pixelRatio: 1, msaa: 0, reflection: 0, shadow: 0, volumetric: 0.33, shafts: false, bloomLevels: 5, viewDistance: 700, propScale: 0.5, traffic: 10, lampMap: 1024, facade: 128, interiors: false, aberration: false, rain: 160, spray: 320, traces: 512, waves: 0, relief: 0, bumps: 0 },
 };
