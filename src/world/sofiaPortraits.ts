@@ -15,6 +15,8 @@ const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], grou
 const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
 const PARLIAMENT = { style: 'old', wall: '#fffdf6', columns: ['oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
+const ACADEMY = { style: 'old', wall: '#f8e2ac', columns: ['oldArchWhite'], balcony: null, shops: false, roof: '#8a4a3a' } as const;
+const CLUB = { style: 'old', wall: '#f6e3b4', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: null, shops: false, roof: '#8b8f90' } as const;
 const CIVIC = { style: 'stone', flat: true, shops: false } as const;
 
 /** A drum with a dome. */
@@ -82,9 +84,9 @@ export const SOFIA_PIECES: readonly Piece[] = [
   { of: [674, 88, 17.5], ...UNIVERSITY, mansard: undefined, top: 24, rise: 3.5 },
   { of: [716, 179, 10.9], ...UNIVERSITY, columns: ['pilaster'], mansard: undefined, flat: true, top: 19.5 },
   // Academy of sciences.
-  { of: [448, 27, 14.2], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
-  { of: [464, -42, 14.2], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster'], top: 23, rise: 4, roof: LEAD },
-  { of: [461, -8, 10.9], ...CIVIC, wall: '#f7dfa4', top: 12, roof: LEAD },
+  { of: [448, 27, 14.2], ...ACADEMY, top: 21, rise: 5, storeys: 3, roof: '#46484c' },
+  { of: [464, -42, 14.2], ...ACADEMY, top: 21, rise: 5, storeys: 3, roof: '#46484c' },
+  { of: [461, -8, 10.9], ...ACADEMY, top: 18.6, storeys: 3, flat: true },
   // Holy Seven church: round, with bands of brick.
   { of: [91, 505, 10.9], storeys: 1, ...BATHS, top: 21, rise: 8, roof: LEAD },
   { of: [91, 505, 17.5], storeys: 1, ...BATHS, top: 10.5, flat: true, roof: LEAD },
@@ -161,11 +163,12 @@ export const SOFIA_PORTRAITS: Portrait[] = [
   // Parliament.
   { at: [524, -13], ...PARLIAMENT, height: 13.6, storeys: 2 },
   // Academy of sciences.
-  { at: [453, -25], ...CIVIC, wall: '#f7dfa4', columns: ['pilaster', 'stoneWindow'], height: 18.5, roof: LEAD }, { at: [412, -15.5], ...CIVIC, wall: '#f7dfa4', height: 16, roof: LEAD },
+  { at: [453, -25], ...ACADEMY, height: 11.6, storeys: 1 }, { at: [412, -15.5], ...ACADEMY, height: 14 },
   // The hotel that bends round the square.
   { at: [500, 170], style: 'grid', wall: '#e9e6dd', height: 9, flat: true, shops: false }, { at: [480, 143], style: 'grid', wall: '#efece4', height: 28, flat: true, shops: false },
   { at: [326, -355], ...CIVIC, wall: '#e6decc', height: 19, columns: ['stoneWindow', 'pilaster'], roof: '#8f897c' },
-  { at: [275, -82], style: 'old', wall: '#eddfb9', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: null, shops: false, height: 15.5, storeys: 3, mansard: '#6d7371', add: [domed(259, -102, 6.4, 3, 19, 4, { style: 'old', wall: '#eddfb9', columns: ['oldArchWhite'], roof: '#6d7371' })] },
+  // Military club: a square tower with a balustrade at the crossing, a two-storey loggia on the boulevard.
+  { at: [275, -82], ...CLUB, height: 14.6, storeys: 3, add: [{ at: [305.6, -83.2], size: [9.4, 9.4], turn: 26, from: 3, to: 21, storeys: 4, ...CLUB, flat: true }] },
   // National Bank.
   { at: [-110, -190], ...CIVIC, wall: '#cdc7b8', columns: ['pilaster'], height: 20, roof: '#7a7468' },
   { at: [-170, -188], ...CIVIC, wall: '#cdc7b8', height: 19 },

@@ -24,7 +24,7 @@ const RIDER = [476, 84], WISDOM = [-417, -383], SOLDIER_LION = [397, -187], LEVS
 const REMADE = [...EAGLES, ...LIONS, RIDER, WISDOM, SOLDIER_LION];
 
 /** The palace of culture stands just past the edge of the map, at the end of the boulevard. */
-const FRONT = [497, 42.1], ACADEMY = [429.3, 22.2];
+const FRONT = [497, 42.1], ACADEMY = [467.3, -6.6];
 const NDK = { x: -612, z: 1088 };
 export const sofiaScenery = (x: number, z: number) => Math.hypot(x - NDK.x, z - NDK.z) < 125;
 
@@ -198,6 +198,7 @@ function nevsky(out: Places, world: CollisionWorld) {
     wall(half(r * 0.62, 0.2, 0.12), '#1f2528', GILT);
     for (const k of [-0.36, -0.12, 0.12, 0.36]) wall(box(0.36, r * (Math.abs(k) > 0.2 ? 0.48 : 0.6), 0.3, k * r, y + r * (Math.abs(k) > 0.2 ? 0.24 : 0.3), 0.24), '#efeadf');
   };
+  stand(out, 505, -148.4, ...n, 26.5)(new THREE.CylinderGeometry(6.6, 6.6, 32, 16, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, 0.55, 1).translate(0, 18, 0), COPPER);
   for (const s of [1, -1]) barrel(527, -144.5, [0.177 * s, -0.984 * s], 7, 11.4, 18, 18);
   barrel(489.5, -151.3, n, 6.2, 16.6, 6.2, 9);
   const top = stand(out, 0, 0, 0, 1, 26.5);
@@ -404,10 +405,21 @@ function porticoes(out: Places, world: CollisionWorld) {
   steps(library, 28, 5, 2.4);
   colonnade(library, 12, 26, 11.4, 0.6, 0.9, 2, '#efe5cc');
   library(box(28, 2, 3.6, 0, 13.2, 1.4), '#eae5d8');
+  // Military club: the loggia, and the balustrade on its tower.
+  const club = stand(out, 296.4, -92.8, 0.44, -0.9);
+  club(arches(13.6, 5, 0.5, 2.6, [-5.2, -2.6, 0, 2.6, 5.2].map((x): [number, number, number] => [x, 1.9, 4.2])), '#f3dfae');
+  club(box(14, 0.4, 3.4, 0, 5.2, 1.6), PALE);
+  for (let i = 0; i <= 5; i++) club(cyl(0.24, 0.2, 3.6, (i - 2.5) * 2.6, 5.4, 2.8, 10), '#f3eee2');
+  for (let i = 0; i < 26; i++) club(cyl(0.12, 0.08, 0.7, (i - 12.5) * 0.52, 5.4, 2.8, 5), '#f3eee2');
+  club(box(13.6, 0.14, 0.3, 0, 6.2, 2.8), '#f3eee2');
+  club(box(14.2, 0.5, 3.6, 0, 9.2, 1.6), PALE);
+  const crown = stand(out, 305.6, -83.2, 0.44, -0.9);
+  for (const t of [0, 1, 2, 3]) for (const [w, h, y] of [[9.8, 0.3, 21.4], [9.8, 0.25, 22.6]]) crown(box(w, h, 0.4, 0, y, 4.7).rotateY((t * Math.PI) / 2), '#f3eee2');
+  for (const t of [0, 1, 2, 3]) for (let i = 0; i < 12; i++) crown(cyl(0.16, 0.1, 1, (i - 5.5) * 0.8, 21.5, 4.7, 5).rotateY((t * Math.PI) / 2), '#f3eee2');
   // Opera, towards Vrabcha.
   const opera = stand(out, 327, -327.7, 0.14, 0.99);
   steps(opera, 26, 6, 3);
-  colonnade(opera, 6, 21, 13.4, 0.85, 1.1, 2.6);
+  colonnade(opera, 8, 22, 13.4, 0.8, 1.1, 2.6, '#efe8d8');
   opera(box(24.4, 1.8, 4.4, 0, 15.4, 1.6), '#e6decc');
   opera(gable(25, 4.6, 4, 16.3, -0.4), '#e9e2d3');
   opera(gable(20, 3.3, 0.14, 16.8, 3.62), '#cfc6b2');
@@ -461,7 +473,7 @@ function parliament(out: Places) {
   block(cyl(0.07, 0.04, 5.6, 0, 16.4, -0.4, 6), '#d9dcdc');
   flag(block, 0, 21.6, -0.4, 2.4);
   // Academy of sciences: the gabled entrance on the boulevard.
-  const academy = stand(out, ACADEMY[0], ACADEMY[1], -0.46, 0.89);
+  const academy = stand(out, ACADEMY[0], ACADEMY[1], 0.98, 0.2);
   for (const x of [-7.4, -5.9, 5.9, 7.4]) academy(box(0.8, 11.4, 0.5, x, 12.8, 0.3), '#f6f0e0');
   academy(box(17, 1.2, 1.2, 0, 19, 0.3), '#f6f0e0');
   academy(gable(18, 4.6, 1.6, 19.6, -0.6), '#f6f0e0');
@@ -474,15 +486,31 @@ function monuments(out: Places, world: CollisionWorld) {
   // The Tsar Liberator on his horse: black granite, a bronze ring of figures and a broad stepped foot.
   {
     const put = stand(out, RIDER[0], RIDER[1], 0.44, -0.9);
-    for (let i = 0; i < 3; i++) put(cyl(6.2 - i, 6 - i, 0.3, 0, i * 0.3, 0, 28), '#8b8983');
-    put(cyl(2.6, 2.4, 2.8, 0, 0.9, 0, 22), '#35363a', 0.3);
-    for (let i = 0; i < 20; i++) put(cyl(0.3, 0.2, 1.7, Math.sin(i * 0.314) * 2.6, 3.6, Math.cos(i * 0.314) * 2.6, 6), BRONZE, 0.2);
-    put(cyl(2.55, 2.55, 1.7, 0, 3.6, 0, 22), BRONZE, 0.2);
-    put(cyl(2.9, 3.1, 0.35, 0, 5.2, 0, 22), '#47484c', 0.3);
-    put(cyl(1.6, 1.45, 2.6, 0, 5.5, 0, 18), '#35363a', 0.3);
-    put(cyl(1.9, 2, 0.35, 0, 8, 0, 18), '#47484c', 0.3);
-    horse(put, 8.3, 1.75);
-    world.addPost(RIDER[0], RIDER[1], 6.1);
+    const stone = '#978a7d';
+    for (let i = 0; i < 3; i++) put(box(9.6 - i * 1.3, 0.35, 10.6 - i * 1.3, 0, 0.17 + i * 0.35, 0), '#a39a8e');
+    put(box(5.4, 1.5, 6.6, 0, 1.8, 0), stone);
+    put(box(4.4, 1.3, 5.6, 0, 3.2, 0), stone);
+    for (const s of [-1, 1]) put(box(2.4, 0.8, 0.1, 0, 3.2, 2.84 * s), BRONZE, 0.2);
+    // The bronze throng of soldiers and people round all four sides.
+    put(box(3.7, 2, 4.9, 0, 4.85, 0), BRONZE, 0.2);
+    for (let i = 0; i < 34; i++) {
+      const t = (i / 34) * 2 * Math.PI, m = Math.max(Math.abs(Math.sin(t)) / 2.05, Math.abs(Math.cos(t)) / 2.65), h = 1.5 + ((i * 7) % 5) * 0.16;
+      put(cyl(0.3, 0.18, h, Math.sin(t) / m, 3.85, Math.cos(t) / m, 6), BRONZE, 0.2);
+      put(new THREE.SphereGeometry(0.17, 6, 5).translate(Math.sin(t) / m, 4 + h, Math.cos(t) / m), BRONZE, 0.2);
+    }
+    put(box(3.4, 1.5, 4.6, 0, 6.5, 0), stone);
+    put(box(4.2, 0.35, 5.4, 0, 7.4, 0), stone);
+    put(box(3.8, 0.4, 5, 0, 7.8, 0), stone);
+    // Stone balustrade round the foot.
+    for (let i = 0; i < 40; i++) {
+      if (i % 20 > 17) continue;
+      const t = (i / 40) * 2 * Math.PI, at: Spot = [Math.sin(t) * 8.6, Math.cos(t) * 8.6];
+      put(box(1.42, 0.25, 0.4, 0, 1.05, 0).rotateY(t).translate(at[0], 0, at[1]), '#cfc8ba');
+      put(box(1.42, 0.25, 0.45, 0, 0.12, 0).rotateY(t).translate(at[0], 0, at[1]), '#cfc8ba');
+      for (const k of [-0.45, 0, 0.45]) put(cyl(0.13, 0.09, 0.7, k, 0.24, 0, 6).rotateY(t).translate(at[0], 0, at[1]), '#d9d3c6');
+    }
+    horse(put, 8, 1.75);
+    world.addPost(RIDER[0], RIDER[1], 8.8);
   }
   // St Sofia: a slender column with the goddess, a wreath in one hand and an owl on her arm.
   {
