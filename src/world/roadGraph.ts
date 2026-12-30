@@ -333,10 +333,9 @@ export class RoadGraph {
 
   /**
    * Smallest distance from a point to the edge of any carriageway (negative when on a road). With `level`, roads
-   * that pass well above or below that height do not count; `land` gives the height of those on the ground, which
-   * count if they lie within `onLand` of it.
+   * that pass well above or below that height do not count; `land` gives the height of those on the ground.
    */
-  clearance(x: number, z: number, r: number, skip = -1, level?: number, land?: (x: number, z: number) => number, onLand = 2.2) {
+  clearance(x: number, z: number, r: number, skip = -1, level?: number, land?: (x: number, z: number) => number) {
     let best = Infinity;
     this.forNearby(x, z, r + 20, (e) => {
       if (e.id === skip) return;
@@ -348,7 +347,7 @@ export class RoadGraph {
         const t = clamp(((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1), 0, 1);
         const d = Math.hypot(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2;
         if (d >= best) continue;
-        if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > (e.ys ? 2.2 : onLand)) continue;
+        if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > 2.2) continue;
         best = d;
       }
     });

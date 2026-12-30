@@ -12,12 +12,13 @@ import { applyPortraits, PORTRAITS } from './facade/portraits';
 import { type Bank, type Bottom, buildGround, DECK, type DeckShape, type DeckSide, type GroundArrays, PARAPET, type Portal } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
 import { CEILING, DECK_EDGE } from './decks';
-import { offsetSides, outlineOf } from './outline';
+import { joinsLane, offsetSides, outlineOf } from './outline';
 import { type Area, type CityMap, inBounds, pointInArea, type Shop } from './osmLoader';
 import { separateOverlaps } from './overlaps';
-import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars } from './places';
+import { buildPlaces, clearPlaces, farPlaces, GROVES, isOpen, lowerBeachBars } from './places';
 import type { GraphEdge } from './roadGraph';
 import { boardFrame, mastParts } from './roadside';
+import { part } from './propModels';
 import type { Board } from './shops';
 import { drawTileSurfaces } from './surfaces';
 import { landAt } from './terrain';
@@ -104,7 +105,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     const ground = buildGround(map, config.american, [], config.paving, { built, sea: o.sea ?? null, decks, rails: [], far });
     const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
     return {
-      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts(map.scenery!.masts.flatMap(mastParts)), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
+      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
       signs: [], shore: [], footprints: [], greens: [], surface: null,
     };
   }
@@ -144,6 +145,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   for (const [kind, items] of Object.entries(b.fixtures)) if (!ON_PAVEMENT.has(kind)) props[kind] = items;
   const parts = [...places.parts, ...(marks.geometry ? [marks.geometry] : [])];
   if (map.scenery) {
+    for (const d of decks) if (d.edge.road.covered) parts.push(roofShade(map, d.edge));
     for (const m of map.scenery.masts) {
       parts.push(...mastParts(m));
       p.post(m.x, m.z, null, m.kind === 'pylon' ? 2.2 : m.kind === 'crane' ? 3 : 1.6, 90);
@@ -159,6 +161,20 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: packParts(parts), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
     signs: b.signs, shore: p.shorePoints, footprints: map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
   };
+}
+
+/** Keeps the sun off the cars in a tunnel. It lies hidden between the ceiling and the ground. */
+function roofShade(map: CityMap, e: GraphEdge): THREE.BufferGeometry {
+  const o = outlineOf(map.graph, e), q = offsetSides(o.pts, o.hw.map((w) => w + DECK_EDGE), o.d0, o.d1);
+  const pos: number[] = [];
+  for (let i = 0; i + 1 < o.ys!.length; i++) {
+    const [a, b, c, d] = [0, 2, 4, 6].map((k) => [q[i * 4 + k], o.ys![i + (k > 2 ? 1 : 0)] + CEILING + 0.12, q[i * 4 + k + 1]]);
+    pos.push(...a, ...b, ...d, ...a, ...d, ...c, ...a, ...d, ...b, ...a, ...c, ...d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.computeVertexNormals();
+  return part(g, '#555555');
 }
 
 function packParts(parts: THREE.BufferGeometry[]): PackedGeometry | null {
@@ -194,11 +210,11 @@ export function deckShape(map: CityMap, e: GraphEdge): DeckShape {
           last = null;
           continue;
         }
-        const rail = graph.clearance(mx, mz, 4, e.id, my, land, 0.5) > 0.2, solid = !sunk && high < DECK + 2.4;
+        const rail = !joinsLane(graph, e, mx, mz, my, land(mx, mz)), solid = !sunk && high < DECK + 2.4;
         const [x0, z0, y0] = at(t0), [x1, z1, y1] = at(t1);
         const top = (x: number, z: number, y: number) => (covered ? y + CEILING : Math.max(y, land(x, z)));
         if (last && last.rail === rail && last.solid === solid && !sunk) Object.assign(last, { x1, z1, y1 });
-        else sides.push((last = { x0, z0, x1, z1, y0, y1, nx: -tz * k, nz: tx * k, rail, solid, ...(sunk ? { t0: top(x0, z0, y0), t1: top(x1, z1, y1) } : {}) }));
+        else sides.push((last = { x0, z0, x1, z1, y0, y1, nx: -tz * k, nz: tx * k, rail, solid, ...(sunk ? { t0: top(x0, z0, y0), t1: top(x1, z1, y1), s0: o.cum[i] + len * t0, s1: o.cum[i] + len * t1 } : {}) }));
       }
     }
     if (sunk) continue;
@@ -608,7 +624,20 @@ class Placer {
 
   private deckLamps(e: GraphEdge, lamps: Placement[]) {
     const { graph } = this.map;
-    if (e.rural || e.len < 12 || e.road.sunk) return;
+    if (e.rural || e.len < 12 || e.road.covered) return;
+    if (e.road.sunk) {
+      // Beside a cutting they stand on the ground above it, behind the wall.
+      const off = e.road.width / 2 + DECK_EDGE + 0.5, n = Math.max(1, Math.round(e.len / 26));
+      for (let i = 0; i < n; i++)
+        for (const s of e.road.width > 9 ? [1, -1] : [i % 2 ? 1 : -1]) {
+          graph.at(e, ((i + 0.5) * e.len) / n, this.at);
+          const [rx, rz] = [-this.at.dz * s, this.at.dx * s];
+          const x = this.at.x + rx * off, z = this.at.z + rz * off;
+          if (this.clearance(x, z, 6, e.id) < 0.4 || this.map.terrain.decks?.open(x, z) || this.world.distance(x, z, 0.3) < 0.25) continue;
+          lamps.push({ x, y: 0, z, yaw: Math.atan2(rz, -rx), sx: 1, sy: 1, post: this.post(x, z, POST_RULES.lamp) });
+        }
+      return;
+    }
     const off = e.road.width / 2 + 0.55;
     const n = Math.max(1, Math.round(e.len / 30));
     for (let i = 0; i < n; i++) {

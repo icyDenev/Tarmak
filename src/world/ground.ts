@@ -35,6 +35,8 @@ const FLAG_EDGE = 4;
 const FLAG_STEPS = 8;
 /** Open land, whose `vR.x` says how built-up it is. */
 const FLAG_WILD = 16;
+/** Under the roof of a tunnel: lit by its own lamps, and neither rain nor snow gets in. */
+const FLAG_ROOF = 32;
 /** What grows on the grass layer: 0 is a lawn, and from CROP on it is a field. */
 const WOOD = 1, SCRUB = 2, ORCHARD = 3, CROP = 4;
 
@@ -90,16 +92,21 @@ class GroundBuilder {
   /** `edge` is written as the half-width of plain areas: -1 marks the coarse ground of far tiles. */
   /** Cuttings, as four corners each: here the land and everything on it is left out. */
   private holes = new Map<string, number[][]>();
+  /** Cells with a road below the ground, where nothing may hang down. */
+  private hollow = new Set<string>();
 
   constructor(private grid: HeightGrid, private chunk = CHUNK, readonly edge = 0) {}
   private cell(v: number, o: number) {
     return Math.floor((v - o) / this.grid.step);
   }
-  hole(quad: number[]) {
+  hole(quad: number[], open = true) {
     const { x0, z0 } = this.grid;
     const xs = quad.filter((_, i) => !(i % 2)), zs = quad.filter((_, i) => i % 2);
     for (let i = this.cell(Math.min(...xs), x0); i <= this.cell(Math.max(...xs), x0); i++)
-      for (let j = this.cell(Math.min(...zs), z0); j <= this.cell(Math.max(...zs), z0); j++) this.holes.set(`${i},${j}`, [...(this.holes.get(`${i},${j}`) ?? []), quad]);
+      for (let j = this.cell(Math.min(...zs), z0); j <= this.cell(Math.max(...zs), z0); j++) {
+        this.hollow.add(`${i},${j}`);
+        if (open) this.holes.set(`${i},${j}`, [...(this.holes.get(`${i},${j}`) ?? []), quad]);
+      }
   }
   /** What the cuttings leave of a piece that lies within one cell of the grid. */
   private spare(s: Corner[]): Corner[][] {
@@ -179,8 +186,10 @@ class GroundBuilder {
     let prev: [Corner, Corner] | null = null;
     for (let i = 0; i < e.cum.length; i++) {
       const s = e.cum[i];
-      const l: Corner = [side[i * 4], side[i * 4 + 1], -w, s, s - startCut, e.len - s - endCut];
-      const r: Corner = [side[i * 4 + 2], side[i * 4 + 3], w, s, s - startCut, e.len - s - endCut];
+      // The lines on a carriageway keep their place while it narrows.
+      const across = own === w ? e.hw![i] : w;
+      const l: Corner = [side[i * 4], side[i * 4 + 1], -across, s, s - startCut, e.len - s - endCut];
+      const r: Corner = [side[i * 4 + 2], side[i * 4 + 3], across, s, s - startCut, e.len - s - endCut];
       if (prev) {
         this.tri(prev[0], l, r, g);
         this.tri(prev[0], r, prev[1], g);
@@ -201,15 +210,15 @@ class GroundBuilder {
     }
   }
   /** Upright quad, seen from both sides. */
-  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number) {
+  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number, flags = 0, ends = [[99, 0, -1, -1], [99, 0, -1, -1]]) {
     const out = this.bucket((x0 + x1) / 2, (z0 + z1) / 2);
     for (const s of [1, -1]) {
       const [nx, nz] = [-(z1 - z0) * s, (x1 - x0) * s];
-      const g = [layer + 8 * (DRY_RANK + 1), 0, 0, 0];
-      const r = [99, 0, -1, -1];
+      const g = [layer + 8 * (DRY_RANK + 1), 0, 0, flags];
+      const [r, q] = ends;
       const a = this.vert(x0, foot0, z0, nx, 0, nz, g, r);
-      this.vert(x1, foot1, z1, nx, 0, nz, g, r);
-      this.vert(x1, top1, z1, nx, 0, nz, g, r);
+      this.vert(x1, foot1, z1, nx, 0, nz, g, q);
+      this.vert(x1, top1, z1, nx, 0, nz, g, q);
       this.vert(x0, top0, z0, nx, 0, nz, g, r);
       if (s > 0) out.push(a, a + 1, a + 2, a, a + 2, a + 3);
       else out.push(a, a + 2, a + 1, a, a + 3, a + 2);
@@ -292,7 +301,9 @@ class GroundBuilder {
       }
     // Where the fine ground of one tile meets the coarse ground of the next, a curtain hides the gap.
     const curtain = (ax: number, az: number, bx: number, bz: number) => {
-      if (!sea?.((ax + bx) / 2, (az + bz) / 2)) this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 5, this.y(bx, bz) - 5, GROUND.grass);
+      const [x, z] = [(ax + bx) / 2, (az + bz) / 2];
+      if ([-0.1, 0.1].some((d) => this.hollow.has(`${this.cell(x + d, this.grid.x0)},${this.cell(z + d, this.grid.z0)}`))) return;
+      if (!sea?.(x, z)) this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 5, this.y(bx, bz) - 5, GROUND.grass);
     };
     for (let i = 0; i < n; i++) for (const z of [z0, z1]) curtain(x0 + i * step, z, x0 + (i + 1) * step, z);
     for (let j = 0; j < rows; j++) for (const x of [x0, x1]) curtain(x, z0 + j * step, x, z0 + (j + 1) * step);
@@ -316,10 +327,10 @@ class GroundBuilder {
   }
   /** A road above or below the ground: carriageway, kerbs, parapets or walls, its thickness and what carries it. */
   deck(e: Outline, top: number[], bottom: Bottom[], sides: DeckSide[], under: { sunk: boolean; covered: boolean; portals: Portal[] }, beside: { all: number[][]; above: number[][] }) {
-    const hw = Math.max(...e.hw), out = e.hw.map((w) => w + DECK_EDGE);
+    const out = e.hw.map((w) => w + DECK_EDGE);
     const [lane, rim] = [offsetSides(e.pts, e.hw, e.d0, e.d1), offsetSides(e.pts, out, e.d0, e.d1)];
     const plain = [[99, 0, -1, -1]];
-    const kerb = [GROUND.sidewalk + 8 * RANK.sidewalk, 0, 0, 0], concrete = [GROUND.concrete + 8 * RANK.path, 0, 0, 0];
+    const kerb = [GROUND.sidewalk + 8 * RANK.sidewalk, 0, 0, under.covered ? FLAG_ROOF : 0], ceiling = [GROUND.concrete + 8 * RANK.path, 0, 0, FLAG_ROOF], concrete = [GROUND.concrete + 8 * RANK.path, 0, 0, 0];
     const ys = e.ys!;
     for (let i = 0; i + 1 < ys.length; i++) {
       const [a, b, k, l] = [ys[i], ys[i + 1], i * 4, i * 4 + 4];
@@ -331,16 +342,17 @@ class GroundBuilder {
         const along = e.cum[end ? i + 1 : i];
         return [q[s + o], q[s + o + 1], across, along, along, e.len - along, end ? b : a];
       };
-      this.slab([at(lane, k, 0, -hw, false), at(lane, k, 2, hw, false), at(lane, l, 2, hw, true), at(lane, l, 0, -hw, true)], up, top, beside.above);
+      this.slab([at(lane, k, 0, -e.hw[i], false), at(lane, k, 2, e.hw[i], false), at(lane, l, 2, e.hw[i + 1], true), at(lane, l, 0, -e.hw[i + 1], true)], up, top, beside.above);
       this.slab([at(rim, k, 0, 99, false), at(lane, k, 0, 99, false), at(lane, l, 0, 99, true), at(rim, l, 0, 99, true)], up, kerb, beside.all);
       this.slab([at(lane, k, 2, 99, false), at(rim, k, 2, 99, false), at(rim, l, 2, 99, true), at(lane, l, 2, 99, true)], up, kerb, beside.all);
       if (!under.sunk) this.quad([lp(k, rim, a - DECK, 2), lp(k, rim, a - DECK, 0), lp(l, rim, b - DECK, 0), lp(l, rim, b - DECK, 2)], [0, -1, 0], concrete, plain);
-      else if (under.covered) this.quad([lp(k, rim, a + CEILING, 2), lp(k, rim, a + CEILING, 0), lp(l, rim, b + CEILING, 0), lp(l, rim, b + CEILING, 2)], [0, -1, 0], concrete, plain);
+      else if (under.covered) this.quad([lp(k, rim, a + CEILING, 2), lp(k, rim, a + CEILING, 0), lp(l, rim, b + CEILING, 0), lp(l, rim, b + CEILING, 2)], [0, -1, 0], ceiling, [
+        at(rim, k, 2, out[i], false), at(rim, k, 0, -out[i], false), at(rim, l, 0, -out[i + 1], true), at(rim, l, 2, out[i + 1], true)].map((c) => c.slice(2, 6)));
     }
     if (under.sunk) {
-      for (const { x0, z0, x1, z1, y0, y1, rail, t0, t1 } of sides) {
+      for (const { x0, z0, x1, z1, y0, y1, rail, t0, t1, s0, s1 } of sides) {
         if (!rail) continue;
-        this.wall(x0, z0, x1, z1, t0!, t1!, y0 - 0.2, y1 - 0.2, GROUND.concrete);
+        this.wall(x0, z0, x1, z1, t0!, t1!, y0 - 0.2, y1 - 0.2, GROUND.concrete, under.covered ? FLAG_ROOF : 0, [s0!, s1!].map((s) => [99, s, s, e.len - s]));
         if (!under.covered) this.parapet(x0, z0, x1, z1, t0!, t1!);
       }
       for (const p of under.portals) {
@@ -423,6 +435,9 @@ export interface DeckSide {
   /** Top of the wall beside a road that lies in a cutting. */
   t0?: number;
   t1?: number;
+  /** Metres along that road. */
+  s0?: number;
+  s1?: number;
 }
 /** The face over the mouth of a tunnel. */
 export interface Portal {
@@ -550,9 +565,9 @@ export function buildGround(map: CityMap, american: boolean, banks: Bank[], pavi
   if (tile) {
     // From afar a cutting looks like a road on the ground, and a tunnel like nothing.
     if (!far) graph.forNearby((map.box[0] + map.box[2]) / 2, (map.box[1] + map.box[3]) / 2, (map.box[2] - map.box[0]) * 0.75, (e) => {
-      if (!e.road.sunk || e.road.covered) return;
+      if (!e.road.sunk) return;
       const o = outlineOf(graph, e), q = offsetSides(o.pts, o.hw.map((w) => w + DECK_EDGE), o.d0, o.d1);
-      for (let i = 0; i + 7 < q.length; i += 4) b.hole([q[i], q[i + 1], q[i + 2], q[i + 3], q[i + 6], q[i + 7], q[i + 4], q[i + 5]]);
+      for (let i = 0; i + 7 < q.length; i += 4) b.hole([q[i], q[i + 1], q[i + 2], q[i + 3], q[i + 6], q[i + 7], q[i + 4], q[i + 5]], !e.road.covered);
     });
     b.land(map.box, tile.built, tile.sea);
     const { woods, scrub, orchards, fields, yards } = map.scenery!;
@@ -646,7 +661,7 @@ export function buildGround(map: CityMap, american: boolean, banks: Bank[], pavi
   for (const { edge, sides, piers, portals } of tile?.decks ?? []) {
     const r = edge.road;
     if (far && r.sunk) continue;
-    b.deck(outlineOf(graph, edge), [GROUND.asphalt + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, r.kind === 'm' || r.kind === 'p' ? FLAG_EDGE : 0], piers, sides, { sunk: !!r.sunk, covered: !!r.covered, portals }, far ? { all: [], above: [] } : lanesBeside(graph, edge));
+    b.deck(outlineOf(graph, edge), [GROUND.asphalt + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, (r.kind === 'm' || r.kind === 'p' ? FLAG_EDGE : 0) + (r.covered ? FLAG_ROOF : 0)], piers, sides, { sunk: !!r.sunk, covered: !!r.covered, portals }, far ? { all: [], above: [] } : lanesBeside(graph, edge));
   }
   if (!far) for (const pts of tile?.rails ?? [])
     for (let i = 0; i + 3 < pts.length; i += 2) {
@@ -839,7 +854,9 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         if (distant ? texture2D(uSea, (vCityPos.xz - uSeaAt.xy) * uSeaAt.zw).r > 0.5
           : max(abs(vCityPos.x), abs(vCityPos.z)) < uMapEdge && texture2D(uLampMap, vCityPos.xz / (2.0 * uMapHalf) + 0.5).b > 0.5) discard;
       }
-      if (vG.w > ${FLAG_WILD}.0 - 0.5) {
+      bool roofed = vG.w > ${FLAG_ROOF}.0 - 0.5;
+      float wetHere = roofed ? 0.0 : uWet, snowHere = roofed ? 0.0 : uSnow;
+      if (vG.w > ${FLAG_WILD}.0 - 0.5 && !roofed) {
         // Grass in the country gives way to paving where houses stand close together.
         vec2 wild = texture2D(uNoise, vCityPos.xz / 47.0).ga;
         layer = vR.x + (wild.x - 0.5) * 0.7 + (texture2D(uNoise, vCityPos.xz / 5.0).a - 0.5) * 0.25 > ${PAVED} ? ${GROUND.concrete}.0 : ${GROUND.grass}.0;
@@ -855,7 +872,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
       if (!gWater && up.y > 0.6 && uTraceAt.w > 0.0) {
         vec3 toEye = cameraPosition - vCityPos;
         float dist = length(toEye);
-        give = uSnow > 0.5 ? 0.07 : layer > 3.5 && layer < 4.5 ? 0.085 : layer > 2.5 && layer < 3.5 ? 0.03 : 0.0;
+        give = snowHere > 0.5 ? 0.07 : layer > 3.5 && layer < 4.5 ? 0.085 : layer > 2.5 && layer < 3.5 ? 0.03 : 0.0;
         if (give > 0.0 && uTraceFine.y > 0.5 && dist < 16.0) {
           // Follow the view ray down into the rut until it meets the ground.
           vec3 eye = toEye / dist;
@@ -931,23 +948,23 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         // Water collects in the low spots of the noise and along the kerb.
         float gutter = asphalt ? smoothstep(${PUDDLE.kerbWidth.toFixed(1)}, 0.0, vG.y - abs(vR.x)) * step(0.1, vG.y) * ${PUDDLE.kerb} : 0.0;
         float take = asphalt ? 1.0 : layer < 2.5 ? 0.75 : layer > 4.5 ? 0.6 : 0.0;
-        gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * uWet * take * smoothstep(${PUDDLE.steep}, ${PUDDLE.flat}, up.y);
+        gPuddle = smoothstep(${PUDDLE.lo}, ${PUDDLE.hi}, lowN.r * 0.75 + texture2D(uNoise, w2 / ${PUDDLE.fine}.0).g * 0.25 + gutter) * wetHere * take * smoothstep(${PUDDLE.steep}, ${PUDDLE.flat}, up.y);
         bool loose = layer > 2.5 && layer < 4.5;
-        gDamp = uWet * (loose ? 0.5 : 1.0);
-        if (!loose && uSnow < 0.5) {
+        gDamp = wetHere * (loose ? 0.5 : 1.0);
+        if (!loose && snowHere < 0.5) {
           // A tyre squeezes the film off the road, which stays duller until the water closes again.
           float squeezed = mark.b * (0.75 + 0.5 * g0.a);
           gDamp *= 1.0 - 0.62 * min(squeezed, 1.0);
           gPuddle *= 1.0 - 0.7 * mark.b;
           // On a dry road it leaves water behind instead, first in the pores between the stones.
           gDamp = max(gDamp, smoothstep(0.0, 0.5, mark.a * 1.35 - (1.0 - g0.a) * 0.45));
-          if (uWet < 0.5) gPuddle = max(gPuddle, smoothstep(0.5, 0.9, mark.a + (lowN.g - 0.5) * 0.5) * smoothstep(0.98, 0.999, up.y) * 0.85);
+          if (wetHere < 0.5) gPuddle = max(gPuddle, smoothstep(0.5, 0.9, mark.a + (lowN.g - 0.5) * 0.5) * smoothstep(0.98, 0.999, up.y) * 0.85);
         }
         // Dirt that fell off the tread.
-        float dirt = loose || uSnow > 0.5 ? 0.0 : smoothstep(0.1, 0.75, mark.g * 1.3 - g0.a * 0.45);
+        float dirt = loose || snowHere > 0.5 ? 0.0 : smoothstep(0.1, 0.75, mark.g * 1.3 - g0.a * 0.45);
         col = mix(col, vec3(0.30, 0.235, 0.16) * (0.8 + 0.4 * g0.a), dirt * 0.85);
         gPaint *= 1.0 - dirt;
-        if (uSnow > 0.5) {
+        if (snowHere > 0.5) {
           float left = 1.0, slush = 0.0;
           vec4 n = texture2D(uNoise, w2 / 2.3), f = texture2D(uNoise, w2 * 1.7);
           bool lanes = (asphalt || (layer > 1.5 && layer < 2.5)) && vG.y > 0.0;
@@ -966,7 +983,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
           snow = mix(snow, vec3(0.27, 0.265, 0.26) * (0.75 + 0.5 * f.a), slush * 0.8);
           // Walls of a rut shade its floor, and light seeps through them bluish.
           snow *= mix(vec3(1.0), vec3(0.62, 0.70, 0.82), mark.r * 0.5 * smoothstep(1.4, 0.3, length(gTilt)) * 0.5 + min(length(gTilt), 1.0) * 0.22);
-          gSnow = uSnow * cover;
+          gSnow = snowHere * cover;
           gDamp = max(gDamp, lanes || asphalt ? 0.85 : 0.4);
           gPuddle = max(gPuddle * 0.0, slush * (1.0 - cover) * smoothstep(0.55, 0.75, n.b) * 0.7);
           col *= mix(1.0, 0.5, gDamp);
@@ -986,7 +1003,7 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
             // Pressed sand shows its darker, moister inside; torn turf shows the soil.
             bool sand = layer > 3.5;
             float torn = sand ? mark.r : smoothstep(0.25, 0.75, mark.r * (0.7 + 0.7 * g0.a));
-            col = mix(col, sand ? col * vec3(0.70, 0.66, 0.60) : mix(vec3(0.17, 0.125, 0.08), vec3(0.09, 0.066, 0.044), uWet), torn * (sand ? 0.75 : 0.85));
+            col = mix(col, sand ? col * vec3(0.70, 0.66, 0.60) : mix(vec3(0.17, 0.125, 0.08), vec3(0.09, 0.066, 0.044), wetHere), torn * (sand ? 0.75 : 0.85));
             col *= 1.0 + 0.16 * mark.g * (1.0 - mark.r);
             // Ground hidden from most of the sky by the walls around it.
             col *= 1.0 - 0.28 * mark.r;
@@ -1019,6 +1036,17 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
       vec3 worldN = up.y < 0.4 ? up : normalize(up + vec3(bump.x * fadeN, 0.0, bump.y * fadeN) + gTilt);
       normal = normalize((viewMatrix * vec4(worldN, 0.0)).xyz);`,
     output: /* glsl */ `
+      if (roofed) {
+        // Daylight reaches in from the mouths; further in only the two rows of lamps under the ceiling count.
+        float depth = min(vR.z, vR.w), inside = smoothstep(-2.0, 22.0, depth);
+        float beat = 0.5 + 0.5 * cos((vR.y - 1.5) * 6.28319 / 7.0);
+        bool above = up.y < -0.5;
+        vec3 lit = vec3(1.0, 0.86, 0.66) * (above ? 0.34 : up.y > 0.5 ? 0.62 : 0.72) * (0.8 + 0.2 * beat);
+        vec3 own = diffuseColor.rgb * (lit + cityLight(vCityPos, up));
+        float daylight = exp(-max(depth, 0.0) / 7.0) * (above ? 0.5 : 0.9);
+        outgoingLight = outgoingLight * daylight + own * inside;
+        if (above) outgoingLight += vec3(1.0, 0.87, 0.68) * 3.2 * box(abs(vR.x), 2.6, 2.9) * box(fract(vR.y / 7.0), 0.04, 0.39);
+      }
       if (uReflectOn > 0.5 && (gWater || gDamp > 0.05)) {
         vec4 rp = uReflectMatrix * vec4(vCityPos, 1.0);
         vec2 ruv = rp.xy / rp.w + (worldN - up).xz * (gWater ? vec2(0.35, 0.5) : vec2(0.10, 0.16));

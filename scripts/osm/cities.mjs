@@ -16,5 +16,8 @@ export const CITIES = [
  * from Vinitsa to Zvezditsa, Galata and Borovets.
  */
 export const REGIONS = [
-  { id: 'varna', center: [43.2040, 27.9185], box: [-14848, -8704, 9728, 6656], levels: [3, 6], elevation: 'global' },
+  { id: 'varna', center: [43.2040, 27.9185], box: [-14848, -8704, 9728, 6656], levels: [3, 6], elevation: 'global',
+    // Squares that lie level, which the coarse heights show as slopes: middle, radius and how far it takes to blend in, in metres.
+    // The cathedral's.
+    pads: [{ x: -691, y: 139, r: 30, blend: 26 }] },
 ];

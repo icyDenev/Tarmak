@@ -9,6 +9,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { CITIES, REGIONS } from './osm/cities.mjs';
 import { downloadElevation, downloadRegion } from './osm/elevation.mjs';
+import { downloadFootprints } from './osm/footprints.mjs';
 import { degrees, regionQueries } from './osm/region.mjs';
 import { bakeRegion } from './osm/regionBake.mjs';
 import { bakeTerrain } from './osm/terrain.mjs';
@@ -95,6 +96,8 @@ for (const region of REGIONS.filter((c) => !only.length || only.includes(c.id)))
   }
   raw.elevation = await cached(`${region.id}-region-elevation`, { box: region.box, center: region.center, v: 1 }, () => downloadRegion(degrees(region, 2900)));
   console.log(`  elevation ${raw.elevation.ground.w} x ${raw.elevation.ground.h}`);
+  raw.footprints = await cached(`${region.id}-region-footprints`, { box: region.box, center: region.center, v: 1 }, () => downloadFootprints(degrees(region)));
+  console.log(`  footprints ${raw.footprints.length}`);
   const { file, log } = bakeRegion(region, raw);
   for (const l of log) console.log(`  ${l}`);
   await writeFile(`${OUT}${region.id}.region`, file);

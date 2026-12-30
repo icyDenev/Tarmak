@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CityId } from '../config';
 import type { Placement } from '../engine/instancing';
 import { makeRng } from '../util';
+import { CATHEDRAL, placeCathedral } from './cathedral';
 import type { CollisionWorld } from './collision';
 import { type Building, type CityMap, inBounds, pointInArea } from './osmLoader';
 import { box, cyl, part } from './propModels';
@@ -58,7 +59,9 @@ export function clearPlaces(map: Pick<CityMap, 'box' | 'buildings' | 'details' |
   if (inBounds(map.box, ALLEY[0], ALLEY[1]) && !map.details.paths.some((p) => p.pts === ALLEY)) map.details.paths.push({ pts: ALLEY, width: 17, steps: false });
   if (inBounds(map.box, STORE_SQUARE[0], STORE_SQUARE[1]) && !map.plazas.some((p) => p.rings[0] === STORE_SQUARE)) map.plazas.push({ rings: [STORE_SQUARE] });
   const walls = COLONNADES.map((c) => c[2]);
-  map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)));
+  // The cathedral has a model of its own; its many parts in the map data do not fit together.
+  const church = (b: Building) => Math.hypot(b.rings[0][0] - CATHEDRAL.x, b.rings[0][1] - CATHEDRAL.z) < CATHEDRAL.r;
+  map.buildings = map.buildings.filter((b) => !walls.some(([x, z]) => pointInArea(x, z, b)) && !church(b));
 }
 
 /** Along the beach stand low bars and restaurants, whatever height the map data guesses. Runs once the portraits are given out. */
@@ -91,11 +94,19 @@ export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' |
     if (tower) hotelCrown(tower, out);
     if (hall) festivalHall(hall, at(320, -45), out);
     if (store) storeFront(store, out);
+    if (here(CATHEDRAL.x, CATHEDRAL.z)) placeCathedral(groundAt, out.parts, world);
     if (here(337, 47)) flowerBed(out, world);
     if (here(-124.5, 67.5)) fisherman(out, world);
     beach(map, out);
   }
   return out;
+}
+
+/** Landmarks that are seen from far across the city. */
+export function farPlaces(id: CityId, map: Pick<CityMap, 'box'>): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [];
+  if (id === 'varna' && inBounds(map.box, CATHEDRAL.x, CATHEDRAL.z)) placeCathedral(groundAt, parts, null, true);
+  return parts;
 }
 
 const STONE = '#ddd8ca', PALE = '#ebe7dc', SHADOW = '#b9b3a4';

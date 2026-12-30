@@ -5,6 +5,7 @@ import { convertDetail } from './detail.mjs';
 import { clipLine, clipRing, projector, ringArea } from './geo.mjs';
 import { STEP, TILE } from './region.mjs';
 import { layStreets, shapeLand } from './streets.mjs';
+import { freshHouses } from './footprints.mjs';
 import { fillWater, Grid, sampler, smooth } from './terrain.mjs';
 
 /** Paint polygons (rings with holes) into a grid: fn(index of the grid point). Points are the grid's own corners. */
@@ -66,6 +67,14 @@ export function bakeRegion(region, raw) {
       for (let j = c(grid.north - Math.max(...ys)); j <= c(grid.north - Math.min(...ys)) + 1; j++)
         if (i >= 0 && j >= 0 && i < grid.n && j < grid.rows) grid.v[j * grid.n + i] = mid;
   }
+  for (const { x, y, r, blend } of region.pads ?? []) {
+    let sum = 0, n = 0;
+    grid.each((px, py, k) => Math.hypot(px - x, py - y) < r && ((sum += grid.v[k]), n++));
+    grid.each((px, py, k) => {
+      const t = Math.max(0, Math.min(1, (r + blend - Math.hypot(px - x, py - y)) / blend));
+      grid.v[k] += (sum / n - grid.v[k]) * t * t * (3 - 2 * t);
+    });
+  }
   const wet = Uint8Array.from(owner, (o) => (o ? 1 : 0));
   fillWater(grid, wet, 40);
   const roads = of('road').map((f) => ({ pts: local(f.geometry.coordinates), props: f.properties }));
@@ -88,6 +97,19 @@ export function bakeRegion(region, raw) {
   const rails = raw.roads.elements.filter((e) => e.type === 'way' && e.tags?.railway && !e.tags.tunnel).flatMap((e) => clipLine(e.geometry.map((p) => toLocal(p.lon, p.lat)), box));
   const lifted = liftRoads(roads, rails, ground, wetAt);
   log.push(`bridges: ${JSON.stringify(lifted.stats)}`);
+
+  // ---- houses that OpenStreetMap lacks ------------------------------------------------------------
+  if (raw.footprints?.length) {
+    const outlines = (t) => of(t).map((f) => local(f.geometry.coordinates[0]).slice(0, -1));
+    const fresh = freshHouses(raw.footprints, toLocal, outlines('building'), roads.map((r) => ({ pts: r.pts, width: r.props.w })), [...outlines('water'), ...outlines('plaza'), ...outlines('beach')]);
+    for (const { ring, h, at, area } of fresh) {
+      // Whole storeys: as measured, or else what is usual for the size.
+      const pick = Math.abs(Math.sin(at[0] * 12.9898 + at[1] * 78.233) * 43758.5453) % 1;
+      const levels = h > 2.5 ? Math.max(1, Math.min(16, Math.round((h - 1) / 3.3))) : area < 60 ? 1 : area < 260 ? 1 + Math.floor(pick * 2.6) : area < 900 ? 2 + Math.floor(pick * 3) : 1 + Math.floor(pick * 2);
+      geo.features.push({ type: 'Feature', properties: { t: 'building', h: +(levels * 3.3 + 1).toFixed(1) }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
+    }
+    log.push(`footprints: ${raw.footprints.length} seen from above, ${fresh.length} of them new, ${fresh.filter((f) => f.h > 2.5).length} with a height`);
+  }
 
   // ---- ground floors ---------------------------------------------------------------------------
   const groups = new Map();

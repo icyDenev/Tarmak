@@ -141,3 +141,26 @@ export function cutOut<C extends number[]>(poly: C[], quad: number[]): C[][] {
   }
   return out;
 }
+
+/**
+ * Whether the edge of a deck or cutting at this point lies on another carriageway at the same height, so that no
+ * wall may stand there. A road that merely goes on where this one ends does not count.
+ */
+export function joinsLane(graph: RoadGraph, e: GraphEdge, x: number, z: number, y: number, land: number): boolean {
+  let joins = false;
+  graph.forNearby(x, z, 14, (f) => {
+    if (f === e || joins || (!f.ys && Math.abs(land - y) > 0.5)) return;
+    const { pts, hw, ys } = outlineOf(graph, f);
+    for (let i = 0; i + 1 < hw.length; i++) {
+      const [ax, az] = [pts[i * 2], pts[i * 2 + 1]], dx = pts[i * 2 + 2] - ax, dz = pts[i * 2 + 3] - az;
+      const l2 = dx * dx + dz * dz || 1, raw = ((x - ax) * dx + (z - az) * dz) / l2;
+      if ((raw < 0 && !i) || (raw > 1 && i + 2 === hw.length)) continue;
+      const t = Math.max(0, Math.min(1, raw));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) > hw[i] + (hw[i + 1] - hw[i]) * t + 0.2) continue;
+      if (ys && Math.abs(ys[i] + (ys[i + 1] - ys[i]) * t - y) > 2.2) continue;
+      joins = true;
+      return;
+    }
+  });
+  return joins;
+}
