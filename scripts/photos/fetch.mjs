@@ -42,15 +42,27 @@ async function save() {
   await writeFile(`${out}/credits.json`, JSON.stringify(credits, null, 1));
   execSync('bash scripts/photos/commit.sh', { stdio: 'inherit' });
 }
-const credits = [], taken = new Set(), PER_PLACE = 17;
+const credits = JSON.parse(await readFile(`${out}/credits.json`, 'utf8')), taken = new Set(credits.map((c) => c.title)), PER_PLACE = 14;
+const MISSED = ['theatre', 'rotunda', 'mosque', 'baths', 'synod', 'statue', 'gallery'];
 let done = 0;
-for (const [name, [x, z, ...words]] of Object.entries(PLACES)) {
+for (const [name, [x, z, ...words]] of Object.entries(PLACES).filter(([k]) => MISSED.includes(k))) {
   const [lat, lon] = place(x, z), usable = new Map();
   const asks = words.map((q) => `generator=search&gsrnamespace=6&gsrlimit=40&gsrsearch=${encodeURIComponent(q)}`);
   asks.push(`generator=geosearch&ggscoord=${lat.toFixed(6)}|${lon.toFixed(6)}&ggsradius=160&ggslimit=50&ggsnamespace=6`);
   for (const [n, ask] of asks.entries()) {
-    const e = await query(`${ask}&${PROPS}`);
-    for (const p of e.query?.pages ?? []) {
+    const pages = new Map();
+    let more = '';
+    for (let round = 0; round < 4; round++) {
+      const e = await query(`${ask}&${PROPS}${more}`);
+      if (e.error || e.warnings) console.log(name, n, JSON.stringify(e.error ?? e.warnings).slice(0, 300));
+      for (const p of e.query?.pages ?? []) pages.set(p.title, { ...pages.get(p.title), ...p });
+      if (!e.continue) break;
+      more = Object.entries(e.continue).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('');
+      if (e.continue.gsroffset && !e.continue.iistart && !e.continue.cocontinue) break;
+      await sleep(3000);
+    }
+    console.log(name, n, 'found', pages.size, 'with details', [...pages.values()].filter((p) => p.imageinfo).length);
+    for (const p of pages.values()) {
       const v = p.imageinfo?.[0], txt = (k) => (v?.extmetadata?.[k]?.value ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
       const licence = txt('LicenseShortName'), c = p.coordinates?.[0];
       if (!v || taken.has(p.title) || !/\.jpe?g$/i.test(p.title) || v.width < 700 || !/^(cc0|cc by|public domain|pd)/i.test(licence) || /\b(nc|nd)\b/i.test(licence)) continue;
@@ -76,7 +88,7 @@ for (const [name, [x, z, ...words]] of Object.entries(PLACES)) {
     await sleep(1200);
   }
   console.log(name, usable.size, n);
-  if (++done % 4 === 0) await save();
+  if (++done % 3 === 0) await save();
 }
 await save();
 console.log('saved', credits.length);
