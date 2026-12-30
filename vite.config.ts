@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig({
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
   worker: { format: 'es' },
-  assetsInclude: ['**/*.geojson', '**/*.region', '**/*.glb'],
+  assetsInclude: ['**/*.geojson', '**/*.region', '**/*.glb', '**/*.light.bin'],
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -31,7 +31,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json,geojson,region,woff2,glb,mp3,wasm}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,json,geojson,region,woff2,glb,mp3,wasm,bin}'],
         // Only for browsers without WebAssembly, which cannot run the game anyway.
         globIgnores: ['**/draco_decoder-*.js'],
         navigateFallback: 'index.html',

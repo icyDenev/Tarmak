@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityConfig, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
 import { CameraRig } from './engine/cameraRig';
 import { View } from './engine/cull';
+import { type BounceLight, disposeBounce, loadBounce, useBounce } from './engine/bounce';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
 import { warmUp } from './engine/warm';
 import { makeRain, Particles, TyreMarks } from './engine/effects';
@@ -84,6 +85,7 @@ export class Game {
   private weather: WeatherId = 'clear';
   readonly weathering = new Weathering();
   private env: EnvironmentMaker;
+  private bounce: BounceLight | null = null;
   private hero: Hero = { meshes: [], at: new THREE.Vector3(), radius: 0, scattered: false };
   private shadow: SunShadow;
   private q: QualityConfig;
@@ -137,7 +139,8 @@ export class Game {
     await g.city.load(start.x, start.z, (f) => progress(0.35 + 0.35 * f, 'Raising the houses'));
     progress(0.7, 'Parking the traffic');
     await nextFrame();
-    const [model, street] = await Promise.all([getCarModel(car), getStreetModels()]);
+    const [model, street, bounce] = await Promise.all([getCarModel(car), getStreetModels(), loadBounce(cityConfig.id)]);
+    g.bounce = bounce;
     g.session = new Session(g.city, cityConfig, car, model, mode, q);
     g.fleet = new Fleet(street);
     g.playerCar = new PlayerCar(car, model, color);
@@ -208,6 +211,7 @@ export class Game {
     this.time = id;
     const t = withWeather(TIMES[id], this.weather);
     applyTime(t, cityById(this.cityConfig.id));
+    useBounce(this.bounce, id);
     this.scene.environment = this.env.make(t.night, cityUniforms.uLampColor.value);
     this.scene.environmentIntensity = t.ambient;
     this.sun.color.copy(t.sun);
@@ -646,6 +650,8 @@ export class Game {
   dispose() {
     this.city.dispose();
     this.env.dispose();
+    useBounce(null);
+    if (this.bounce) disposeBounce(this.bounce);
     this.fleet.dispose();
     this.playerCar.dispose();
     this.rays.dispose();

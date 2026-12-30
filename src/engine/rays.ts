@@ -281,8 +281,7 @@ export function setRaySteps(m: THREE.Material, steps: number) {
 }
 
 /** The chunk that looks up the surroundings, with the city in place of the picture of the sky. */
-export const rayLights = () => {
-  const chunk = THREE.ShaderChunk.lights_fragment_maps;
+export const rayLights = (chunk: string) => {
   const base = 'radiance += iblRadiance;', coat = 'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );';
   const ibl = 'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );';
   if (![base, coat, ibl].every((s) => chunk.includes(s))) throw new Error('This version of three.js looks up reflections in another way.');

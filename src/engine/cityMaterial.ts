@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BOUNCE_GLSL, bounceUniforms } from './bounce';
 import { GROUND_GLSL, terrainUniforms } from '../world/terrain';
 import { shadowUniforms, SUN_SHADOW_GLSL } from './sunShadow';
 
@@ -39,6 +40,7 @@ export const cityUniforms = {
   /** Fine grain of surfaces; see world/micro.ts. */
   uMicro: { value: null as THREE.DataArrayTexture | null },
   ...terrainUniforms,
+  ...bounceUniforms,
   ...shadowUniforms,
 };
 
@@ -107,6 +109,7 @@ uniform vec4 uPolice[${POLICE_LIGHTS}];
 uniform vec3 uPoliceColor[${POLICE_LIGHTS}];
 uniform vec4 uSpot;
 ${HAZE_GLSL}
+${BOUNCE_GLSL}
 /** Grain of a surface, at \`p\` metres along it: slope in xy (0 where flat), height in z and tone in w, both 0..1. */
 vec4 micro(vec2 p, float layer, float size) {
   vec4 m = texture(uMicro, vec3(p / size, layer));
@@ -181,6 +184,26 @@ vec3 cityLight(vec3 p, vec3 n, vec3 nCoat, vec2 rough) {
   return sum;
 }
 `;
+
+/** Light from all around comes from the probes where there are any, and from the blurred sky elsewhere. */
+const AROUND = THREE.ShaderChunk.lights_fragment_maps
+  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', `
+    float probed = bounceShare(vCityPos);
+    if (probed < 1.0) iblIrradiance += getIBLIrradiance(geometryNormal) * (1.0 - probed);
+    if (probed > 0.0) {
+      vec3 n = inverseTransformDirection(geometryNormal, viewMatrix);
+      readBounce(vCityPos, n, vCityAGL);
+      iblIrradiance += (PI * mix(uSkySide, uSkyUp, n.y * 0.5 + 0.5) * envMapIntensity * skySeen(n) + bounced(n)) * probed;
+    }`)
+  // A narrow street mirrors its own walls where an open one mirrors the sky. Car paint keeps the full picture.
+  .replace('radiance += iblRadiance;', `
+    #ifndef USE_CLEARCOAT
+    if (probed > 0.0) {
+      vec3 to = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+      iblRadiance = mix(iblRadiance, iblRadiance * clamp(0.15 + skySeen(to), 0.0, 1.0) + bounced(to) * RECIPROCAL_PI, probed);
+    }
+    #endif
+    radiance += iblRadiance;`);
 
 const OCCLUSION = /* glsl */ `
   float bakedAo = AO;
@@ -259,8 +282,8 @@ export interface PatchOptions {
   /** Runs on `outgoingLight` before haze. */
   output?: string;
   beginNormal?: string;
-  /** Replaces the step that looks up what the surface mirrors. */
-  surroundings?: string;
+  /** Changes the step that looks up the light and the mirror image of the surroundings. */
+  surroundings?: (chunk: string) => string;
   uniforms?: Record<string, THREE.IUniform>;
   key: string;
 }
@@ -283,7 +306,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.metalness ?? ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}\n${SNOW(o.snow ?? SNOW_LIES)}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
-      .replace('#include <lights_fragment_maps>', o.surroundings ?? '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_maps>', o.surroundings ? o.surroundings(AROUND) : AROUND)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${o.sunlit ? `reflectedLight.directDiffuse *= ${o.sunlit}; reflectedLight.directSpecular *= ${o.sunlit};` : ''}
         {

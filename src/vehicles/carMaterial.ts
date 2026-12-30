@@ -176,7 +176,7 @@ export function makeCarMaterial(u: CarUniforms, skin?: THREE.DataArrayTexture): 
   const own = !!skin;
   return cityMaterial(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 }), {
     key: own ? 'car-own' : 'car-solid',
-    surroundings: rayLights(),
+    surroundings: rayLights,
     uniforms: { ...carRayUniforms, ...u, uFlakes: { value: flakes }, ...(own && { uSkin: { value: skin } }) },
     vertexPars: `${VERT_PARS} ${own ? OWN_VERT : ''} varying vec3 vObj, vCarN; varying float vAo; varying float vWear; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
@@ -314,7 +314,7 @@ const LENS_LIGHT = /* glsl */ `
 export function makeGlassMaterial(u: CarUniforms, own = false): THREE.MeshPhysicalMaterial {
   return cityMaterial(new THREE.MeshPhysicalMaterial({ color: '#04070a', roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, envMapIntensity: 1.5 }), {
     key: own ? 'car-own-glass' : 'car-glass',
-    surroundings: rayLights(),
+    surroundings: rayLights,
     uniforms: { ...carRayUniforms, ...u },
     vertexPars: `${VERT_PARS} varying vec3 vObj, vCarN; varying float vAo; flat varying ivec2 vSurf;`,
     beginNormal: BEND_NORMAL,
