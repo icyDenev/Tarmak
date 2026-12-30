@@ -253,7 +253,7 @@ export function convert(city, district, water) {
     if (city.box ? under && lengthOf(line(w.geometry)) > 160 : under || num(tags.layer) < 0) continue;
     const bridge = !!city.box && !under && tags.bridge && tags.bridge !== 'no';
     // 1 runs under something, 2 is the open cutting that leads there.
-    const sunk = !city.box || bridge ? 0 : under ? 1 : num(tags.layer) < 0 ? 2 : 0;
+    const sunk = !city.box || bridge || def.k === 'w' ? 0 : under ? 1 : num(tags.layer) < 0 ? 2 : 0;
     if (cls === 'motorway' && num(tags.layer) > 0 && !city.box) continue; // elevated expressways do not fit a flat district
     if (['private', 'no'].includes(tags.access) && cls !== 'pedestrian') continue;
     const link = tags.highway.endsWith('_link');

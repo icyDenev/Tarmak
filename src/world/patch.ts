@@ -9,9 +9,10 @@ import { type CanopyArrays, buildCanopy } from './canopy';
 import { CollisionWorld, type PostKind, type PostRule, type Solids } from './collision';
 import { ON_PAVEMENT } from './facade/furniture';
 import { applyPortraits, PORTRAITS } from './facade/portraits';
-import { type Bank, type Bottom, buildGround, DECK, type DeckSide, type GroundArrays, offsetSides, PARAPET } from './ground';
+import { type Bank, type Bottom, buildGround, DECK, type DeckShape, type DeckSide, type GroundArrays, PARAPET, type Portal } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
-import { deckHalf } from './decks';
+import { CEILING, DECK_EDGE } from './decks';
+import { offsetSides, outlineOf } from './outline';
 import { type Area, type CityMap, inBounds, pointInArea, type Shop } from './osmLoader';
 import { separateOverlaps } from './overlaps';
 import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars } from './places';
@@ -135,6 +136,9 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     // Lamps, signals and trees got their post when they were placed; the small things get one now.
     if (SOLID[kind]) for (const it of items) it.post = p.post(it.x, it.z, POST_RULES[SOLID[kind]]);
   }
+  // Shops do not put their things out over a cutting.
+  const { decks: floors } = map.terrain;
+  if (floors) for (const [kind, items] of Object.entries(props)) if (items.some((it) => floors.open(it.x, it.z))) props[kind] = items.filter((it) => !floors.open(it.x, it.z));
   props.aircon = tanks.length ? roofs.filter((_, i) => i % 3 !== 0) : roofs;
   props.tank = tanks;
   for (const [kind, items] of Object.entries(b.fixtures)) if (!ON_PAVEMENT.has(kind)) props[kind] = items;
@@ -164,29 +168,42 @@ function packParts(parts: THREE.BufferGeometry[]): PackedGeometry | null {
 }
 
 /** What a bridge stands on, and which of its edges have a wall. */
-export function deckShape(map: CityMap, e: GraphEdge): { edge: GraphEdge; sides: DeckSide[]; piers: Bottom[] } {
+export function deckShape(map: CityMap, e: GraphEdge): DeckShape {
   const { graph, terrain } = map;
-  const ys = e.ys!;
-  const out = deckHalf(e.road.width);
-  const side = offsetSides(e.pts, out);
-  const sides: DeckSide[] = [], piers: Bottom[] = [];
+  const o = outlineOf(graph, e), ys = o.ys!;
+  const { sunk, covered } = e.road;
+  const side = offsetSides(o.pts, o.hw.map((w) => w + DECK_EDGE), o.d0, o.d1);
+  const sides: DeckSide[] = [], piers: Bottom[] = [], portals: Portal[] = [];
   const land = (x: number, z: number) => terrain.grid.at(x, z);
   let since = 18;
   for (let i = 0; i + 1 < ys.length; i++) {
-    const len = e.cum[i + 1] - e.cum[i] || 1;
-    const [tx, tz] = [(e.pts[i * 2 + 2] - e.pts[i * 2]) / len, (e.pts[i * 2 + 3] - e.pts[i * 2 + 1]) / len];
+    const len = o.cum[i + 1] - o.cum[i] || 1;
+    const [tx, tz] = [(o.pts[i * 2 + 2] - o.pts[i * 2]) / len, (o.pts[i * 2 + 3] - o.pts[i * 2 + 1]) / len];
+    const n = Math.max(1, Math.round(len / 2));
     for (const s of [0, 2]) {
-      const [x0, z0, x1, z1] = [side[i * 4 + s], side[i * 4 + s + 1], side[i * 4 + 4 + s], side[i * 4 + 5 + s]];
-      const [mx, mz, my] = [(x0 + x1) / 2, (z0 + z1) / 2, (ys[i] + ys[i + 1]) / 2];
-      const high = my - land(mx, mz);
-      if (high < 0.35) continue;
+      const [ax, az, bx, bz] = [side[i * 4 + s], side[i * 4 + s + 1], side[i * 4 + 4 + s], side[i * 4 + 5 + s]];
       const k = s ? 1 : -1;
-      // Open where another carriageway joins at the same height.
-      const rail = graph.clearance(mx, mz, 4, e.id, my, land) > 0.2;
-      sides.push({ x0, z0, x1, z1, y0: ys[i], y1: ys[i + 1], nx: -tz * k, nz: tx * k, rail, solid: high < DECK + 2.4 });
+      // Short pieces, so that a wall ends just where another carriageway joins; like ones are put together again.
+      let last: DeckSide | null = null;
+      for (let c = 0; c < n; c++) {
+        const [t0, t1] = [c / n, (c + 1) / n], mid = (t0 + t1) / 2;
+        const at = (t: number) => [ax + (bx - ax) * t, az + (bz - az) * t, ys[i] + (ys[i + 1] - ys[i]) * t];
+        const [mx, mz, my] = at(mid);
+        const high = my - land(mx, mz);
+        if (sunk ? high > -0.05 : high < 0.35) {
+          last = null;
+          continue;
+        }
+        const rail = graph.clearance(mx, mz, 4, e.id, my, land, 0.5) > 0.2, solid = !sunk && high < DECK + 2.4;
+        const [x0, z0, y0] = at(t0), [x1, z1, y1] = at(t1);
+        const top = (x: number, z: number, y: number) => (covered ? y + CEILING : Math.max(y, land(x, z)));
+        if (last && last.rail === rail && last.solid === solid && !sunk) Object.assign(last, { x1, z1, y1 });
+        else sides.push((last = { x0, z0, x1, z1, y0, y1, nx: -tz * k, nz: tx * k, rail, solid, ...(sunk ? { t0: top(x0, z0, y0), t1: top(x1, z1, y1) } : {}) }));
+      }
     }
+    if (sunk) continue;
     since += len;
-    const [x, z] = [e.pts[i * 2 + 2], e.pts[i * 2 + 3]];
+    const [x, z] = [o.pts[i * 2 + 2], o.pts[i * 2 + 3]];
     const top = ys[i + 1] - DECK, high = top - land(x, z);
     // Piers keep clear of the roads below; tall bridges have fewer.
     if (since < (high > 20 ? 46 : 26) || high < 2.4 || i + 2 >= ys.length || graph.clearance(x, z, 8, e.id, land(x, z), land) < 1.6) continue;
@@ -196,7 +213,12 @@ export function deckShape(map: CityMap, e: GraphEdge): { edge: GraphEdge; sides:
     if (e.road.width > 9) for (const s of [-1, 1]) piers.push({ x: x - tz * s * hw, z: z + tx * s * hw, yaw, hl: high > 20 ? 1.1 : 0.6, hw: high > 20 ? 1.1 : 0.6, top, foot });
     else piers.push({ x, z, yaw, hl: high > 20 ? 1.1 : 0.55, hw: Math.max(0.8, e.road.width * 0.18), top, foot });
   }
-  return { edge: e, sides, piers };
+  if (covered) for (const [node, i] of [[e.a, 0], [e.b, ys.length - 1]]) {
+    if (!graph.nodes[node].edges.some((id) => graph.edges[id].road.sunk && !graph.edges[id].road.covered)) continue;
+    const [x0, z0, x1, z1] = side.slice(i * 4, i * 4 + 4);
+    portals.push({ x0, z0, x1, z1, top: Math.max(land(x0, z0), land(x1, z1), ys[i] + CEILING + 0.3), foot: ys[i] + CEILING });
+  }
+  return { edge: e, sides, piers, portals };
 }
 
 const STEP = 3;
@@ -297,7 +319,22 @@ class Placer {
   decks() {
     const { map, world } = this;
     const shapes = map.edges.filter((e) => e.ys).map((e) => deckShape(map, e));
-    for (const { sides, piers } of shapes) {
+    for (const { edge: { road }, sides, piers, portals } of shapes) {
+      if (road.sunk) {
+        for (const s of sides) {
+          if (!s.rail) continue;
+          world.lo = Math.min(s.y0, s.y1) - 1;
+          world.hi = road.covered ? Math.min(s.t0!, s.t1!) : Math.max(s.t0!, s.t1!) + PARAPET;
+          world.addSegment(s.x0, s.z0, s.x1, s.z1);
+        }
+        // Nobody falls from the square into the cutting.
+        for (const p of portals) {
+          world.lo = p.foot;
+          world.hi = p.top + PARAPET;
+          world.addSegment(p.x0, p.z0, p.x1, p.z1);
+        }
+        continue;
+      }
       for (const s of sides) {
         world.lo = s.solid ? -Infinity : Math.min(s.y0, s.y1) - DECK;
         world.hi = s.rail ? Math.max(s.y0, s.y1) + PARAPET : Math.min(s.y0, s.y1) - 1;
@@ -571,7 +608,7 @@ class Placer {
 
   private deckLamps(e: GraphEdge, lamps: Placement[]) {
     const { graph } = this.map;
-    if (e.rural || e.len < 12) return;
+    if (e.rural || e.len < 12 || e.road.sunk) return;
     const off = e.road.width / 2 + 0.55;
     const n = Math.max(1, Math.round(e.len / 30));
     for (let i = 0; i < n; i++) {

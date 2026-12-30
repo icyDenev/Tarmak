@@ -7,7 +7,7 @@ const SHIPS = 46;
 /** Steepest ramps, by class of road. */
 const GRADE = { m: 0.045, p: 0.06, s: 0.065, t: 0.075, r: 0.09, w: 0.09 };
 /** From the ground down to a road in a tunnel, with the roof, and the steepest ramp down. */
-const DEPTH = 5.7, DIVE = 0.08;
+const DEPTH = 6.2, ROOM = 5.3, DIVE = 0.08;
 const SPACING = 8;
 const key = ([x, y]) => `${Math.round(x * 10)},${Math.round(y * 10)}`;
 
@@ -60,7 +60,7 @@ export function liftRoads(roads, rails, ground, wet) {
       a.links.push([ids[i], len, grade]);
       b.links.push([ids[i - 1], len, grade]);
       if (r.props.br) a.bridge = b.bridge = true;
-      if (r.props.tu === 1) [a, b].forEach((q) => (q.low = q.g - DEPTH));
+      if (r.props.tu === 1) [a, b].forEach((q) => (q.low = q.roof = q.g - DEPTH));
     }
     return ids;
   });
@@ -143,6 +143,33 @@ export function liftRoads(roads, rails, ground, wet) {
     spread();
   }
 
+  // A street that overlaps a low ramp beside it rises with it, or there would be a step in the middle of the lane.
+  for (let round = 0; round < 3; round++) {
+    const ramps = new Cells(40);
+    roads.forEach((r, ri) => {
+      const ids = chains[ri];
+      for (let k = 1; k < ids.length; k++) {
+        const [A, B] = [nodes[ids[k - 1]], nodes[ids[k]]];
+        if (Math.max(A.need - A.g, B.need - B.g) < 0.3) continue;
+        ramps.add((A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2, { ri, A, B, hw: r.props.w / 2 });
+      }
+    });
+    roads.forEach((r, ri) => {
+      for (const id of chains[ri]) {
+        const n = nodes[id];
+        for (const { ri: other, A, B, hw } of ramps.near(...n.p)) {
+          if (other === ri || A === n || B === n) continue;
+          const [dx, dy] = [B.p[0] - A.p[0], B.p[1] - A.p[1]];
+          const t = Math.max(0, Math.min(1, ((n.p[0] - A.p[0]) * dx + (n.p[1] - A.p[1]) * dy) / (dx * dx + dy * dy || 1)));
+          if (Math.hypot(n.p[0] - A.p[0] - dx * t, n.p[1] - A.p[1] - dy * t) > hw + 1.5) continue;
+          const a = Math.max(A.need, A.g), level = a + (Math.max(B.need, B.g) - a) * t;
+          if (level - n.g < 2.2 && level > n.need) n.need = level;
+        }
+      }
+    });
+    spread();
+  }
+
   // ---- decks: bridges that really leave the ground, and the raised approaches
   const h = nodes.map((n) => Math.max(n.g, n.need));
   // A bridge over a dip runs straight from bank to bank.
@@ -192,7 +219,7 @@ export function liftRoads(roads, rails, ground, wet) {
         const [dx, dy] = [s.b[0] - s.a[0], s.b[1] - s.a[1]], l2 = dx * dx + dy * dy || 1;
         const t = Math.max(0, Math.min(1, ((p[0] - s.a[0]) * dx + (p[1] - s.a[1]) * dy) / l2));
         const d = Math.hypot(p[0] - s.a[0] - dx * t, p[1] - s.a[1] - dy * t) - s.hw;
-        if (d < best) [best, beside[id]] = [d, [s.i, s.j, t]];
+        if (d < best) [best, beside[id]] = [d, [s.i, s.j, t, 1 - Math.max(0, d) / (r.props.w / 2 + 2.5)]];
       }
     }
   });
@@ -203,17 +230,31 @@ export function liftRoads(roads, rails, ground, wet) {
       if (!(up[i] || down[i]) || nodes[i].links.length < 2) continue;
       let s = was[i] * 2, w = 2;
       const o = beside[i], there = o && was[o[0]] + (was[o[1]] - was[o[0]]) * o[2];
-      if (o && Math.abs(there - was[i]) < 2.8) {
-        s += there * 6;
-        w += 6;
+      if (o) {
+        const pull = 6 * o[3] * Math.max(0, 1 - Math.abs(there - was[i]) / 3);
+        s += there * pull;
+        w += pull;
       }
-      for (const [j] of nodes[i].links) {
-        s += was[j];
-        w++;
+      for (const [j, len] of nodes[i].links) {
+        const near = SPACING / Math.max(0.5, len);
+        s += was[j] * near;
+        w += near;
       }
-      h[i] = down[i] ? Math.min(nodes[i].g, s / w) : Math.max(nodes[i].g, s / w);
+      h[i] = down[i] ? Math.min(nodes[i].low === nodes[i].roof ? nodes[i].g - ROOM : nodes[i].g, s / w) : Math.max(nodes[i].g, s / w);
     }
   }
+  // No step is steeper than a ramp may be.
+  for (let pass = 0; pass < 80; pass++)
+    for (let i = 0; i < nodes.length; i++) {
+      if (!up[i] && !down[i]) continue;
+      for (const [j, len] of nodes[i].links) {
+        const over = Math.abs(h[i] - h[j]) - Math.max(0.02, len * 0.1);
+        if (over <= 0) continue;
+        const free = up[j] || down[j], by = Math.sign(h[i] - h[j]) * over * (free ? 0.5 : 1);
+        h[i] -= by;
+        if (free) h[j] += by;
+      }
+    }
   const out = [];
   let decks = 0, highest = 0;
   roads.forEach((r, ri) => {

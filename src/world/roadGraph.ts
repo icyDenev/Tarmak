@@ -16,6 +16,9 @@ export interface Road {
   localName: string;
   /** Height of the deck at every point, where the road runs above the ground. */
   ys?: number[];
+  /** Runs below the ground instead, in a cutting or, if `covered`, a tunnel. */
+  sunk?: boolean;
+  covered?: boolean;
 }
 
 export interface GraphNode {
@@ -312,7 +315,7 @@ export class RoadGraph {
 
   /** Whether a road is on the floor of something at height `h`, `land` being the height of the ground there. */
   sameFloor(e: GraphEdge, h: number, land: number) {
-    if (!e.ys) return h - land < 3;
+    if (!e.ys) return Math.abs(h - land) < 3;
     return Math.min(...e.ys) - 4 < h && Math.max(...e.ys) + 4 > h;
   }
 
@@ -330,9 +333,10 @@ export class RoadGraph {
 
   /**
    * Smallest distance from a point to the edge of any carriageway (negative when on a road). With `level`, roads
-   * that pass well above or below that height do not count; `land` gives the height of those on the ground.
+   * that pass well above or below that height do not count; `land` gives the height of those on the ground, which
+   * count if they lie within `onLand` of it.
    */
-  clearance(x: number, z: number, r: number, skip = -1, level?: number, land?: (x: number, z: number) => number) {
+  clearance(x: number, z: number, r: number, skip = -1, level?: number, land?: (x: number, z: number) => number, onLand = 2.2) {
     let best = Infinity;
     this.forNearby(x, z, r + 20, (e) => {
       if (e.id === skip) return;
@@ -344,7 +348,7 @@ export class RoadGraph {
         const t = clamp(((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1), 0, 1);
         const d = Math.hypot(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2;
         if (d >= best) continue;
-        if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > 2.2) continue;
+        if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > (e.ys ? 2.2 : onLand)) continue;
         best = d;
       }
     });

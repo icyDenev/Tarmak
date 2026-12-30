@@ -289,10 +289,11 @@ export async function openRegion(bytes: Uint8Array<ArrayBuffer>, url: string): P
   const [heights, built, shared] = await Promise.all([part('heights'), part('built'), part('shared').then((b) => JSON.parse(new TextDecoder().decode(b)) as Shared)]);
   const roads = shared.roads.map(([p, [pts]]): Road => ({
     pts: unpack(pts, 100), kind: p.k as RoadKind, width: p.w as number, lanes: p.l as number, oneway: !!p.o, parking: !!p.p, cobble: !!p.c,
-    name: (p.n as string) ?? '', localName: (p.nl as string) ?? '', ys: (p.ys as number[] | undefined)?.map((y) => y / 100),
+    name: (p.n as string) ?? '', localName: (p.nl as string) ?? '', ys: (p.ys as number[] | undefined)?.map((y) => y / 100), covered: !!p.tu,
   }));
   roads.push(...turnRounds(roads, head.box));
   const terrain = parseHeights(heights, head);
+  for (const r of roads) r.sunk = !!r.ys && r.ys.reduce((s, y, i) => s + y - terrain.grid.at(r.pts[i * 2], r.pts[i * 2 + 1]), 0) < 0;
   terrain.decks = new Decks(roads);
   return new Region(url, head, body, shared, built, terrain, roads);
 }
