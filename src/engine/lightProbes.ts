@@ -35,8 +35,8 @@ const BRIGHT = [0, 4, 5, 6, 10, 11, 12, 16];
 const ownerOf = (k: number) => (k < 4 ? [0] : k < 10 ? [4, 5, 6] : k < 16 ? [10, 11, 12] : [16]);
 const scaleOf = (k: number) => (k < 4 ? 0 : k < 16 ? 1 : 2);
 
-/** Pack what the ray tracer found. Roots keep the steps small where it is dark. */
-export function packProbes(p: Omit<ProbeFile, 'values' | 'scale' | 'count'>, light: Float32Array): Uint8Array {
+/** What a stored brightness of 1 stands for, for these probes. */
+export function scalesOf(light: Float32Array): number[] {
   const count = light.length / PROBE_VALUES;
   const scale = [1e-4, 1e-4, 1e-4];
   for (const k of BRIGHT) {
@@ -44,6 +44,12 @@ export function packProbes(p: Omit<ProbeFile, 'values' | 'scale' | 'count'>, lig
     const all = new Float32Array(count).map((_, i) => light[i * PROBE_VALUES + k]).sort();
     scale[scaleOf(k)] = Math.max(scale[scaleOf(k)], all[Math.ceil((count - 1) * 0.999)]);
   }
+  return scale;
+}
+
+/** Pack what the ray tracer found. Roots keep the steps small where it is dark. */
+export function packProbes(p: Omit<ProbeFile, 'values' | 'scale' | 'count'>, light: Float32Array, scale = scalesOf(light)): Uint8Array {
+  const count = light.length / PROBE_VALUES;
   const out = new Uint8Array(HEADER + p.there.length + count * PROBE_VALUES);
   const v = new DataView(out.buffer);
   [MAGIC, count, p.n, p.levels].forEach((x, i) => v.setUint32(i * 4, x, true));
@@ -156,4 +162,76 @@ export function spreadProbes(p: ProbeFile) {
     day: { sun: take([4, 5, 6, 16]), way: take([7, 8, 9, 17]) },
     evening: { sun: take([10, 11, 12, 16]), way: take([13, 14, 15, 17]) },
   };
+}
+
+/** The light of a whole city, in square tiles that are read one by one: a mark, the length of the header, the header, the tiles. */
+export interface FieldHead {
+  box: [number, number, number, number];
+  /** Side of a tile in metres, columns along it, and levels. */
+  tile: number;
+  n: number;
+  levels: number;
+  scale: [number, number, number];
+  /** Light in the open country, for tiles without probes: the numbers of one probe for every level. */
+  open: number[];
+  /** Where the compressed probes of each tile lie, by "column,row". */
+  index: Record<string, [number, number]>;
+}
+const FIELD_MAGIC = 0x46504c54; // "TLPF"
+
+export function packField(head: Pick<FieldHead, 'box' | 'tile' | 'n' | 'levels'>, parts: { key: string; there: Uint8Array; light: Float32Array; built: number }[], zip: (b: Uint8Array) => Uint8Array): Uint8Array {
+  const all = new Float32Array(parts.reduce((s, p) => s + p.light.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    all.set(p.light, o);
+    o += p.light.length;
+  }
+  const scale = scalesOf(all) as FieldHead['scale'];
+  const { n, levels, tile } = head;
+  const index: FieldHead['index'] = {};
+  const open = new Float64Array(levels * PROBE_VALUES), seen = new Float64Array(levels);
+  const blobs: Uint8Array[] = [];
+  let at = 0;
+  for (const p of parts) {
+    const raw = packProbes({ half: tile / 2, n, levels, there: p.there }, p.light, scale);
+    if (p.built < 0.1) {
+      const { count, values } = readProbes(raw.slice().buffer as ArrayBuffer);
+      for (let i = 0, c = 0; i < n * n * levels; i++) if (p.there[i >> 3] & (1 << (i & 7))) {
+        const l = Math.floor(i / (n * n));
+        for (let k = 0; k < PROBE_VALUES; k++) open[l * PROBE_VALUES + k] += values[k * count + c];
+        seen[l]++;
+        c++;
+      }
+    }
+    const b = zip(raw);
+    index[p.key] = [at, b.length];
+    at += b.length;
+    blobs.push(b);
+  }
+  const text = new TextEncoder().encode(JSON.stringify({ ...head, scale, open: [...open].map((v, i) => Math.round(v / Math.max(1, seen[Math.floor(i / PROBE_VALUES)]))), index }));
+  const out = new Uint8Array(8 + text.length + at);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, FIELD_MAGIC, true);
+  v.setUint32(4, text.length, true);
+  out.set(text, 8);
+  at = 8 + text.length;
+  for (const b of blobs) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
+/** The header of a city's light, or null if the file holds a single district. `start` is where the tiles begin. */
+export function readField(b: Uint8Array): { head: FieldHead; start: number } | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 8 || v.getUint32(0, true) !== FIELD_MAGIC) return null;
+  const start = 8 + v.getUint32(4, true);
+  return { head: JSON.parse(new TextDecoder().decode(b.subarray(8, start))) as FieldHead, start };
+}
+/** A tile without probes, as if every place had one. */
+export function openProbes({ n, levels, open, scale, tile }: FieldHead): ProbeFile {
+  const count = n * n * levels;
+  const values = new Uint8Array(count * PROBE_VALUES);
+  for (let k = 0; k < PROBE_VALUES; k++) for (let l = 0; l < levels; l++) values.fill(open[l * PROBE_VALUES + k], k * count + l * n * n, k * count + (l + 1) * n * n);
+  return { half: tile / 2, n, levels, count, scale, there: new Uint8Array(Math.ceil(count / 8)).fill(255), values };
 }

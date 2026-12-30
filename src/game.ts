@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { cityById, QUALITY, type CarConfig, type CityConfig, type ModeId, type QualityConfig, type QualityId, type TimeId, WEATHER, type WeatherId } from './config';
 import { CameraRig } from './engine/cameraRig';
 import { View } from './engine/cull';
+import { BounceField } from './engine/bounceField';
 import { type BounceLight, disposeBounce, loadBounce, useBounce } from './engine/bounce';
 import { cityUniforms, POLICE_LIGHTS } from './engine/cityMaterial';
 import { warmUp } from './engine/warm';
@@ -187,6 +188,7 @@ export class Game {
     traceUniforms.uTraceFine.value.y = q.relief;
     g.work = new WheelWork(g.city, log, g.ripples, g.spray, g.sheets, cityUniforms.uNoise.value as THREE.DataTexture, (x, z) => map.graph.clearance(x, z, 8), WEATHER[weather], q.spray / 1500);
     g.setTime(time);
+    if (bounce instanceof BounceField) await bounce.fill(pipeline.renderer, g.session.player.x, g.session.player.z);
     pipeline.grade.set(overcastGrade(cityConfig.grade, WEATHER[weather].overcast * 0.7));
     g.rig.snap(g.session.player);
     progress(0.88, 'Switching on the lights');
@@ -304,6 +306,7 @@ export class Game {
     const cam = this.pipeline.camera;
     this.focus(real);
     city.update(cam.position, session.time);
+    if (this.bounce instanceof BounceField) this.bounce.follow(this.pipeline.renderer, cam.position.x, cam.position.z, dt);
 
     this.updatePoliceLights(time);
     this.updateHelicopter(dt);

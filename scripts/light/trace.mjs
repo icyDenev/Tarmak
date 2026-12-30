@@ -5,14 +5,14 @@ import { Caster } from './bvh.mjs';
 /** What is kept of every probe: four numbers for the sky, six for each sun, two for the street lamps. */
 export const VALUES = 18;
 
-const { scene, probes, out, next, rays, suns, lamps, half, layer, layerSize, layerColor } = workerData;
+const { scene, probes, out, next, rays, suns, lamps, area, layer, layerSize, layerColor } = workerData;
 const caster = new Caster(scene);
 const { tri, color } = scene;
 
 // ---- lamps, in squares as wide as their light reaches
 const REACH = 17;
 const grid = new Map();
-const square = (x, z) => Math.floor(x / REACH) * 4096 + Math.floor(z / REACH);
+const square = (x, z) => Math.floor(x / REACH) * 65536 + Math.floor(z / REACH);
 for (let i = 0; i < lamps.length; i += 3) {
   const k = square(lamps[i], lamps[i + 2]);
   grid.set(k, [...(grid.get(k) ?? []), i]);
@@ -44,7 +44,7 @@ function land(ox, oy, oz, dx, dy, dz) {
   at.x = ox + dx * t + nx * 0.02; at.y = oy + dy * t + ny * 0.02; at.z = oz + dz * t + nz * 0.02;
   if (k >= 0 && color[k * 3] < 0) {
     // The ground: its colour depends on the spot.
-    const u = Math.floor(((at.x + half) / (2 * half)) * layerSize), w = Math.floor(((at.z + half) / (2 * half)) * layerSize);
+    const u = Math.floor(((at.x - area[0]) / area[2]) * layerSize), w = Math.floor(((at.z - area[1]) / area[2]) * layerSize);
     const c = (u < 0 || w < 0 || u >= layerSize || w >= layerSize ? 5 : layer[w * layerSize + u]) * 3;
     at.r = layerColor[c]; at.g = layerColor[c + 1]; at.b = layerColor[c + 2];
   } else { at.r = color[k * 3]; at.g = color[k * 3 + 1]; at.b = color[k * 3 + 2]; }
