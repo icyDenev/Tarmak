@@ -1,5 +1,8 @@
 import type { ModuleName } from './modules';
 import type { BalconyKind, StyleId } from './plan';
+import { MIAMI_PORTRAITS } from '../miamiDowntown';
+import { BEACH_PORTRAITS } from '../miamiBeach';
+import { middle } from './families';
 import { SOFIA_PORTRAITS } from '../sofiaPortraits';
 import { type Building, type CityMap, pointInArea } from '../osmLoader';
 
@@ -43,8 +46,10 @@ export interface Portrait extends Look {
   height?: number;
   /** Colour of a steep roof with dormer windows. */
   mansard?: string;
-  /** Shops all along the ground floor, or none that the survey doesn't know. */
-  shops?: boolean;
+  /** Shops all along the ground floor, or none that the survey doesn't know; 'none' for a private house, whatever the survey says. */
+  shops?: boolean | 'none';
+  /** Every part of a tower that the map draws in several pieces looks like this. */
+  whole?: boolean;
   /** A bar on the beach. */
   beach?: boolean;
   add?: Mass[];
@@ -62,6 +67,8 @@ const MUSEUM: Look = { style: 'old', wall: '#d6cfb5', columns: ['oldArch'] };
  * photos: the kind of building, its parts, the rhythm of its windows and its colours.
  */
 export const PORTRAITS: Record<string, Portrait[]> = {
+  miami: MIAMI_PORTRAITS,
+  'miami-beach': BEACH_PORTRAITS,
   varna: [
     // Drama theatre: dark red with white columns round the entrance, under a dark dome.
     {
@@ -200,6 +207,9 @@ export function applyPortraits(map: Pick<CityMap, 'buildings'>, list: Portrait[]
     b.portrait = p;
     b.roof = p.style === 'church' ? b.roof : undefined;
     if (p.height) b.height = p.height;
+    if (p.whole)
+      for (const q of map.buildings)
+        if (!q.portrait && (pointInArea(p.at[0], p.at[1], q) || pointInArea(...middle(q.rings[0]), b))) q.portrait = { ...p, height: undefined, storeys: undefined, add: undefined };
     parts.push(...masses(b, p.add));
   }
   map.buildings.push(...parts);

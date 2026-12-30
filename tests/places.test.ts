@@ -40,8 +40,8 @@ describe('well-known places of Varna', () => {
     for (const kind of Object.keys(placeProps) as PlaceProp[]) expect(Object.keys(placeProps[kind]().attributes).sort(), kind).toEqual(['aGlow', 'color', 'normal', 'position']);
   });
   it('does nothing elsewhere', () => {
-    expect(isOpen('miami', 298, 14)).toBe(false);
-    expect(buildPlaces('miami', map, world).parts).toHaveLength(0);
+    expect(isOpen('nyc', 298, 14)).toBe(false);
+    expect(buildPlaces('nyc', map, world).parts).toHaveLength(0);
   });
 });
 

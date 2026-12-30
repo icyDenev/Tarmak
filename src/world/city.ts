@@ -16,7 +16,7 @@ import { buildBuildings } from './buildings';
 import { CollisionWorld, type PostKind } from './collision';
 import { buildGround, offsetSides, type Bank } from './ground';
 import { buildLandmarks, completeMap } from './landmarks';
-import { buildPlaces, clearPlaces, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
+import { buildPlaces, clearPlaces, cycleTrack, GROVES, isOpen, lowerBeachBars, placeProps, type PlaceProp } from './places';
 import { buildNyc, clearNyc } from './nyc/places';
 import { buildScreens, coversPoint } from './nyc/screens';
 import { buildSteam, meshBin, NYC_PROPS, placeStreet, type StreetProp } from './nyc/street';
@@ -142,7 +142,7 @@ export class City {
     separateOverlaps(map);
     const banks: Bank[] = [];
     const shore = this.placeShore(banks);
-    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving);
+    const land = buildGround(map, config.american, tex.ground, reflection, banks, config.paving, { ...config.dress, cycle: cycleTrack(config.id) });
     this.ground = land.group;
     const built = buildBuildings(map, config, tex.facade, q.interiors, this.world);
     this.world.tag = 0;
@@ -209,8 +209,8 @@ export class City {
     const marks = buildLandmarks(map);
     if (marks.chairs.length) field(smallProps.chair(), propMat, marks.chairs, 90, 260, true, false, 'bin');
     for (const kind of Object.keys(placeProps) as PlaceProp[]) if (places.props[kind].length) {
-      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger';
-      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), true, false, beach ? 'bin' : undefined);
+      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger' || kind === 'table';
+      field(placeProps[kind](), propMat, places.props[kind], (kind === 'lounger' || kind === 'table' ? 80 : 170) * k, Math.round((beach ? 170 : 90) * k), true, false, beach ? 'bin' : undefined);
     }
     if (nyc) {
       const kerb = placeStreet(map, this.world, street.signals, this.signalInfo.map((i) => i.node));
@@ -233,7 +233,7 @@ export class City {
       this.group.add(mesh);
       this.disposables.push(geometry);
     }
-    this.addSigns(built.signs, built.atlas);
+    this.addSigns([...built.signs, ...places.signs], built.atlas);
     for (const [kind, items] of Object.entries(built.fixtures) as [FixtureKind, Placement[]][]) {
       if (!items.length) continue;
       const [radius, cap] = FIXTURE_REACH[kind];

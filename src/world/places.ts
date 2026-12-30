@@ -6,6 +6,10 @@ import { makeRng } from '../util';
 import type { CollisionWorld } from './collision';
 import { type Building, type CityMap, pointInArea } from './osmLoader';
 import { box, cyl, part } from './propModels';
+import { fixtureGeometry } from './facade/furniture';
+import { buildBeach, oceanCycleTrack, prepareBeach, spanishLane } from './miamiBeach';
+import { buildDowntown, prepareDowntown } from './miamiDowntown';
+import type { Board } from './shops';
 import { buildSofia, prepareSofia, sofiaScenery } from './sofia';
 import { groundAt } from './terrain';
 
@@ -13,13 +17,15 @@ import { groundAt } from './terrain';
  * Well-known squares of Varna, drawn after openly licensed photos: only facts are taken from the
  * photos, such as sizes, counts and colours. Positions are metres east and south of the map's centre.
  */
-export type PlaceProp = 'pottedPalm' | 'flowerBox' | 'parasol' | 'straw' | 'lounger';
+export type PlaceProp = 'pottedPalm' | 'flowerBox' | 'parasol' | 'straw' | 'lounger' | 'table';
 export interface Places {
   /** Fixed geometry in the prop material's format, in world coordinates. */
   parts: THREE.BufferGeometry[];
   props: Record<PlaceProp, Placement[]>;
   /** Street lamps, which get their posts with the others. */
   lamps: Placement[];
+  /** Names on walls and gates; each needs a marker in the map's list of shops. */
+  signs: Board[];
 }
 
 type Spot = [number, number];
@@ -53,12 +59,16 @@ export const GROVES: Partial<Record<CityId, { x: number; z: number; r: number; t
   varna: [{ x: 385, z: 60, r: 125, tries: 420, view: (x, z) => Math.abs((x - 316) * 0.55 - (z - 32) * 0.835) < 11 || Math.hypot(x - GATE_SQUARE[0], z - GATE_SQUARE[1]) < 33 }],
 };
 
-/** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
+export const cycleTrack = (id: CityId) => (id === 'miami-beach' ? oceanCycleTrack() : undefined);
+
 /** Ground outside the district that a landmark needs for itself. */
 export const isScenery = (id: CityId, x: number, z: number) => id === 'sofia' && sofiaScenery(x, z);
 
+/** Take out buildings that are something else in reality, and name the hotel. Runs before anything is built. */
 export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas' | 'roads'>, id: CityId) {
   if (id === 'sofia') prepareSofia(map);
+  if (id === 'miami-beach') prepareBeach(map);
+  if (id === 'miami') prepareDowntown(map);
   if (id !== 'varna') return;
   const hotel = map.details.shops.find((s) => s.trade === 'hotel' && Math.hypot(s.x - 116, s.z + 94) < 40);
   if (hotel) Object.assign(hotel, { x: HOTEL_DOOR[0], z: HOTEL_DOOR[1], name: 'ХОТЕЛ ЧЕРНО МОРЦЕ', back: '#23303f', letters: '#f0d58a' });
@@ -71,6 +81,7 @@ export function clearPlaces(map: Pick<CityMap, 'buildings' | 'details' | 'plazas
 
 /** Along the beach stand low bars and restaurants, whatever height the map data guesses. Runs once the portraits are given out. */
 export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: CityId): number {
+  if (id === 'miami-beach') return spanishLane(map);
   if (id !== 'varna') return 0;
   let n = 0;
   for (const b of map.buildings) {
@@ -88,8 +99,10 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
   return n;
 }
 
-export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water' | 'roads' | 'graph' | 'terrain'>, world: CollisionWorld): Places {
-  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [] }, lamps: [] };
+export function buildPlaces(id: CityId, map: Pick<CityMap, 'buildings' | 'beaches' | 'water' | 'roads' | 'graph' | 'terrain' | 'details'>, world: CollisionWorld): Places {
+  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [], table: [] }, lamps: [], signs: [] };
+  if (id === 'miami-beach') buildBeach(map, out, world);
+  if (id === 'miami') buildDowntown(map, out, world);
   if (id === 'sofia') buildSofia(out, map, world);
   if (id === 'varna') {
     for (const line of COLONNADES) colonnade(line, out, world);
@@ -202,9 +215,9 @@ function colonnade(line: Spot[], out: Places, world: CollisionWorld) {
   }
 }
 
-interface Front { len: number; mid: Spot; ux: number; uz: number; nx: number; nz: number; put(g: THREE.BufferGeometry, color: string, k?: number, metal?: number): void }
+export interface Front { len: number; mid: Spot; ux: number; uz: number; nx: number; nz: number; put(g: THREE.BufferGeometry, color: string, k?: number, metal?: number): void }
 /** The straight fronts of a building. Things are put before a wall with local +z pointing away from it, `k` metres along it. */
-function fronts(b: Building, out: Places, shortest: number): Front[] {
+export function fronts(b: Building, out: Places, shortest: number): Front[] {
   const r = b.rings[0], list: Front[] = [];
   let area = 0;
   for (let i = 0; i < r.length; i += 2) {
@@ -473,4 +486,4 @@ function lounger(): THREE.BufferGeometry {
   return mergeGeometries([part(box(0.62, 0.07, 1.3, 0, 0.34, 0.2), '#e9e6de'), part(new THREE.BoxGeometry(0.62, 0.07, 0.75).rotateX(0.55).translate(0, 0.52, -0.72), '#e9e6de'), ...[[-0.26, 0.75], [0.26, 0.75], [-0.26, -0.4], [0.26, -0.4]].map(([x, z]) => part(box(0.05, 0.34, 0.05, x, 0.17, z), '#cfcbc0'))]);
 }
 
-export const placeProps: Record<PlaceProp, () => THREE.BufferGeometry> = { pottedPalm, flowerBox, parasol, straw, lounger };
+export const placeProps: Record<PlaceProp, () => THREE.BufferGeometry> = { pottedPalm, flowerBox, parasol, straw, lounger, table: fixtureGeometry.terrace };

@@ -78,7 +78,7 @@ const LIFT = 0.0004;
  */
 const PIXEL_LIFT = 0.15;
 /** Drawing order of the surfaces, bottom first. */
-const RANK = { land: 0, apron: 1, green: 2, plaza: 3, path: 4, walk: 5, sidewalk: 6, corner: 7, asphalt: 8 } as const;
+const RANK = { land: 0, apron: 1, green: 2, plaza: 3, path: 4, walk: 5, sidewalk: 6, corner: 7, asphalt: 8, cycle: 9 } as const;
 /** For marks and shadows that lie on top of every surface. */
 export const GROUND_LIFT = (1 - LIFT * 11).toFixed(5);
 /** Polygon offset factor that goes with GROUND_LIFT. */
@@ -323,11 +323,21 @@ export interface Paving {
   trams?: string[];
 }
 
+/** What sets the streets of a city apart from others that are laid out alike. */
+export interface StreetDress {
+  /** Colour cast of the pavements. */
+  walk?: [number, number, number];
+  /** Streets with yellow kerbs, by name. */
+  yellowKerbs?: string[];
+  /** Middle line of a green cycle track. */
+  cycle?: number[];
+}
+
 /**
  * Every surface of a city's ground, draped over its terrain. The meshes share one set of corners
  * and one material; each covers a square of the city.
  */
-export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[], paving?: Paving): { group: THREE.Group; disposables: { dispose(): void }[] } {
+export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, reflection: PlanarReflection, banks: Bank[], paving?: Paving, dress: StreetDress = {}): { group: THREE.Group; disposables: { dispose(): void }[] } {
   const { graph, terrain } = map;
   const b = new GroundBuilder(terrain.grid);
   const R = map.half;
@@ -356,7 +366,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       x += (r[i] * 2) / r.length;
       z += (r[i + 1] * 2) / r.length;
     }
-    b.area(a, paving ? GROUND.pavers : GROUND.cobble, RANK.plaza, 0, yellow('', x, z) ? FLAG_YELLOW : 0);
+    b.area(a, paving ? GROUND.pavers : dress.walk ? GROUND.sidewalk : GROUND.cobble, RANK.plaza, 0, yellow('', x, z) ? FLAG_YELLOW : 0);
   }
   for (const s of banks) {
     const [h0, h1] = [groundAt(s.x0, s.z0), groundAt(s.x1, s.z1)];
@@ -389,7 +399,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
   const inside = (e: GraphEdge) => e.road.kind !== 'w';
   for (const e of graph.edges) {
     const hw = e.road.width / 2;
-    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, 0, 0], 0, 0);
+    if (inside(e)) b.ribbon(e, hw + sidewalkWidth(e.road.kind), [GROUND.sidewalk + 8 * RANK.sidewalk, hw, dress.yellowKerbs?.includes(e.road.name) ? 1 : 0, 0], 0, 0);
     else if (paving && (e.road.cobble || e.road.width >= 5)) {
       // Slabs from wall to wall, with the red strip in the middle.
       const gold = yellowRoad(e) ? FLAG_YELLOW : 0;
@@ -425,6 +435,11 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
     flags |= gold ? FLAG_YELLOW : setts;
     b.ribbon(e, r.width / 2, [(gold ? GROUND.pavers : r.cobble ? GROUND.cobble : GROUND.asphalt) + 8 * RANK.asphalt, r.width / 2, r.oneway ? -r.lanes : r.lanes, flags], cut(e.a), cut(e.b));
   }
+  if (dress.cycle) {
+    const cum = [0], p = dress.cycle;
+    for (let i = 2; i < p.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]));
+    b.ribbon({ pts: p, cum, len: cum[cum.length - 1] }, 1.45, [GROUND.asphalt + 8 * RANK.cycle, 1.45, 0, 0], 0, 0);
+  }
 
   const position = new THREE.Float32BufferAttribute(b.pos, 3);
   const normal = new THREE.BufferAttribute(new Int8Array(b.nor), 4, true);
@@ -439,6 +454,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uGA: { value: tex.albedo }, uGD: { value: tex.detail },
       uCenterLine: { value: new THREE.Color(american ? '#e8a800' : '#e9e9e4') },
       uSkyRef: { value: new THREE.Color() },
+      uWalk: { value: new THREE.Vector3(...(dress.walk ?? [1, 1, 1])) },
     },
     vertexPars: 'attribute vec4 aG; attribute vec4 aR; flat varying vec4 vG; flat varying float vRank; varying vec4 vR; varying vec3 vUp;',
     vertexMain: 'vRank = floor(aG.x / 8.0); vG = vec4(aG.x - vRank * 8.0, aG.yzw); vR = aR; vUp = normal;',
@@ -454,7 +470,7 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
       uniform sampler2D uReflect;
       uniform mat4 uReflectMatrix;
       uniform float uReflectOn;
-      uniform vec3 uCenterLine;
+      uniform vec3 uCenterLine, uWalk;
       vec4 gDetail;
       float gPuddle, gPaint, gDamp, gSnow;
       vec2 gGrain; // slope of the finest bumps
@@ -666,9 +682,10 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
         } else col *= 1.0 + (grain.w - 0.5) * 0.34 * fine;
         // A second, larger sample breaks up the repetition.
         col *= 0.72 + 0.56 * texture(uGA, vec3(w2 / (scale * 7.3), layer)).a;
+        if (layer > 0.5 && layer < 1.5) col *= uWalk;
         if (layer > 0.5 && layer < 1.5 && vG.y > 0.0) {
           float curb = 1.0 - smoothstep(0.26, 0.30, abs(vR.x) - vG.y);
-          col = mix(col, vec3(0.40, 0.39, 0.37), curb);
+          col = mix(col, vG.z > 0.5 ? vec3(0.62, 0.42, 0.05) * (0.8 + 0.4 * g0.a) : vec3(0.40, 0.39, 0.37), curb);
         }
         if (gold) col *= mix(vec3(1.06, 0.86, 0.47), vec3(0.98, 0.79, 0.44), lowN.b);
         else if (layer > 1.5 && layer < 2.5 && (flags & ${FLAG_GRANITE}) != 0) col *= vec3(0.72, 0.78, 0.90);
@@ -693,6 +710,12 @@ export function buildGround(map: CityMap, american: boolean, tex: SurfaceSet, re
           col = mix(col, vec3(0.72, 0.72, 0.69), m.x);
           col = mix(col, uCenterLine * 0.8, m.y);
           gPaint = max(m.x, m.y);
+          if (vRank > 8.5) {
+            // Two-way cycle track: green with white edges and a broken yellow line.
+            float edge = stripe(abs(vR.x) - 1.34, 0.06), mid = stripe(vR.x, 0.05) * step(fract(vR.y / 3.6), 0.4);
+            col = mix(mix(col * vec3(0.55, 1.15, 0.72), vec3(0.075, 0.16, 0.10), 0.7), vec3(0.72, 0.72, 0.69), edge * 0.8);
+            col = mix(col, uCenterLine * 0.8, mid);
+          }
           // Tyre-polished wheel tracks and darker patches of repaired road.
           col *= 0.86 + 0.28 * lowN.b;
         }

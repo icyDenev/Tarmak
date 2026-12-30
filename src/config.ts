@@ -50,6 +50,8 @@ export interface CityConfig {
   sign: { bg: string; fg: string };
   /** Slabs instead of cobbles on pedestrian streets and squares. */
   paving?: Paving;
+  /** Colour cast of the pavements, and streets with yellow kerbs. */
+  dress?: { walk?: [number, number, number]; yellowKerbs?: string[] };
 }
 
 const miamiBase = {
@@ -72,13 +74,14 @@ const miamiBase = {
 export const CITIES: CityConfig[] = [
   {
     ...miamiBase, id: 'miami', district: 'Brickell and Biscayne Blvd', blurb: 'Glass towers, palms and the bay',
-    facades: { low: ['deco', 'deco', 'deco', 'panel'], mid: ['panel', 'deco', 'grid', 'glass'], tower: ['glass', 'glass', 'grid', 'panel'] },
+    facades: { low: ['mimo', 'mimo', 'medit', 'deco'], mid: ['condo', 'office', 'condo', 'office', 'mimo'], tower: ['condo', 'condo', 'office'] },
     litWindows: 0.42,
   },
   {
     ...miamiBase, id: 'miami-beach', district: 'Ocean Drive', blurb: 'Neon art deco by the Atlantic',
-    facades: { low: ['deco', 'deco', 'deco', 'deco'], mid: ['deco', 'panel'], tower: ['panel', 'grid'] },
+    facades: { low: ['deco', 'deco', 'deco', 'medit', 'mimo'], mid: ['deco', 'mimo', 'condo'], tower: ['condo'] },
     litWindows: 0.5,
+    dress: { walk: [1.12, 0.86, 0.8], yellowKerbs: ['Ocean Drive'] },
   },
   {
     id: 'nyc', name: 'New York', district: 'Midtown Manhattan', blurb: 'Avenue canyons and steam',
