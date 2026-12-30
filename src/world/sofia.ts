@@ -273,20 +273,28 @@ function flag(put: Put, x: number, y: number, z: number, w: number) {
 function churches(out: Places) {
   // Russian church: gilded onions, a porch under a green gable, towards the boulevard.
   const top = stand(out, 0, 0, 0, 1, 26.5);
-  for (const [x, z, y, r] of [[194.5, -130, 12.4, 1.15], [201, -127.2, 12.4, 1.15], [197.2, -137, 12.4, 1.15], [203.6, -133.8, 12.4, 1.15], [199, -132, 21, 0.95]]) {
+  for (const [x, z, y, r] of [[194.5, -130, 14.8, 1.5], [201, -127.2, 14.8, 1.5], [197.2, -137, 14.8, 1.5], [203.6, -133.8, 14.8, 1.5], [199, -132, 23, 1.2]]) {
     top(onion(r).translate(x, y, z), GOLD, GILT);
     cross(top, x, y + r * 2.6, z, 0.8);
   }
   const porch = stand(out, 193.6, -121.6, -0.44, 0.9);
-  porch(arches(5.4, 4.6, 0.5, 2.6, [[0, 2.6, 3.6]]), '#f2ecd9');
-  for (const s of [-1, 1]) porch(box(0.6, 4.6, 2.6, s * 2.4, 2.3, 1.4), '#f2ecd9');
-  porch(gable(6.4, 3.4, 3.4, 4.6, 0), '#4f8a68');
-  porch(gable(4.4, 2.2, 0.12, 4.75, 3.42), '#d9b45a', 0.4);
-  porch(onion(0.55).translate(0, 7.9, 1.6), GOLD, GILT);
+  porch(arches(6.4, 5, 0.7, 5, [[-1.15, 1.7, 3.6], [1.15, 1.7, 3.6]]), '#d9cdb6');
+  for (const s of [-1, 1]) {
+    porch(arches(5.4, 5, 0.7, 0, [[0, 2.8, 3.8]]).rotateY((Math.PI / 2) * s).translate(s * 2.5, 0, 2.9), '#d9cdb6');
+    porch(cyl(0.75, 0.6, 3.2, s * 2.7, 0, 5.3, 8), '#cfc2aa');
+    porch(box(0.3, 7.2, 0.5, 0, 0, 0).rotateZ(s * 0.57).translate(s * 2, 7.9, 6), '#c9a23c', 0.6);
+  }
+  porch(gable(7.6, 6.2, 6.2, 4.9, -0.4), '#4f8a68');
+  porch(gable(6.6, 5.3, 0.12, 5, 5.82), '#4d6f69', 0.2);
+  porch(new THREE.CylinderGeometry(0.9, 0.9, 0.1, 18).rotateX(Math.PI / 2).translate(0, 7, 5.98), '#d3b25c', 0.4);
+  // St Sofia: the long roof with its gable.
+  const red = stand(out, 380.5, -227.8, -0.986, -0.165);
+  red(gable(12.2, 2.6, 25, 13.5, -25), '#8fae9c');
+  red(gable(11.4, 2.4, 0.2, 13.5, 0.02), '#a9705a');
   // St Nedelya: an arcaded walk along the west and south sides, great round gables above it.
   const walk = (x: number, z: number, nx: number, nz: number, n: number) => {
     const at = stand(out, x, z, nx, nz), w = n * 3.6;
-    at(arches(w + 0.8, 5.6, 0.5, 3.4, Array.from({ length: n }, (_, i): [number, number, number] => [(i - (n - 1) / 2) * 3.6, 3, 4.6])), '#a8957e');
+    at(arches(w + 0.8, 5.6, 0.5, 3.4, Array.from({ length: n }, (_, i): [number, number, number] => [(i - (n - 1) / 2) * 3.6, 3, 4.6])), '#a59b8c');
     for (let i = 0; i <= n; i++) at(cyl(0.26, 0.22, 2.9, (i - n / 2) * 3.6, 0.2, 3.95, 10), '#d8d0bf');
     at(box(w + 1.4, 0.3, 4.4, 0, 5.7, 2), '#8fae9c');
   };
@@ -295,8 +303,8 @@ function churches(out: Places) {
   for (const [x, z, nx, nz] of [[-419, -231.6, -0.12, 0.993], [-416.5, -258, 0.12, -0.993]]) {
     const wall = stand(out, x, z, nx, nz);
     const half = (r: number, len: number, at: number) => new THREE.CylinderGeometry(r, r, len, 20, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 8.6, at);
-    wall(half(6, 9, -4.6), '#b5a187');
-    wall(new THREE.TorusGeometry(5.6, 0.35, 6, 20, Math.PI).translate(0, 8.6, 0), '#8f7d67');
+    wall(half(6, 9, -4.6), '#aaa091');
+    wall(new THREE.TorusGeometry(5.6, 0.35, 6, 20, Math.PI).translate(0, 8.6, 0), '#8b8276');
     for (const k of [-2.4, -0.8, 0.8, 2.4]) wall(box(1, 2.2, 0.1, k, 9.9, 0), DARK, GILT);
   }
   const west = stand(out, -440.5, -246.9, -0.994, -0.11);

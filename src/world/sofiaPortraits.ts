@@ -10,9 +10,9 @@ const PALACE = { style: 'old', wall: '#ecdcae', columns: ['oldWindowWhite', 'old
 const UNIVERSITY = { style: 'stone', wall: '#e4dfd2', columns: ['stoneWindow', 'stoneWindow', 'pilaster'], shops: false, mansard: COPPER, roof: COPPER } as const;
 const BATHS = { style: 'church', wall: '#f3e8cc', columns: ['bandArch'], ground: ['bandArch'], shops: false } as const;
 const SYNAGOGUE = { ...BATHS, wall: '#e9e2d6', roof: '#596672' } as const;
-const NEDELYA = { style: 'church', wall: '#cbb79e', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
-const RUSSIAN = { style: 'church', wall: '#f2ecd9', columns: ['churchWindow'], shops: false, roof: '#4f8a68' } as const;
-const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, roof: '#a5573f' } as const;
+const NEDELYA = { style: 'church', wall: '#c9c0b1', columns: ['stoneBlank', 'churchRow', 'stoneBlank'], ground: ['stoneBlank'], shops: false, roof: '#8fae9c' } as const;
+const RUSSIAN = { style: 'church', wall: '#ffffff', columns: ['churchRow'], ground: ['plain'], shops: false, flat: true, roof: '#4f8a68' } as const;
+const BRICK = { style: 'brick', wall: '#ffffff', columns: ['brickArch'], ground: ['brickArch'], shops: false, flat: true, roof: '#8fae9c' } as const;
 const PARLIAMENT = { style: 'old', wall: '#f4f1e8', columns: ['oldArchWhite', 'oldWindowWhite'], balcony: null, shops: false, flat: true, roof: '#8f9793' } as const;
 const GLAZED = { style: 'glass', wall: '#c9d6d8', shops: false, roof: '#9fb4b8', top: 3, rise: 2 } as const;
 const CIVIC = { style: 'stone', flat: true, shops: false } as const;
@@ -124,20 +124,19 @@ export const SOFIA_PORTRAITS: Portrait[] = [
       { at: [-416, -245], size: [18.6, 18.6], turn: 6.7, sides: 8, from: 14.8, to: 18.2, storeys: 1, ...NEDELYA, columns: ['stoneBlank'] },
       { at: [-416, -245], size: [17.6, 17.6], sides: 16, from: 18, to: 22.4, cap: ['d', 4.6], storeys: 1, ...NEDELYA, wall: '#efe6d4', columns: ['churchRow'] },
       { at: [-436.5, -247], size: [7.4, 7.4], turn: 6, from: 3, to: 17.6, cap: ['d', 2.4], storeys: 3, ...NEDELYA, columns: ['stoneBlank'] },
-      
     ],
   },
   // Russian church of St Nicholas.
   {
     at: [199, -132], ...RUSSIAN, height: 8.4, storeys: 1,
     add: [
-      { at: [199, -132], size: [6.4, 6.4], turn: -63, from: 7, to: 13.5, ...RUSSIAN },
-      { at: [199, -132], size: [4.8, 4.8], turn: -63, sides: 8, from: 13, to: 16, cap: ['y', 6], ...RUSSIAN },
-      ...([[194.5, -130], [201, -127.2], [197.2, -137], [203.6, -133.8]] as const).map(([x, z]): Mass => ({ at: [x, z], size: [2.1, 2.1], turn: -63, sides: 8, from: 8, to: 12.4, ...RUSSIAN })),
+      { at: [199, -132], size: [10.6, 10.6], turn: -63, from: 8.2, to: 13, storeys: 1, ...RUSSIAN, columns: ['plain'] },
+      { at: [199, -132], size: [5.8, 5.8], sides: 12, from: 12.8, to: 18.4, cap: ['y', 5.6], storeys: 1, ...RUSSIAN },
+      ...([[194.5, -130], [201, -127.2], [197.2, -137], [203.6, -133.8]] as const).map(([x, z]): Mass => ({ at: [x, z], size: [2.3, 2.3], sides: 10, from: 12.8, to: 15, storeys: 1, ...RUSSIAN, columns: ['plain'] })),
     ],
   },
   // St Sofia, the red basilica that gave the city its name.
-  { at: [395, -226], ...BRICK, height: 11, storeys: 1 },
+  { at: [395, -226], ...BRICK, height: 9.6, storeys: 1, add: [{ at: [393, -225.7], size: [25, 11.5], turn: 9.5, from: 9.4, to: 13.6, storeys: 1, ...BRICK }] },
   // Synagogue: an eight-sided dome with a turret at each corner.
   {
     at: [-455, -636], ...SYNAGOGUE, height: 14.5, storeys: 1, flat: true,
