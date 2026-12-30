@@ -171,8 +171,8 @@ export class VolumetricPass extends Pass {
       fragmentShader: /* glsl */ `
         varying vec2 vUv;
         uniform sampler2D uMap, uFog;
-        ${DEPTH_GLSL}
-        ${over ? `uniform sampler2D uPicture;\n${OCCLUDE_GLSL}` : ''}
+        // The occlusion brings the depth along, under names of its own.
+        ${over ? `uniform sampler2D uPicture;\nuniform vec2 uTexel;\n${OCCLUDE_GLSL}\nfloat sceneDistance(vec2 uv) { return distanceAt(uv); }` : DEPTH_GLSL}
         void main() {
           // Fog behind an edge must not bleed onto what stands in front of it, so of the big pixels around
           // this one, those at another distance count for little.
