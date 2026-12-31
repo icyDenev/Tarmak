@@ -6,7 +6,8 @@ export const SEEN = 1, CASTS = 2;
 export const cascadeOf = (sees: number) => sees >> 2;
 
 /** The camera may turn this far (as a sine) and move this many metres before anything has to be looked at again. */
-const TURN = 0.139, MOVE = 6;
+const TURN = 0.139;
+export const MOVE = 6;
 /** Margins for the mirror image, which swings twice as far as the slope of the road does. */
 const MIRROR_TURN = 0.25, MIRROR_MOVE = 10;
 /** A shadow is followed until it is this far below the foot of whatever throws it. */
@@ -65,6 +66,11 @@ export class View {
       this.right.set(0, 1, 0).cross(shadow.sun).normalize();
       this.up.crossVectors(shadow.sun, this.right);
     }
+  }
+
+  /** Distance over the ground from where the camera was when the answers last changed. */
+  away(x: number, z: number) {
+    return Math.hypot(x - this.apex.x, z - this.apex.z);
   }
 
   private sameMirror(m: THREE.Vector4 | null, p: THREE.Vector3) {
