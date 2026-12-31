@@ -753,6 +753,20 @@ export class City implements Footings {
 
   // ---- per frame -------------------------------------------------------------------------------
 
+  private distant: THREE.Object3D[] = [];
+  /** Houses at least this far away. The list is good until the next call. */
+  housesBeyond(at: THREE.Vector3, distance: number): THREE.Object3D[] {
+    const { distant } = this;
+    distant.length = 0;
+    for (const o of this.group.children) {
+      const m = o as THREE.Mesh;
+      if (m.material !== this.wallMat || !m.visible) continue;
+      const ball = m.geometry.boundingSphere;
+      if (ball && ball.distanceToPoint(at) > distance) distant.push(m);
+    }
+    return distant;
+  }
+
   /** Level of the closest water whose reflections could be seen from here, or null. */
   nearWater(x: number, z: number, r: number): number | null {
     let level: number | null = null;

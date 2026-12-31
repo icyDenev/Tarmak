@@ -6,6 +6,7 @@ import { surfaceDetail } from './cityMaterial';
 import { pixelSize } from './pixelSize';
 import { OcclusionPass } from './occlusion';
 import { NO_REFLECT, PlanarReflection } from './reflection';
+import { CASCADES, shadowDetail } from './sunShadow';
 import { VolumetricPass } from './volumetrics';
 
 /** Lift / gamma / gain, contrast, saturation, vignette and film grain, applied after tone mapping. */
@@ -134,6 +135,7 @@ export class Pipeline {
   setQuality(q: QualityConfig) {
     this.q = q;
     surfaceDetail.bumps = q.bumps;
+    shadowDetail.cascades = q.cascades || CASCADES;
     this.dynamicScale = this.scaleLimit = 1;
     this.calm = 0;
     this.lensRest = 30;
