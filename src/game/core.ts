@@ -88,7 +88,7 @@ export class Game implements Stage {
     const g = new Game(pipeline, cityConfig, car, q);
     progress(0.35, 'Laying the streets');
     await nextFrame();
-    g.city = new City(map, cityConfig, q, pipeline.reflection);
+    g.city = new City(map, cityConfig, q, pipeline.reflection, pipeline.renderer);
     g.scene.add(g.city.group);
     g.effects.open(g.city);
     const rng = makeRng(314);

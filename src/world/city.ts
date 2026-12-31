@@ -5,6 +5,7 @@ import { setPasses } from '../contracts/passes';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { FrameWork, type Job } from '../engine/frameWork';
+import { dropShapes, sendShapes } from '../engine/upload';
 import { InstanceField, type Placement } from '../engine/instancing';
 import type { RayScene, RayWatcher, TreeKind } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
@@ -95,9 +96,6 @@ function unpackGeometry(p: PackedGeometry) {
   return g;
 }
 
-/** Bytes that a shape takes on its way to the graphics card. */
-const sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
-
 /** Fill areas on a canvas, each with its holes. */
 function trace(g: CanvasRenderingContext2D, areas: number[][][]) {
   for (const rings of areas) {
@@ -186,7 +184,7 @@ export class City implements Footings {
   private atlas: SignAtlas;
   private surfaces: SurfaceMap | null = null;
 
-  constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
+  constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection, private renderer: THREE.WebGLRenderer) {
     const { region } = map;
     this.world = new CollisionWorld(map.bounds);
     this.loose = new LooseThings(this.world);
@@ -371,7 +369,7 @@ export class City implements Footings {
     if (scene) this.mirror?.out(scene);
     this.rayScenes.delete(p);
     for (const m of p.meshes) m.removeFromParent();
-    for (const g of p.geometries) g.dispose();
+    dropShapes(this.renderer, p.geometries);
     for (const [kind, indices] of p.props) {
       const f = kind === SIGNS ? this.signFields[0].f : this.fields.get(kind)!;
       this.breakables.forget(f, indices);
@@ -473,18 +471,13 @@ export class City implements Footings {
   /** Bring a finished tile into the scene over several frames, and swap it for its other version once it is complete. */
   private *putUp(t: Tile, patch: Patch, far: boolean): Job {
     const placed = this.place(patch, far);
-    // Sent to the graphics card one by one, without being drawn.
-    const real = placed.meshes.map((m) => ({ m, cull: m.frustumCulled, parent: m.parent! }));
-    for (const { m } of real) {
-      m.removeFromParent();
-      m.frustumCulled = false;
-      m.geometry.setDrawRange(0, 0);
-    }
+    const real = placed.meshes.map((m) => ({ m, parent: m.parent! }));
+    for (const { m } of real) m.removeFromParent();
     yield;
-    for (const { m, parent } of real) {
-      parent.add(m);
-      yield sizeOf(m.geometry);
-    }
+    yield* sendShapes(this.renderer, placed.geometries);
+    // The graphics card has them now.
+    patch.ground = { position: new Float32Array(), normal: new Int8Array(), face: new Int16Array(), aG: new Float32Array(), aR: new Float32Array(), parts: [] };
+    patch.walls = [];
     if (far) t.far = placed;
     else {
       for (const _ of this.fill(placed, t.box)) yield;
@@ -493,10 +486,7 @@ export class City implements Footings {
       this.outlineVersion++;
       this.show(t.far, false);
     }
-    for (const { m, cull } of real) {
-      m.frustumCulled = cull;
-      m.geometry.setDrawRange(0, Infinity);
-    }
+    for (const { m, parent } of real) parent.add(m);
     if (far && t.near) this.show(placed, false);
     t.busy[far ? 'far' : 'near'] = false;
   }
