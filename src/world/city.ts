@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { CityConfig, CityId, QualityConfig } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
-import { InstanceField, type Placement } from '../engine/instancing';
+import { InstanceField, type Placement, type Simple } from '../engine/instancing';
 import type { RayScene, RayWatcher, TreeKind } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
@@ -24,7 +24,7 @@ import { landAt, onDeck, useTerrain } from './terrain';
 import { TileMaker } from './tileMaker';
 import type { Region } from './region';
 import { type Bounds, type CityMap, inBounds } from './osmLoader';
-import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, smallProps, treeGeometry } from './propModels';
+import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, simpleTree, smallProps, treeGeometry } from './propModels';
 import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind, type PavementKind } from './facade/furniture';
 import { buildingMaterial } from './facade/material';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
@@ -118,6 +118,8 @@ interface PropSpec {
   mirror?: boolean;
   post?: PostKind;
   coloured?: boolean;
+  /** Drawn instead of the full shape further away. */
+  simple?: Simple;
 }
 /** What was put in the scene for one patch. */
 interface Placed {
@@ -257,15 +259,18 @@ export class City implements Footings {
     const { config, propMat, leafMat, q: { propScale: k }, map: { region } } = this;
     // Woods come right up to the road, which takes more trees than a street does.
     const woods = region ? 1.5 : 1;
+    // In a whole city, a tile that has come within reach still needs a moment to be built.
+    const reach = region ? nearReach(this.q) - 90 : 250 + 200 * k;
+    const wood = (kind: Parameters<typeof simpleTree>[0], full: number, cap: number) => ({ geometry: treeGeometry(kind), material: leafMat, radius: reach, cap: Math.round(cap * k), shadow: true, post: 'tree' as const, coloured: true, simple: { geometry: simpleTree(kind), from: 40 + 70 * k, full } });
     switch (kind) {
       case 'lamp': return { geometry: lampGeometry(config.american), material: propMat, radius: 420 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
       case 'mast': return { geometry: mastGeometry(), material: propMat, radius: 520 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
       case 'fence': return { geometry: fenceGeometry(), material: propMat, radius: 130 * k, cap: 220, shadow: true, post: 'bollard' };
       case 'bush': return { geometry: treeGeometry('bush'), material: leafMat, radius: 150 * k, cap: Math.round(620 * k), shadow: true, coloured: true };
       case 'signal': return { geometry: signalGeometry(config.american), material: propMat, radius: 380 * k, cap: 200, mirror: true, post: 'signal' };
-      case 'tree': return { geometry: treeGeometry(config.tree), material: leafMat, radius: 330 * k, cap: 420 * woods, shadow: true, mirror: true, post: 'tree', coloured: true };
-      case 'parkTree': return { geometry: treeGeometry('boulevard'), material: leafMat, radius: 300 * k, cap: 260, shadow: true, post: 'tree', coloured: true };
-      case 'conifer': return { geometry: treeGeometry('conifer'), material: leafMat, radius: 300 * k, cap: 160 * woods, shadow: true, post: 'tree', coloured: true };
+      case 'tree': return { ...wood(config.tree, 420 * woods, 2800), mirror: true };
+      case 'parkTree': return wood('boulevard', 260, 1000);
+      case 'conifer': return wood('conifer', 160 * woods, 1000);
       case 'bollard': return { geometry: smallProps.bollard(), material: propMat, radius: 90, cap: 160, post: 'bollard' };
       case 'bin': return { geometry: config.id === 'nyc' ? meshBin() : smallProps.bin(), material: propMat, radius: 110, cap: 70, post: 'bin' };
       case 'extra': return { geometry: config.american ? smallProps.hydrant() : smallProps.bench(), material: propMat, radius: 110, cap: 70, post: config.american ? 'hydrant' : 'bench' };
@@ -295,21 +300,23 @@ export class City implements Footings {
   private fieldFor(kind: string, items: Placement[] | null): InstanceField {
     let f = this.fields.get(kind);
     if (f) return f;
-    const { geometry, material, radius, cap, shadow, mirror, post, coloured } = this.propSpec(kind);
-    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'mast' || kind === 'signal', items ? undefined : { coloured: !!coloured });
+    const { geometry, material, radius, cap, shadow, mirror, post, coloured, simple } = this.propSpec(kind);
+    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'mast' || kind === 'signal', items ? undefined : { coloured: !!coloured }, simple);
     // Every prop shares one shader, which reads a per-instance state.
-    geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count), 1));
-    f.mesh.castShadow = !!shadow;
-    if (material.userData.depth) f.mesh.customDepthMaterial = material.userData.depth;
-    f.mesh.receiveShadow = true;
-    if (!mirror) f.mesh.layers.set(NO_REFLECT);
-    this.group.add(f.mesh);
+    for (const mesh of f.meshes) {
+      mesh.geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count), 1));
+      mesh.castShadow = !!shadow;
+      if (material.userData.depth) mesh.customDepthMaterial = material.userData.depth;
+      mesh.receiveShadow = true;
+      if (!mirror) mesh.layers.set(NO_REFLECT);
+      this.group.add(mesh);
+      this.disposables.push(mesh.geometry, mesh);
+    }
     this.fields.set(kind, f);
     if (post) {
       this.propPosts.set(kind, post);
       this.breakables.register(f, post);
     }
-    this.disposables.push(geometry, f.mesh);
     if (kind === 'lamp') this.lamps = f;
     if (kind === 'mast') this.masts = f;
     if (kind === 'signal') this.signals = f;

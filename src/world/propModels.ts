@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cityMaterial } from '../engine/cityMaterial';
 import { BREACH_GLSL, breachUniforms } from '../engine/breach';
-import { REACH_GLSL } from '../engine/instancing';
+import { BAND_GLSL, DISSOLVE_GLSL, REACH_GLSL } from '../engine/instancing';
 import { movedDepth } from '../engine/sunShadow';
 import { makeRng } from '../util';
 
@@ -259,9 +259,15 @@ export function makeLeafMaterial(): THREE.MeshStandardMaterial {
     vertexMain: /* glsl */ `
       #ifdef USE_INSTANCING
         ${GROWTH}
-        transformed *= reachFade();
+        vBand = reachBand();
+        if (vBand.x >= vBand.y) transformed *= 0.0;
       #endif`,
-    vertexPars: `uniform float uTimeV; attribute float iReach, iState; ${REACH_GLSL}`,
+    vertexPars: `uniform float uTimeV; attribute float iReach, iFrom, iState; varying vec2 vBand; ${BAND_GLSL}`,
+    fragmentPars: `varying vec2 vBand; ${DISSOLVE_GLSL}`,
+    color: `
+      #ifdef USE_INSTANCING
+        if (dissolved(vBand)) discard;
+      #endif`,
     uniforms: leafTime,
     // Leaves scatter light: soften the terminator by pulling the normal upwards.
     normal: /* glsl */ `
@@ -313,46 +319,7 @@ const aim = (g: THREE.BufferGeometry, d: THREE.Vector3, from: THREE.Vector3, spi
 export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer' | 'bush'): THREE.BufferGeometry {
   const rng = makeRng(kind.length);
   if (kind === 'bush') return bushGeometry(rng);
-  if (kind === 'palm') {
-    const parts: THREE.BufferGeometry[] = [];
-    let px = 0;
-    for (let i = 0; i < 6; i++) {
-      const x = 0.5 * ((i + 1) / 6) ** 2;
-      parts.push(timber(0.175 - i * 0.008, 0.15 - i * 0.008, 1.42, i % 2 ? '#b3a48c' : '#a39179', 8).translate(0, -0.71, 0).rotateZ(-(x - px) / 1.4).translate((x + px) / 2, 0.7 + i * 1.4, 0));
-      px = x;
-    }
-    const verts: number[] = [];
-    const nor: number[] = [];
-    const col: number[] = [];
-    for (let f = 0; f < 17; f++) {
-      const a = (f / 17) * Math.PI * 2 * 3 + rng() * 0.3;
-      const lift = 0.95 - (f / 17) * 1.35;
-      const len = 2.7 + rng() * 0.6;
-      const at = (t: number, side: number) => {
-        const out = Math.cos(lift * (1 - t * 0.5)) * len * t;
-        const y = 8.45 + Math.sin(lift) * len * t - 1.9 * t * t;
-        const w = Math.sin(Math.min(1, t * 1.15 + 0.12) * Math.PI) * 0.46 * side;
-        return [0.5 + Math.cos(a) * out - Math.sin(a) * w, y - Math.abs(w) * 0.75, Math.sin(a) * out + Math.cos(a) * w];
-      };
-      const shade = new THREE.Color('#55792e').lerp(new THREE.Color('#8a8a3c'), f > 13 ? 0.7 : rng() * 0.3);
-      for (let s = 0; s < 5; s++)
-        for (const side of [1, -1]) {
-          const [A, B, C, D] = [at(s / 5, 0), at((s + 1) / 5, 0), at((s + 1) / 5, side), at(s / 5, side)];
-          verts.push(...A, ...B, ...C, ...A, ...C, ...D);
-          for (let k = 0; k < 6; k++) {
-            nor.push(Math.cos(a) * 0.3, 0.9, Math.sin(a) * 0.3);
-            const e = k === 2 || k === 4 || k === 5 ? 0.75 : 1.1;
-            col.push(shade.r * e, shade.g * e, shade.b * e);
-          }
-        }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(verts.flatMap((_, i) => (i % 3 === 0 ? PLAIN_UV : [])), 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    return mergeGeometries([...parts.map(upright), g]);
-  }
+  if (kind === 'palm') return palmGeometry();
   if (kind === 'conifer') {
     // Whorls of drooping boughs, shorter towards the top.
     const parts = [timber(0.21, 0.05, 9, '#8f7d6b', 8)];
@@ -414,6 +381,100 @@ export function treeGeometry(kind: 'palm' | 'boulevard' | 'street' | 'conifer' |
     nor.setXYZ(i, v.x, v.y, v.z);
   }
   return merged;
+}
+/** `far` gives it straighter leaves and a trunk of fewer pieces. */
+function palmGeometry(far = false): THREE.BufferGeometry {
+  const rng = makeRng('palm'.length), joints = far ? 2 : 6, steps = far ? 2 : 5;
+  // The last fifth of a leaf has no width and is left out far away.
+  const step = far ? 0.39 : 1 / steps;
+  const parts: THREE.BufferGeometry[] = [];
+  let px = 0;
+  for (let i = 0; i < joints; i++) {
+    const x = 0.5 * ((i + 1) / joints) ** 2, h = 8.4 / joints;
+    parts.push(timber(0.175 - (i * 0.048) / joints, 0.15 - (i * 0.048) / joints, h + 0.02, i % 2 ? '#b3a48c' : '#a39179', far ? 3 : 8).translate(0, -h / 2 - 0.01, 0).rotateZ(-(x - px) / h).translate((x + px) / 2, h * (i + 0.5), 0));
+    px = x;
+  }
+  const verts: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  for (let f = 0; f < 17; f++) {
+    const a = (f / 17) * Math.PI * 2 * 3 + rng() * 0.3;
+    const lift = 0.95 - (f / 17) * 1.35;
+    const len = 2.7 + rng() * 0.6;
+    const at = (t: number, side: number) => {
+      const out = Math.cos(lift * (1 - t * 0.5)) * len * t;
+      const y = 8.45 + Math.sin(lift) * len * t - 1.9 * t * t;
+      const w = Math.sin(Math.min(1, t * 1.15 + 0.12) * Math.PI) * 0.46 * side;
+      return [0.5 + Math.cos(a) * out - Math.sin(a) * w, y - Math.abs(w) * 0.75, Math.sin(a) * out + Math.cos(a) * w];
+    };
+    const shade = new THREE.Color('#55792e').lerp(new THREE.Color('#8a8a3c'), f > 13 ? 0.7 : rng() * 0.3);
+    for (let s = 0; s < steps; s++)
+      for (const side of [1, -1]) {
+        const [A, B, C, D] = [at(s * step, 0), at((s + 1) * step, 0), at((s + 1) * step, side), at(s * step, side)];
+        verts.push(...A, ...B, ...C, ...A, ...C, ...D);
+        for (let k = 0; k < 6; k++) {
+          nor.push(Math.cos(a) * 0.3, 0.9, Math.sin(a) * 0.3);
+          const e = k === 2 || k === 4 || k === 5 ? 0.75 : 1.1;
+          col.push(shade.r * e, shade.g * e, shade.b * e);
+        }
+      }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(verts.flatMap((_, i) => (i % 3 === 0 ? PLAIN_UV : [])), 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return mergeGeometries([...parts.map(upright), g]);
+}
+/** Cards of leaves that a tree has far away: one for so many of the full shape, and how much wider and longer each is. */
+const THIN = { street: [3, 1.42, 1.42], boulevard: [3, 1.42, 1.42], conifer: [2, 1.9, 1.02] } as const;
+/**
+ * The same tree with a fifth to a half of the triangles, for places so far away that no single spray of leaves can be told apart.
+ * Made from the full shape, so that the crown keeps its outline, light and colours when one takes over from the other.
+ */
+export function simpleTree(kind: 'palm' | 'boulevard' | 'street' | 'conifer'): THREE.BufferGeometry {
+  if (kind === 'palm') return palmGeometry(true);
+  const full = treeGeometry(kind);
+  const [every, wide, long] = THIN[kind];
+  const names = ['position', 'normal', 'uv', 'color'];
+  const old = names.map((k) => full.getAttribute(k));
+  const [pos, , uv] = old;
+  const isBark = (i: number) => uv.getX(i) >= BARK_U[0] && uv.getX(i) <= BARK_U[1];
+  const tops: number[] = [];
+  for (let i = 0; i < pos.count; ) {
+    if (isBark(i)) i += 3;
+    else {
+      tops.push(i);
+      i += 6;
+    }
+  }
+  const height = kind === 'conifer' ? 9 : kind === 'boulevard' ? 6.2 : 4.5;
+  const stem = timber(kind === 'conifer' ? 0.21 : 0.22, kind === 'conifer' ? 0.05 : 0.08, height, kind === 'conifer' ? '#8f7d6b' : kind === 'boulevard' ? '#a0917e' : '#94836f', 3);
+  const picked = tops.filter((_, n) => n % every === 0);
+  const crown = new THREE.BufferGeometry();
+  const v = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3()), mid = new THREE.Vector3(), across = new THREE.Vector3(), along = new THREE.Vector3();
+  names.forEach((name, a) => {
+    const from = old[a], size = from.itemSize;
+    const to = new Float32Array(picked.length * 6 * size);
+    picked.forEach((first, n) => {
+      for (let i = 0; i < 6 * size; i++) to[n * 6 * size + i] = from.array[first * size + i];
+      if (name !== 'position') return;
+      // Corners of a card in the order of PlaneGeometry: top left, bottom left, top right, bottom left, bottom right, top right.
+      v.forEach((p, i) => p.fromBufferAttribute(from as THREE.BufferAttribute, first + i));
+      across.subVectors(v[4], v[1]).multiplyScalar((wide - 1) / 2);
+      along.subVectors(v[0], v[1]).multiplyScalar((long - 1) / 2);
+      // A larger card moves in towards the trunk, so that the crown gets no wider.
+      mid.addVectors(v[1], v[2]).multiplyScalar(0.5);
+      const cy = kind === 'boulevard' ? 5.9 : 4.3, pull = kind === 'conifer' ? 0 : kind === 'boulevard' ? 0.1 : 0.03;
+      mid.set(-mid.x * pull, (cy - mid.y) * pull, -mid.z * pull);
+      v.forEach((p, i) => {
+        p.addScaledVector(across, i === 2 || i > 3 ? 1 : -1).addScaledVector(along, i === 0 || i === 2 || i === 5 ? 1 : -1).add(mid);
+        p.toArray(to, (n * 6 + i) * 3);
+      });
+    });
+    crown.setAttribute(name, new THREE.BufferAttribute(to, size));
+  });
+  return mergeGeometries([stem, crown]);
 }
 /** A shrub as wide as it is high, about 1.2 m: sprays of leaves that start near the ground. */
 function bushGeometry(rng: () => number): THREE.BufferGeometry {

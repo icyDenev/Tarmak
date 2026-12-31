@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
+import { DISSOLVE_GLSL } from '../engine/instancing';
 import type { CityMap } from './osmLoader';
 import { paint } from './surfaces';
 
@@ -70,14 +71,14 @@ export const canopyUniforms = { uWood: { value: new THREE.Vector2(70, 100) } };
 export const canopyMaterial = () => cityMaterial(new THREE.MeshStandardMaterial({ roughness: 0.95 }), {
   key: 'canopy',
   uniforms: canopyUniforms,
-  vertexPars: 'attribute vec2 aTop; uniform vec2 uWood; varying vec2 vTop; varying float vRise;',
+  vertexPars: 'attribute vec2 aTop; uniform vec2 uWood; varying vec2 vTop;',
+  // Out of the way below the ground where nothing of it shows, and in its place well before anything does.
   vertexMain: /* glsl */ `
-    float rise = smoothstep(uWood.x, uWood.y, distance(position.xz, cameraPosition.xz));
-    transformed.y -= (aTop.x + 1.0) * (1.0 - rise);
-    vTop = aTop; vRise = rise;`,
-  fragmentPars: 'varying vec2 vTop; varying float vRise; vec4 crowns;',
+    if (distance(position.xz, cameraPosition.xz) < uWood.x * 0.5) transformed.y -= aTop.x + 1.0;
+    vTop = aTop;`,
+  fragmentPars: `uniform vec2 uWood; varying vec2 vTop; vec4 crowns; ${DISSOLVE_GLSL}`,
   color: /* glsl */ `
-    if (vRise < 0.02) discard;
+    if (dissolved(vec2(0.0, smoothstep(uWood.x, uWood.y, distance(vCityPos.xz, cameraPosition.xz))))) discard;
     crowns = texture2D(uNoise, vCityPos.xz / 31.0);
     vec4 leaves = texture2D(uNoise, vCityPos.xz / 9.0 + vCityPos.y * 0.05);
     vec3 green = mix(mix(vec3(0.070, 0.098, 0.034), vec3(0.125, 0.150, 0.055), crowns.g), vec3(0.032, 0.058, 0.030), vTop.y);
