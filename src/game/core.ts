@@ -273,8 +273,21 @@ export class Game implements Stage {
     if (real <= 0) return;
     const cam = this.pipeline.camera.position;
     const slow = this.slow;
-    const near = [...session.traffic.cars.map((c) => ({ c, id: c.model, lift: 0 })), ...session.police.units.map((u) => ({ c: u.car, id: u.model, lift: 0.3 }))]
-      .map((e) => ({ ...e, d: Math.hypot(e.c.x - cam.x, e.c.z - cam.z) })).filter((e) => e.d < 120 && Math.abs(e.c.vx) + Math.abs(e.c.vz) + Math.abs(e.c.yawRate) > 0.1).sort((a, b) => a.d - b.d);
+    const { near } = this;
+    let n = 0;
+    const consider = (c: Game['near'][number]['c'], id: keyof typeof MODEL_BODY, lift: number) => {
+      const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+      if (d >= 120 || Math.abs(c.vx) + Math.abs(c.vz) + Math.abs(c.yawRate) <= 0.1) return;
+      const e = (near[n++] ??= { c, id, lift, d });
+      e.c = c;
+      e.id = id;
+      e.lift = lift;
+      e.d = d;
+    };
+    for (const c of session.traffic.cars) consider(c, c.model, 0);
+    for (const u of session.police.units) consider(u.car, u.model, 0.3);
+    near.length = n;
+    near.sort((a, b) => a.d - b.d);
     for (const { c, id, lift } of near) {
       const b = MODEL_BODY[id];
       this.v.set(c.x, groundPose(c.x, c.z, c.yaw, b.wheelbase / 2, b.width / 2, this.quat), c.z);
@@ -285,6 +298,8 @@ export class Game implements Stage {
       this.moves(this.v, this.quat, b, lift, this.speed, this.d.set(0, c.yawRate * slow, 0));
     }
   }
+  /** Moving cars around the camera, closest first. Kept from picture to picture. */
+  private near: { c: { x: number; z: number; yaw: number; vx: number; vz: number; yawRate: number }; id: keyof typeof MODEL_BODY; lift: number; d: number }[] = [];
   private moves(pos: THREE.Vector3, quat: THREE.Quaternion, b: CarConfig['body'], lift: number, vel: THREE.Vector3, turn: THREE.Vector3) {
     // From just above the road, which is not to move with the car, to the roof.
     const top = b.height * 1.04 + lift, foot = 0.07;

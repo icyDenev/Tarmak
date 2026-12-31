@@ -109,6 +109,8 @@ export class VolumetricPass extends Pass {
   readonly lights = new THREE.Scene();
   shaftColor = new THREE.Color();
   shafts = true;
+  /** Draw the beams of lamps. Without them the pass is only there for smoke. */
+  beams = true;
   scaleFactor = 0.5;
   private target: THREE.WebGLRenderTarget;
   private quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -252,7 +254,7 @@ export class VolumetricPass extends Pass {
     volumeUniforms.uTexel.value.set(1 / this.target.width, 1 / this.target.height);
     renderer.setRenderTarget(this.target);
     renderer.clear();
-    renderer.render(this.lights, cam);
+    if (this.beams) renderer.render(this.lights, cam);
     if (this.shafts) {
       this.sun.copy(cityUniforms.uSunDir.value).multiplyScalar(500).add(cam.position);
       const ahead = this.sun.clone().applyMatrix4(cam.matrixWorldInverse).z < 0;

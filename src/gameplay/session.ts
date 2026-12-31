@@ -37,6 +37,9 @@ export interface RunStats {
 
 const GREY = new Color('#8a9097');
 
+/** A slow picture is followed by no more steps than this, or catching up would make the next one slow as well. Below 20 pictures a second time runs slower instead. */
+const MOST_STEPS = 6;
+
 /** One run in one city: owns the moving things and the rules of the chosen mode. */
 export class Session {
   readonly player: Vehicle;
@@ -89,9 +92,10 @@ export class Session {
 
   /** Advance the simulation by a frame, in fixed steps. */
   update(frame: number, input: DriveInput) {
-    this.rest = Math.min(this.rest + frame, 0.1);
+    this.rest = Math.min(this.rest + frame, MOST_STEPS * STEP + 1e-9);
     while (this.rest >= STEP) {
       this.rest -= STEP;
+      this.soft.shown = this.rest < STEP;
       this.step(STEP, input);
     }
   }

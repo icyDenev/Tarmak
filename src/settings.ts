@@ -1,3 +1,4 @@
+import { type Extras, NO_EXTRAS } from './engine/extras';
 import type { Build } from './contracts/build';
 import type { CityId, ModeId, QualityId, SteeringId, TimeId, WeatherId } from './config';
 
@@ -20,6 +21,8 @@ export interface Settings {
   condition: boolean;
   /** Depth of field, motion blur and film grain. */
   effects: boolean;
+  /** Slower effects that the player has switched on for Medium or Low. */
+  extras: Extras;
   /** Frames per second and what they are spent on are shown while driving. */
   meter: boolean;
 }
@@ -37,7 +40,7 @@ const KEY = 'tarmak-settings';
 
 export function loadSettings(): Settings {
   const base: Settings = {
-    car: 'norda', colors: {}, builds: {}, city: 'sofia', time: 'night', weather: 'rain', mode: 'drive', quality: guessQuality(),
+    car: 'norda', colors: {}, builds: {}, extras: { ...NO_EXTRAS }, city: 'sofia', time: 'night', weather: 'rain', mode: 'drive', quality: guessQuality(),
     steering: isTouch() ? 'tilt' : 'buttons', sensitivity: 1, units: 'kmh', volume: 0.8, camera: 0, condition: false, meter: false,
     effects: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   };
