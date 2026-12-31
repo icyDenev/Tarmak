@@ -24,8 +24,14 @@ All visual upgrades MUST respect the graphics tier budgets below. Prefer `Instan
 | Metric | Low (Budget Phone) | Medium (Mid-Range) | High (Flagship / Desktop) |
 | :--- | :--- | :--- | :--- |
 | Target Frame Time | ≤ 33.3 ms (30 fps) | ≤ 16.6 ms (60 fps) | ≤ 16.6 ms (60+ fps) |
-| Max WebGL Draw Calls | ≤ 90 | ≤ 180 | ≤ 320 |
-| Max Visible Triangles | ≤ 120k | ≤ 300k | ≤ 650k |
+| Max WebGL Draw Calls (P95 over a drive) | ≤ 120 | ≤ 250 | ≤ 400 |
+| Max WebGL Draw Calls (worst frame) | ≤ 132 | ≤ 275 | ≤ 440 |
+| Max Visible Triangles (camera view) | ≤ 250k | ≤ 700k | ≤ 1.5M |
+| Max Triangles (all passes, with shadows and mirror) | ≤ 250k | ≤ 1.3M | ≤ 2.4M |
+| Shaders Built While Driving | 0 | 0 | 0 |
+| Max Upload to the Graphics Chip (per frame) | ≤ 256 KB | ≤ 256 KB | ≤ 256 KB |
 | Resolution Scale (DPR) | 0.75–1.0 (dynamic) | 1.0–1.5 (dynamic) | Up to 2.0 |
-| Shadows | Baked/contact blobs only | 1024px single cascade | 2048px 2-cascade |
+| Shadows | Baked/contact blobs only | 1024px 2-cascade | 1536px 4-cascade (far ones redrawn in turn) |
 | Post-Processing | Off (ACES tone map only) | Lightweight bloom | Full effects |
+
+The limits hold for a whole drive, not for one still view. Frame time wins over every other limit: where a phone misses it, the counts come down.
