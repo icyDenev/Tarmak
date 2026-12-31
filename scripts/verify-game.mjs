@@ -227,6 +227,7 @@ async function play(browser, url, scene, file, cascades) {
     await page.goto(`${url}?fixed`);
     await page.waitForFunction(() => window.tarmak, null, { timeout: 120e3 });
     if (scene.garage) {
+      await page.waitForFunction(() => window.tarmak.studio.car, null, { timeout: 120e3 });
       await page.waitForLoadState('networkidle', { timeout: 120e3 });
       await page.evaluate(() => { window.__hold = true; });
     } else {
