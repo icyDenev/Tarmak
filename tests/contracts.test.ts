@@ -16,16 +16,16 @@ describe('work over several frames', () => {
       yield s;
     }
   }();
-  it('sends one shape per frame, and keeps the order', () => {
-    const log: string[] = [], w = new FrameWork();
-    w.add(job(log, 'a', [0, 5, 7]), () => log.push('done'));
-    w.add(job(log, 'b', [0, 3]));
+  it('sends no more than its share per frame, and keeps the order', () => {
+    const log: string[] = [], w = new FrameWork(), big = 128 * 1024;
+    w.add(job(log, 'a', [0, big, 7]), () => log.push('done'));
+    w.add(job(log, 'b', [big, 3]));
     w.run();
-    expect(log).toEqual(['a0', 'a5']);
+    expect(log).toEqual(['a0', `a${big}`]);
     w.run();
-    expect(log).toEqual(['a0', 'a5', 'a7']);
+    expect(log).toEqual(['a0', `a${big}`, 'a7', 'done', `b${big}`]);
     w.run();
-    expect(log).toEqual(['a0', 'a5', 'a7', 'done', 'b0', 'b3']);
+    expect(log.at(-1)).toBe('b3');
   });
   it('does everything at once behind a loading screen', () => {
     const log: string[] = [], w = new FrameWork();

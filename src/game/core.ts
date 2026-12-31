@@ -149,13 +149,26 @@ export class Game implements Stage {
     g.carFx.prepare();
     for (const t of [pipeline.volumetrics, pipeline.lens]) t.prepare(pipeline.renderer);
     g.scene.add(g.shaders.group);
-    // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
-    warmUp([g.scene, pipeline.volumetrics.lights], () => {
-      for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0, [g.city.ground, g.effects.marks.mesh]);
-    });
+    g.warm();
     g.shaders.group.removeFromParent();
     g.render(0);
     return g;
+  }
+
+  /** Draw everything once, seen or not, so that no shader has to be built while driving. */
+  private warm() {
+    const { pipeline, scene, shadow } = this;
+    // At night there are no shadows, but day may come.
+    const resting = !shadow.autoUpdate;
+    shadow.autoUpdate = true;
+    if (resting) shadow.aim(pipeline.camera, this.session.player.h, cityUniforms.uSunDir.value, this.q.shadowReach || 1);
+    // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
+    warmUp([scene, pipeline.volumetrics.lights], () => {
+      for (let i = 0; i < 2; i++) pipeline.render(scene, 0, [this.city.ground, this.effects.marks.mesh]);
+    });
+    if (!resting) return;
+    shadow.autoUpdate = false;
+    shadow.invalidate();
   }
 
   setTime(id: TimeId) {

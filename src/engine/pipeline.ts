@@ -116,6 +116,8 @@ export class Pipeline {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
+    // Asking after errors makes the page wait for every shader.
+    r.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer = r;
     this.camera.layers.enable(NO_REFLECT);
     // Some older phones can sample half-float textures but not draw to them.
