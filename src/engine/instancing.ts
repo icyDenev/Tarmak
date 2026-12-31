@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { LodSet, LodShape } from '../contracts/lodSet';
 import { cascadeOf, CASTS, limitCasters, MOVE, SEEN, sendFirst, type View } from './cull';
 import { NO_REFLECT } from './reflection';
 import { CASCADES } from './sunShadow';
@@ -87,15 +88,6 @@ bool dissolved(vec2 band) {
 }
 `;
 
-/** A simple shape for copies that are far away. */
-export interface Simple {
-  geometry: THREE.BufferGeometry;
-  /** Metres from the camera at which it has taken over from the full shape. */
-  from: number;
-  /** How many copies of the full shape there may be. The capacity of the field is that of the simple one. */
-  full: number;
-}
-
 /**
  * A prop type drawn with one InstancedMesh, or two if there is a simple shape for copies far away. Copies within `radius` of the camera are kept at hand; the list
  * is refreshed when the camera has moved far enough to matter. Of those, only the ones in view are drawn.
@@ -112,6 +104,9 @@ export class InstanceField {
   onList: (() => void) | null = null;
   /** Where the copies of `near` stand. */
   private placed: Float32Array;
+  private readonly simple: LodShape | null;
+  /** How many copies of the full shape there may be, where there is a simple one. */
+  private readonly some: number;
   /** How many copies can be kept at hand. */
   private readonly capacity: number;
   /** Distance at which the simple shape takes over now, and what it was when `live` was chosen. */
@@ -138,9 +133,12 @@ export class InstanceField {
   private spare: number[] = [];
 
   /** `open` fields take in and lose copies later on; `coloured` says whether those have a colour each. */
-  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly items: Placement[], public radius: number, capacity: number, private lights = false, open?: { coloured: boolean }, private simple?: Simple) {
+  constructor(shapes: LodSet, material: THREE.Material, readonly items: Placement[], public radius: number, private lights = false, open?: { coloured: boolean }) {
+    const [{ geometry, cap: full }] = shapes, last = shapes[shapes.length - 1], capacity = last.cap;
+    const simple = (this.simple = shapes.length > 1 ? last : null);
+    this.some = full;
     this.capacity = Math.max(1, open ? capacity : Math.min(capacity, items.length));
-    this.mesh = new THREE.InstancedMesh(geometry, material, Math.min(this.capacity, simple?.full ?? Infinity));
+    this.mesh = new THREE.InstancedMesh(geometry, material, Math.min(this.capacity, full));
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     limitCasters(this.mesh, (c) => this.casters[c]);
@@ -235,7 +233,7 @@ export class InstanceField {
     const reach = (sorted ? sorted[n - 1][0] : r) - r * STEP;
     if (this.simple) {
       // How many trees fit in changes from street to street, and each of them would show that. So the distances follow slowly.
-      const { from, full: some } = this.simple;
+      const { from } = this.simple, some = this.some;
       const margin = r * STEP + MOVE + 1;
       const close = found.filter((i) => away(i) < from + margin);
       const mostFull = close.length > some ? Math.min(from, byDistance(close)[some - 1][0] - margin) : from;

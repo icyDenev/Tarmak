@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BUMPER, holds, PROP_MATERIAL, type PropBreak, type PropHit } from '../contracts/propBreak';
 import type { InstanceField, Placement } from '../engine/instancing';
 import type { BrokenPost, CollisionWorld, PostKind, PostRule } from './collision';
 import { type LooseThings, RigidBody } from './loose';
@@ -51,8 +52,9 @@ export interface Snapped {
   z: number;
   vx: number;
   vz: number;
-  /** False when it was only shaken. */
-  broken: boolean;
+  how: PropBreak;
+  /** Newton-seconds that it took. */
+  impulse: number;
   /** Middle height and radius of a tree's crown, in metres. */
   crown?: { y: number; r: number };
 }
@@ -112,14 +114,14 @@ export class Breakables {
       item.down = true;
       this.swaying = this.swaying.filter((s) => s.field !== o.field || s.index !== o.index);
       const crown = o.kind === 'tree' ? this.fell(o.field, o.index, item, hit) : this.topple(o.field, o.index, item, o.kind, hit);
-      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz, broken: true, crown });
+      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz, how: 'break', impulse: hit.impulse, crown });
     }
     this.world.broken.length = 0;
     return out;
   }
 
-  /** A post was hit and held. `nx`, `nz` is the way it was pushed. */
-  shake(id: number, nx: number, nz: number, speed: number): Snapped | null {
+  /** A prop was hit and held. */
+  shake({ post: id, nx, nz, speed, impulse }: PropHit): Snapped | null {
     const o = this.owner.get(id);
     if (!o || o.field.items[o.index].down) return null;
     const item = o.field.items[o.index];
@@ -132,7 +134,7 @@ export class Breakables {
     if (rule && rule.strength !== Infinity) s.bent = Math.min(0.3, s.bent + speed * 0.006 * soft);
     item.lean = s.bent;
     if (!old) this.swaying.push(s);
-    return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, broken: false, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
+    return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, how: holds(PROP_MATERIAL[o.kind]), impulse, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
   }
 
   /** Cut a tree of every kind now, so that the first one to be hit does not hold up the game. */
@@ -194,7 +196,7 @@ export class Breakables {
     body.q.setFromAxisAngle(UP, item.yaw);
     // Struck at bumper height: tall poles are swept off their feet, low things fly ahead of the car.
     const share = kind === 'lamp' || kind === 'signal' ? 0.9 : 0.95;
-    body.strike(new THREE.Vector3(0, 0.45 - half.y, 0), new THREE.Vector3(hit.vx * share, 0.5 + speed * (half.y < 1 ? 0.12 : 0.02), hit.vz * share));
+    body.strike(new THREE.Vector3(0, BUMPER - half.y, 0), new THREE.Vector3(hit.vx * share, 0.5 + speed * (half.y < 1 ? 0.12 : 0.02), hit.vz * share));
     this.follow(field, index, item, body, new THREE.Vector3(0, half.y / item.sy, 0));
     return undefined;
   }

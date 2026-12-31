@@ -4,7 +4,8 @@ import type { InputManager } from '../input/input';
 import { CAMERA_NAMES } from '../engine/cameraRig';
 import { isTouch } from '../settings';
 import { clamp } from '../util';
-import type { CarDamage } from '../vehicles/damage';
+import type { HudCue } from '../contracts/hudCue';
+import type { CarDamage, Fault } from '../vehicles/damage';
 import type { City } from '../world/city';
 import { landAt } from '../world/terrain';
 import type { CityMap } from '../world/osmLoader';
@@ -22,6 +23,20 @@ export interface HudHooks {
   onCondition: (open: boolean) => void;
 }
 const TIME_NAMES: Record<TimeId, string> = { day: 'Day', golden: 'Golden hour', night: 'Night, wet roads' };
+const FAULTS: Record<Fault, string> = {
+  radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
+  wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead', overturned: 'Car overturned',
+};
+function wording(c: HudCue): string {
+  switch (c.kind) {
+    case 'fault': return FAULTS[c.part];
+    case 'heat': return `Heat ${c.level}`;
+    case 'busted': return 'BUSTED';
+    case 'start': return c.wanted ? 'Heat 1: get moving' : isTouch() ? 'Drag the screen to look around' : 'W A S D to drive, drag to look around';
+    case 'camera': return `${CAMERA_NAMES[c.index]} camera`;
+    case 'time': return TIME_NAMES[c.time];
+  }
+}
 
 /** Setting a text makes the browser lay out the page again, even when it is the same text. */
 const write = (el: HTMLElement, text: string) => {
@@ -146,16 +161,11 @@ export class Hud {
   showMeter(fps: number, slowest: number, game: number, picture: number, sharpness: number) {
     this.meter.textContent = `${Math.round(fps)} fps, slowest ${Math.round(slowest)} ms\nGame ${game.toFixed(1)} ms\nPicture ${picture.toFixed(1)} ms\nSharpness ${Math.round(sharpness * 100)}%`;
   }
-  showTime(t: TimeId) {
-    this.flash(TIME_NAMES[t]);
-  }
-  showCamera(i: number) {
-    this.flash(`${CAMERA_NAMES[i]} camera`);
-  }
-  flash(text: string, alert = false, seconds = 1.8) {
-    this.note.textContent = text;
-    this.note.className = `note on${alert ? ' alert' : ''}`;
-    this.noteTimer = seconds;
+  /** Tell the player something. A new cue takes the place of the one before it. */
+  cue(c: HudCue) {
+    this.note.textContent = wording(c);
+    this.note.className = `note on${c.severity === 'critical' ? ' alert' : ''}`;
+    this.noteTimer = c.seconds ?? 1.8;
   }
 
   /** Open or close the list of the car's parts. */

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { CityConfig, CityId, QualityConfig } from '../config';
+import { oneShape } from '../contracts/lodSet';
+import { setPasses } from '../contracts/passes';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
-import { InstanceField, type Placement, type Simple } from '../engine/instancing';
+import { FrameWork, type Job } from '../engine/frameWork';
+import { InstanceField, type Placement } from '../engine/instancing';
 import type { RayScene, RayWatcher, TreeKind } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
@@ -14,18 +17,17 @@ import { type CanopyArrays, canopyMaterial, canopyMesh, canopyUniforms } from '.
 import { type Adopted, CollisionWorld, type PostKind } from './collision';
 import { type GroundArrays, buildWater, groundMaterials, groundMeshes, seaUniforms } from './ground';
 import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
-import { HOTEL_NAME, placeProps, type PlaceProp } from './places';
+import { HOTEL_NAME } from './places';
+import { nearReach, PROP_KINDS, propSpec } from './props/registry';
 import { buildScreens } from './nyc/screens';
-import { buildSteam, meshBin, NYC_PROPS, type StreetProp } from './nyc/street';
-import { fenceGeometry, mastGeometry } from './streetKit';
+import { buildSteam } from './nyc/street';
 import { signMaterial, type Board, SignAtlas } from './shops';
 import { type Footings, SurfaceMap, surfaceKind } from './surfaces';
 import { landAt, onDeck, useTerrain } from './terrain';
 import { TileMaker } from './tileMaker';
 import type { Region } from './region';
 import { type Bounds, type CityMap, inBounds } from './osmLoader';
-import { LAMP_HEAD, leafTime, lampGeometry, makeLeafMaterial, makePropMaterial, signalGeometry, simpleTree, smallProps, treeGeometry } from './propModels';
-import { FIXTURE_REACH, fixtureGeometry, ON_PAVEMENT, type FixtureKind, type PavementKind } from './facade/furniture';
+import { LAMP_HEAD, leafTime, makeLeafMaterial, makePropMaterial } from './propModels';
 import { buildingMaterial } from './facade/material';
 import { makeFacadeSet, type FacadeSet } from './facade/textures';
 import { makeMicroTexture } from './micro';
@@ -78,9 +80,6 @@ export { signalGroup };
 const SIGNS = 'signs';
 /** Tiles are made by this many threads at once. */
 const WORKERS = 2;
-/** Every kind of prop that a whole city may have. */
-const KINDS = ['lamp', 'mast', 'fence', 'bush', 'signal', 'tree', 'parkTree', 'conifer', 'bollard', 'bin', 'extra', 'barrier', 'railing', 'aircon', 'statue', 'fountain', 'chair', ...Object.keys(placeProps), ...Object.keys(FIXTURE_REACH)];
-
 interface SignField {
   f: InstanceField;
   attrs: THREE.InstancedBufferAttribute[];
@@ -96,6 +95,9 @@ function unpackGeometry(p: PackedGeometry) {
   return g;
 }
 
+/** Bytes that a shape takes on its way to the graphics card. */
+const sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
+
 /** Fill areas on a canvas, each with its holes. */
 function trace(g: CanvasRenderingContext2D, areas: number[][][]) {
   for (const rings of areas) {
@@ -108,19 +110,6 @@ function trace(g: CanvasRenderingContext2D, areas: number[][][]) {
   }
 }
 
-/** One kind of prop: its shape and material, how far away it is drawn and how many at most. */
-interface PropSpec {
-  geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-  radius: number;
-  cap: number;
-  shadow?: boolean;
-  mirror?: boolean;
-  post?: PostKind;
-  coloured?: boolean;
-  /** Drawn instead of the full shape further away. */
-  simple?: Simple;
-}
 /** What was put in the scene for one patch. */
 interface Placed {
   patch: Patch;
@@ -145,15 +134,12 @@ interface Tile {
   lit: Set<Tile>;
 }
 
-/** A tile is built in full when it comes this close, by the scale of the props, and let go this much further out. */
-const nearReach = (q: QualityConfig) => 220 + 240 * q.propScale;
+/** A tile that was built in full is let go this much further out than `nearReach`. */
 const LET_GO = 100;
 /** Side of the ground that the light map of a whole city covers, in tiles. It repeats from there. */
 const LIT_TILES = 4;
 /** Copies that are unpacked in one go. */
 const BATCH = 400;
-/** Milliseconds of each frame that putting up new tiles may take. */
-const BUDGET = 1.5;
 
 /** Everything that stands still in a city. Districts are built at once, whole cities tile by tile around the player. */
 export class City implements Footings {
@@ -222,7 +208,7 @@ export class City implements Footings {
       this.atlas = new SignAtlas([HOTEL_NAME, ...region.shared.names, ...region.spareShops.map((s) => s.name), ...region.shared.exits.map((e) => e.n).filter(Boolean)]);
       this.startLampMap((region.tile * LIT_TILES) / 2);
       // Every kind of prop is there from the start, so that its shader is ready before the first one is needed.
-      for (const kind of KINDS) if (kind !== 'parkTree' || config.tree === 'palm') this.fieldFor(kind, null);
+      for (const kind of PROP_KINDS) if (kind !== 'parkTree' || config.tree === 'palm') this.fieldFor(kind, null);
       this.canopyMat = canopyMaterial();
       this.disposables.push(this.canopyMat);
       this.addWater(buildWater(map));
@@ -255,60 +241,21 @@ export class City implements Footings {
 
   // ---- patches -----------------------------------------------------------------------------------
 
-  private propSpec(kind: string): PropSpec {
-    const { config, propMat, leafMat, q: { propScale: k }, map: { region } } = this;
-    // Woods come right up to the road, which takes more trees than a street does.
-    const woods = region ? 1.5 : 1;
-    // In a whole city, a tile that has come within reach still needs a moment to be built.
-    const reach = region ? nearReach(this.q) - 90 : 250 + 200 * k;
-    const wood = (kind: Parameters<typeof simpleTree>[0], full: number, cap: number) => ({ geometry: treeGeometry(kind), material: leafMat, radius: reach, cap: Math.round(cap * k), shadow: true, post: 'tree' as const, coloured: true, simple: { geometry: simpleTree(kind), from: 40 + 70 * k, full } });
-    switch (kind) {
-      case 'lamp': return { geometry: lampGeometry(config.american), material: propMat, radius: 420 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
-      case 'mast': return { geometry: mastGeometry(), material: propMat, radius: 520 * k, cap: 420, shadow: true, mirror: true, post: 'lamp' };
-      case 'fence': return { geometry: fenceGeometry(), material: propMat, radius: 130 * k, cap: 220, shadow: true, post: 'bollard' };
-      case 'bush': return { geometry: treeGeometry('bush'), material: leafMat, radius: 150 * k, cap: Math.round(620 * k), shadow: true, coloured: true };
-      case 'signal': return { geometry: signalGeometry(config.american), material: propMat, radius: 380 * k, cap: 200, mirror: true, post: 'signal' };
-      case 'tree': return { ...wood(config.tree, 420 * woods, 2800), mirror: true };
-      case 'parkTree': return wood('boulevard', 260, 1000);
-      case 'conifer': return wood('conifer', 160 * woods, 1000);
-      case 'bollard': return { geometry: smallProps.bollard(), material: propMat, radius: 90, cap: 160, post: 'bollard' };
-      case 'bin': return { geometry: config.id === 'nyc' ? meshBin() : smallProps.bin(), material: propMat, radius: 110, cap: 70, post: 'bin' };
-      case 'extra': return { geometry: config.american ? smallProps.hydrant() : smallProps.bench(), material: propMat, radius: 110, cap: 70, post: config.american ? 'hydrant' : 'bench' };
-      case 'barrier': return { geometry: smallProps.barrier(), material: propMat, radius: 400, cap: 120, mirror: true };
-      case 'railing': return { geometry: smallProps.railing(), material: propMat, radius: 260, cap: 420 };
-      case 'aircon': return { geometry: smallProps.aircon(), material: propMat, radius: 380 * k, cap: 260 };
-      case 'tank': return { geometry: smallProps.tank(), material: propMat, radius: 420 * k, cap: 160, shadow: true };
-      case 'statue': return { geometry: smallProps.statue(), material: propMat, radius: 200, cap: 40, shadow: true };
-      case 'fountain': return { geometry: smallProps.fountain(), material: propMat, radius: 220, cap: 30, shadow: true };
-      case 'chair': return { geometry: smallProps.chair(), material: propMat, radius: 90, cap: 260, post: 'bin' };
-    }
-    if (kind in placeProps) {
-      const beach = kind === 'parasol' || kind === 'straw' || kind === 'lounger' || kind === 'table';
-      return { geometry: placeProps[kind as PlaceProp](), material: propMat, radius: (kind === 'lounger' || kind === 'table' ? 80 : 170) * k, cap: Math.round((beach ? 170 : 90) * k), shadow: kind !== 'lounger', post: beach ? 'bin' : undefined };
-    }
-    if (kind in NYC_PROPS) {
-      const p = NYC_PROPS[kind as StreetProp];
-      return { geometry: p.model(), material: propMat, radius: p.reach * k, cap: Math.round(p.cap * k), shadow: p.shadow, post: p.breaks };
-    }
-    const fixture = kind as FixtureKind | PavementKind;
-    const [radius, cap] = FIXTURE_REACH[fixture];
-    const street = ON_PAVEMENT.has(fixture);
-    return { geometry: fixtureGeometry[fixture](), material: street ? propMat : this.fixtureMat, radius: radius * k, cap: Math.round(cap * k), shadow: fixture === 'balconySolid' || fixture === 'balconyClosed' || fixture === 'awning', post: street ? 'bin' : undefined };
-  }
-
   /** The field that draws a kind of prop. `items` are all there will ever be; null for a field that is filled and emptied later. */
   private fieldFor(kind: string, items: Placement[] | null): InstanceField {
     let f = this.fields.get(kind);
     if (f) return f;
-    const { geometry, material, radius, cap, shadow, mirror, post, coloured, simple } = this.propSpec(kind);
-    f = new InstanceField(geometry, material, items ?? [], radius, cap, kind === 'lamp' || kind === 'mast' || kind === 'signal', items ? undefined : { coloured: !!coloured }, simple);
+    const { shapes, material, radius, passes, post, coloured } = propSpec(kind, {
+      config: this.config, propScale: this.q.propScale, treeReach: this.map.region ? nearReach(this.q) - 90 : 250 + 200 * this.q.propScale, wooded: !!this.map.region,
+      materials: { prop: this.propMat, fixture: this.fixtureMat, leaf: this.leafMat },
+    });
+    f = new InstanceField(shapes, material, items ?? [], radius, kind === 'lamp' || kind === 'mast' || kind === 'signal', items ? undefined : { coloured: !!coloured });
     // Every prop shares one shader, which reads a per-instance state.
     for (const mesh of f.meshes) {
       mesh.geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count), 1));
-      mesh.castShadow = !!shadow;
       if (material.userData.depth) mesh.customDepthMaterial = material.userData.depth;
       mesh.receiveShadow = true;
-      if (!mirror) mesh.layers.set(NO_REFLECT);
+      setPasses(mesh, passes);
       this.group.add(mesh);
       this.disposables.push(mesh.geometry, mesh);
     }
@@ -442,8 +389,8 @@ export class City implements Footings {
 
   private tiles = new Map<string, Tile>();
   private maker: TileMaker | null = null;
-  /** Tiles that are being put up, step by step. */
-  private jobs: Generator<void>[] = [];
+  /** Tiles are put up step by step. */
+  private work = new FrameWork();
   private askedAt = new THREE.Vector2(Infinity, Infinity);
 
   /** Build what can be seen from a point. The rest of the city follows while driving. */
@@ -457,8 +404,7 @@ export class City implements Footings {
     for (let left = total; left > 0; left = wanted()) {
       progress(1 - left / total);
       await new Promise((r) => setTimeout(r, 8));
-      for (const j of this.jobs) for (const _ of j) { /* nobody is playing yet */ }
-      this.jobs.length = 0;
+      this.work.finish();
       this.request(x, z);
     }
     this.lightPatches.length = 0;
@@ -510,7 +456,8 @@ export class City implements Footings {
     const kind = far ? 'far' : 'near';
     t.busy[kind] = true;
     this.maker!.make(t.col, t.row, far).then(
-      (patch) => this.jobs.push(this.putUp(t, patch, far)),
+      // There may be one to let go of once it is up.
+      (patch) => this.work.add(this.putUp(t, patch, far), () => (this.askedAt.x = Infinity)),
       (e) => {
         console.error(`Tile ${t.col}, ${t.row}`, e);
         t.busy[kind] = false;
@@ -524,7 +471,7 @@ export class City implements Footings {
   }
 
   /** Bring a finished tile into the scene over several frames, and swap it for its other version once it is complete. */
-  private *putUp(t: Tile, patch: Patch, far: boolean): Generator<void> {
+  private *putUp(t: Tile, patch: Patch, far: boolean): Job {
     const placed = this.place(patch, far);
     // Sent to the graphics card one by one, without being drawn.
     const real = placed.meshes.map((m) => ({ m, cull: m.frustumCulled, parent: m.parent! }));
@@ -536,8 +483,7 @@ export class City implements Footings {
     yield;
     for (const { m, parent } of real) {
       parent.add(m);
-      this.uploaded = true;
-      yield;
+      yield sizeOf(m.geometry);
     }
     if (far) t.far = placed;
     else {
@@ -554,21 +500,13 @@ export class City implements Footings {
     if (far && t.near) this.show(placed, false);
     t.busy[far ? 'far' : 'near'] = false;
   }
-  /** A new shape waits to be sent to the graphics card, which is enough for one frame. */
-  private uploaded = false;
 
   private stream(x: number, z: number) {
     if (Math.hypot(x - this.askedAt.x, z - this.askedAt.y) > 12) {
       this.askedAt.set(x, z);
       this.request(x, z);
     }
-    const start = performance.now();
-    this.uploaded = false;
-    while (this.jobs.length && !this.uploaded && performance.now() - start < BUDGET) if (this.jobs[0].next().done) {
-      this.jobs.shift();
-      // There may be one to let go of now.
-      this.askedAt.x = Infinity;
-    }
+    this.work.run();
   }
 
   /** What the wheels stand on. */
@@ -644,7 +582,7 @@ export class City implements Footings {
     const geo = new THREE.BoxGeometry(1, 1, 0.14);
     geo.translate(0, 0, 0.07);
     const mat = signMaterial(atlas);
-    const f = new InstanceField(geo, mat, boards.map(signItem), radius * this.q.propScale, cap, false, region ? { coloured: false } : undefined);
+    const f = new InstanceField(oneShape(geo, cap), mat, boards.map(signItem), radius * this.q.propScale, false, region ? { coloured: false } : undefined);
     const attrs = ['iRect', 'iBack', 'iInk'].map((name, i) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(f.mesh.instanceMatrix.count * (i ? 3 : 4)), i ? 3 : 4);
       geo.setAttribute(name, a);
@@ -838,7 +776,7 @@ export class City implements Footings {
     for (const s of hit) {
       if (s.kind === 'lamp') this.douse(s.item);
       // The street names come down with their pole.
-      if (s.kind === 'signal' && s.broken) this.dropSigns(s.item.x, s.item.z, 0, 0, 99, 0.6);
+      if (s.kind === 'signal' && s.how === 'break') this.dropSigns(s.item.x, s.item.z, 0, 0, 99, 0.6);
     }
     if (hit.length) this.showStates();
     this.breakables.update(dt);

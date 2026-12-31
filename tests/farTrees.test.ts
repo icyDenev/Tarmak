@@ -8,7 +8,7 @@ const tree = (x: number, z = 0): Placement => ({ x, y: 0, z, yaw: x, sx: 1.2, sy
 /** A camera that sees everything, with nothing throwing shadows. */
 const everything = (x: number, version: number) => ({ version, lastCascade: () => -1, sees: () => 1, away: (px: number, pz: number) => Math.hypot(px - x, pz) }) as unknown as View;
 const field = (items: Placement[], full: number, cap = 5000) => {
-  const f = new InstanceField(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), items, 400, cap, false, undefined, { geometry: new THREE.BoxGeometry(), from: 100, full });
+  const f = new InstanceField([{ geometry: new THREE.BoxGeometry(), from: 0, cap: full }, { geometry: new THREE.BoxGeometry(), from: 100, cap }], new THREE.MeshBasicMaterial(), items, 400);
   for (const m of f.meshes) m.geometry.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(m.instanceMatrix.count), 1));
   return f;
 };

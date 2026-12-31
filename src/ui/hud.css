@@ -1,0 +1,99 @@
+/* ---- HUD ---- */
+.hud { position: absolute; inset: 0; text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
+.corner { position: absolute; top: calc(12px + var(--t)); left: calc(14px + var(--l)); width: 122px; }
+.minimap { width: 122px; height: 122px; border-radius: 50%; border: 2px solid rgb(243 241 234 / 0.75); display: block; }
+.street { position: absolute; top: 2px; left: 132px; max-width: min(34vw, 260px); width: max-content; font-weight: 700; font-size: 14px; line-height: 1.15; padding: 6px 10px 4px; border-radius: 4px; box-shadow: inset 0 0 0 2px currentColor, 0 0 0 2px var(--bg, transparent); outline: 2px solid transparent; opacity: 0; transition: opacity 0.25s; text-shadow: none; }
+.street.on { opacity: 1; }
+.meter { position: absolute; top: 128px; left: 4px; width: max-content; margin: 0; font-size: 11px; font-weight: 600; line-height: 1.25; white-space: pre; font-variant-numeric: tabular-nums; }
+.tools { position: absolute; top: calc(12px + var(--t)); right: calc(14px + var(--r)); display: flex; gap: 8px; }
+.round { width: 46px; height: 46px; border-radius: 50%; background: rgb(11 12 14 / 0.55); display: grid; place-items: center; font-size: 21px; }
+.heat { position: absolute; top: calc(14px + var(--t)); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 3px; font-weight: 700; font-size: 13px; }
+.heat div { display: flex; gap: 4px; }
+.heat i { width: 24px; height: 9px; background: linear-gradient(90deg, rgb(255 255 255 / 0.55) calc(var(--next, 0) * 100%), rgb(11 12 14 / 0.6) 0); border-radius: 2px; }
+.heat i.on:nth-child(odd) { background: var(--red); animation: strobe 0.9s steps(1) infinite; }
+.heat i.on:nth-child(even) { background: var(--blue); animation: strobe 0.9s steps(1) -0.45s infinite; }
+.clock { font-variant-numeric: tabular-nums; font-size: 17px; line-height: 1.1; }
+@keyframes strobe { 50% { filter: brightness(1.6); } }
+.speed { position: absolute; right: calc(16px + var(--r)); bottom: calc(18px + var(--b)); display: flex; align-items: flex-end; gap: 7px; text-shadow: inherit; padding: 0 8px; }
+.speed b { font-size: 62px; font-weight: 900; line-height: 0.78; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+.speed div { display: grid; justify-items: start; line-height: 1.1; font-weight: 700; font-size: 14px; }
+.speed i { font-style: normal; font-size: 21px; color: var(--lane); order: -1; }
+body:has(.touch:not([hidden])) .speed { right: calc(206px + var(--r)); bottom: calc(62px + var(--b)); }
+.note { position: absolute; top: 25%; left: 50%; transform: translate(-50%, 8px); font-size: 23px; font-weight: 800; opacity: 0; transition: opacity 0.2s, transform 0.2s; text-align: center; width: max-content; max-width: 90vw; }
+.note.on { opacity: 1; transform: translate(-50%, 0); }
+.note.alert { font-size: 36px; font-weight: 900; letter-spacing: -0.03em; }
+.tow { position: absolute; top: calc(25% + 52px); left: 50%; transform: translateX(-50%); min-height: 48px; padding: 0 22px; white-space: nowrap; border-radius: 6px; background: var(--lane); color: var(--tar); font-weight: 800; font-size: 18px; pointer-events: auto; text-shadow: none; }
+.tow[hidden] { display: none; }
+.hud.over .note { font-size: clamp(70px, 17vw, 180px); top: 32%; line-height: 0.9; }
+.hud.over > :not(.note) { opacity: 0; pointer-events: none; }
+
+.condition { position: absolute; top: calc(66px + var(--t)); right: calc(14px + var(--r)); display: flex; align-items: stretch; gap: 8px; padding: 6px 4px 6px 10px; border-radius: 12px; background: rgb(11 12 14 / 0.6); text-align: left; text-shadow: none; line-height: 1.1; }
+.condition canvas { width: 112px; height: 124px; }
+.condition small { display: block; font-size: 11px; color: #c3c5c0; }
+.condition b { display: block; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.condition u { display: block; height: 4px; border-radius: 2px; background: rgb(243 241 234 / 0.16); overflow: hidden; margin-top: 3px; }
+.condition u i { display: block; height: 100%; border-radius: 2px; transform-origin: 0 0; }
+.gauges { display: flex; flex-direction: column; justify-content: space-evenly; width: 50px; }
+.parts { display: none; width: 122px; align-content: space-between; }
+.condition.open .parts { display: grid; }
+.parts > span { display: grid; grid-template-columns: 1fr auto; font-size: 12px; }
+.parts em { font-style: normal; font-weight: 700; }
+.parts u { grid-column: 1 / -1; height: 3px; margin-top: 1px; }
+
+.busted { position: absolute; left: 50%; bottom: calc(10px + var(--b)); width: min(340px, 62vw); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 6px; background: rgb(11 12 14 / 0.78); opacity: 0; transition: opacity 0.35s; }
+.busted.on { opacity: 1; transition-duration: 0.08s; }
+.busted span { font-weight: 900; font-size: 14px; padding-top: 2px; }
+.busted div { flex: 1; height: 12px; border-radius: 2px; background: #33373c; overflow: hidden; }
+.busted i { display: block; height: 100%; background: var(--red); transform: scaleX(0); transform-origin: 0 0; }
+.busted.urgent { animation: urgent var(--beat, 0.6s) steps(1) infinite; }
+.busted.urgent i { animation: urgentfill var(--beat, 0.6s) steps(1) infinite; }
+@keyframes urgent { 0% { box-shadow: 0 0 0 3px var(--red), 0 0 34px var(--red); } 50% { box-shadow: 0 0 0 3px var(--blue), 0 0 34px var(--blue); } }
+@keyframes urgentfill { 0% { background: var(--red); } 50% { background: var(--blue); } }
+
+.touch { position: absolute; inset: 0; }
+.pad { position: relative; border-radius: 14px; background: rgb(11 12 14 / 0.42); border: 2px solid rgb(243 241 234 / 0.5); font-weight: 800; display: grid; place-items: center; touch-action: none; }
+.pad.on { background: rgb(243 241 234 / 0.85); color: var(--tar); text-shadow: none; }
+.steer { position: absolute; left: calc(16px + var(--l)); bottom: calc(18px + var(--b)); display: flex; gap: 10px; }
+.arrow { width: 84px; height: 92px; font-size: 40px; }
+.pedals { position: absolute; right: calc(16px + var(--r)); bottom: calc(18px + var(--b)); display: grid; grid-template: 'hand gas' auto 'brake gas' auto / 76px 84px; gap: 10px; }
+.hand { grid-area: hand; height: 58px; }
+.brake { grid-area: brake; height: 84px; }
+.gas { grid-area: gas; }
+.gas.on { background: var(--lane); }
+.brake.on, .hand.on { background: var(--red); color: var(--paint); }
+.wheel { position: absolute; left: calc(18px + var(--l)); bottom: calc(16px + var(--b)); width: 158px; height: 158px; border-radius: 50%; border: 17px solid rgb(28 30 33 / 0.85); box-shadow: 0 0 0 2px rgb(243 241 234 / 0.5), inset 0 0 0 2px rgb(243 241 234 / 0.35); pointer-events: auto; touch-action: none; }
+.wheel i { position: absolute; left: 0; right: 0; top: 50%; height: 22px; margin-top: -8px; background: rgb(28 30 33 / 0.85); }
+.wheel i::after { content: ''; position: absolute; left: 50%; top: 0; width: 24px; height: 72px; margin-left: -12px; background: inherit; }
+.wheel b { position: absolute; left: 50%; top: -17px; width: 14px; height: 17px; margin-left: -7px; background: var(--lane); }
+
+@media (orientation: portrait) {
+  .street { top: 130px; left: 0; max-width: 60vw; }
+  .corner, .minimap { width: 104px; }
+  .minimap { height: 104px; }
+  .street { top: 112px; max-width: calc(100vw - 226px - var(--l) - var(--r)); }
+  .meter { top: 144px; }
+  .hud:has(.condition.open) .street { opacity: 0; }
+  .heat { top: calc(68px + var(--t)); left: auto; right: calc(14px + var(--r)); transform: none; justify-items: end; }
+  .steer, .pedals, .wheel { bottom: calc(66px + var(--b)); }
+  .arrow { width: 76px; }
+  .speed, body:has(.touch:not([hidden])) .speed { right: auto; left: calc(12px + var(--l)); bottom: calc(176px + var(--b)); }
+  body:has(.touch:not([hidden]) .wheel:not([hidden])) .speed { bottom: calc(242px + var(--b)); }
+  .condition { top: calc(118px + var(--t)); }
+  .note { top: 40%; }
+  .tow { top: calc(40% + 52px); }
+  .busted { width: min(420px, 90vw); bottom: calc(14px + var(--b)); }
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  .corner, .minimap { width: 100px; }
+  .minimap { height: 100px; }
+  .street { left: 110px; }
+  .condition { top: calc(64px + var(--t)); padding-block: 4px; }
+  .condition canvas { width: 103px; height: 114px; }
+  /* Messages and the repair button keep clear of the open list. */
+  .hud:not(.over) .condition.open ~ .note { left: 37%; }
+  .tow { top: calc(196px + var(--t)); }
+  .hud.over .note { top: 5%; font-size: 100px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heat i, .busted, .busted i { animation-duration: 1.6s !important; }
+}

@@ -176,6 +176,8 @@ export interface BrokenPost {
   /** Velocity of the car at the contact. */
   vx: number;
   vz: number;
+  /** Newton-seconds that it takes to bring the post to that velocity. */
+  impulse: number;
 }
 
 const CELL = 24;
@@ -588,7 +590,7 @@ export class CollisionWorld {
   }
   /** Take a post out of the way and report it broken. */
   snap(id: number, vx: number, vz: number, paid: boolean) {
-    this.broken.push({ id, vx, vz, paid });
+    this.broken.push({ id, vx, vz, paid, impulse: (this.rules[id]?.mass ?? 0) * Math.hypot(vx, vz) });
     this.posts[id * 3 + 2] = -1e3;
   }
   wake(car: number) {
