@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { BUILD_VERSION, buildOf, STOCK } from '../src/contracts/build';
-import { FrameWork, type Job } from '../src/engine/frameWork';
+import { beginFrame, claim, FrameWork, type Job } from '../src/engine/frameWork';
 import { emptyMech, readMech } from '../src/mechanics/state';
 import type { CarDamage } from '../src/vehicles/damage';
 import type { Vehicle } from '../src/vehicles/physics';
@@ -20,12 +20,29 @@ describe('work over several frames', () => {
     const log: string[] = [], w = new FrameWork(), big = 128 * 1024;
     w.add(job(log, 'a', [0, big, 7]), () => log.push('done'));
     w.add(job(log, 'b', [big, 3]));
+    beginFrame();
     w.run();
     expect(log).toEqual(['a0', `a${big}`]);
+    beginFrame();
     w.run();
     expect(log).toEqual(['a0', `a${big}`, 'a7', 'done', `b${big}`]);
+    beginFrame();
     w.run();
     expect(log.at(-1)).toBe('b3');
+  });
+  it('lets others go first once it has turned them away', () => {
+    const log: string[] = [], w = new FrameWork(), big = 128 * 1024;
+    w.add(job(log, 'a', [big, big]));
+    beginFrame();
+    w.run();
+    expect(claim(big)).toBe(false);
+    beginFrame();
+    w.run();
+    expect(log).toEqual([`a${big}`]);
+    expect(claim(big)).toBe(true);
+    beginFrame();
+    w.run();
+    expect(log).toEqual([`a${big}`, `a${big}`]);
   });
   it('does everything at once behind a loading screen', () => {
     const log: string[] = [], w = new FrameWork();

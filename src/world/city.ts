@@ -734,11 +734,15 @@ export class City implements Footings {
     const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
     const [cw, ch] = [Math.min(n, Math.ceil(x + w)) - x0, Math.min(n, Math.ceil(y + h)) - y0];
     if (cw < 1 || ch < 1) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
-    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
-    this.lightPatches.push({ canvas, x: x0, y: y0 });
+    // In strips that fit in the share of a frame.
+    const strip = Math.max(1, Math.floor((64 * 1024) / (cw * 4)));
+    for (let from = 0; from < ch; from += strip) {
+      const canvas = document.createElement('canvas'), high = Math.min(strip, ch - from);
+      canvas.width = cw;
+      canvas.height = high;
+      canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, x0, y0 + from, cw, high, 0, 0, cw, high);
+      this.lightPatches.push({ canvas, x: x0, y: y0 + from });
+    }
   }
 
   // ---- per frame -------------------------------------------------------------------------------

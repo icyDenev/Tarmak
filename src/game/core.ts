@@ -13,6 +13,7 @@ import { makeSnowfall, overcastGrade, withWeather } from '../engine/weather';
 import type { Pipeline } from '../engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from '../engine/sky';
 import { CarRays } from '../engine/rays';
+import { beginFrame } from '../engine/frameWork';
 import { NO_REFLECT } from '../engine/reflection';
 import { drivingFocus, Track } from '../engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from '../engine/sunShadow';
@@ -214,6 +215,7 @@ export class Game implements Stage {
 
   /** `dt` is game time (slowed when busted); `real` is wall-clock time. */
   update(dt: number, real: number, input: DriveInput) {
+    beginFrame();
     const { session, city, car } = this;
     const v = session.player;
     if (real > 0) this.slow = dt / real;

@@ -1,3 +1,4 @@
+import { crowded } from './frameWork';
 import * as THREE from 'three';
 import { BAY, FLOOR } from '../world/facade/modules';
 import { groundAt, groundNormal } from '../world/terrain';
@@ -375,6 +376,8 @@ export class CarRays implements RayWatcher {
   }
 
   private learn(renderer: THREE.WebGLRenderer, x: number, z: number, budget: number) {
+    const driving = budget !== Infinity;
+    if (driving && crowded()) return;
     const end = performance.now() + budget;
     do {
       const done = this.field.step(x, z, this.at);
@@ -382,6 +385,8 @@ export class CarRays implements RayWatcher {
       if (!done) continue;
       renderer.copyTextureToTexture(this.patch, this.field.texture, null, this.at);
       rayUniforms.uRayTop.value = this.field.top;
+      // One piece per frame is enough.
+      if (driving) return;
     } while (performance.now() < end);
   }
 

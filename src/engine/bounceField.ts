@@ -1,3 +1,4 @@
+import { claim } from './frameWork';
 import * as THREE from 'three';
 import { FIELD_BLOCKS, type LightJob, type LightReply, type LightSetup, type LightTile, unpackLight } from './bounceTiles';
 
@@ -117,11 +118,15 @@ export class BounceField {
   }
 
   /** Put one tile that has arrived on the graphics card. False if there was none. */
-  private put(renderer: THREE.WebGLRenderer): boolean {
+  private put(renderer: THREE.WebGLRenderer, sparing: boolean): boolean {
     let a = this.arrived.shift();
     // The player may have turned round, or the time of day may have changed, since it was asked for.
     while (a && a.slot.wants !== a.key) a = this.arrived.shift();
     if (!a) return false;
+    if (sparing && !claim(a.tile.byteLength)) {
+      this.arrived.unshift(a);
+      return false;
+    }
     const { n, levels } = this.setup.head;
     const i = this.slots.indexOf(a.slot), side = n * AROUND;
     const x = (i % AROUND) * n, y = Math.floor(i / AROUND) * n;
@@ -150,7 +155,7 @@ export class BounceField {
   /** Keep the square around the player. At most one tile is sent to the graphics card at a time. */
   follow(renderer: THREE.WebGLRenderer, x: number, z: number, dt: number) {
     this.ask(x, z);
-    this.put(renderer);
+    this.put(renderer, true);
     const reach = this.complete(x, z);
     this.at.set(x, z, Math.min(reach, this.at.z + dt * 600));
   }
@@ -160,7 +165,7 @@ export class BounceField {
     this.ask(x, z);
     const end = performance.now() + 8000;
     while (this.slots.some((s) => s.has !== this.name(s.col, s.row)) && performance.now() < end) {
-      while (this.put(renderer)) { /* nobody is playing yet */ }
+      while (this.put(renderer, false)) { /* nobody is playing yet */ }
       await new Promise((r) => setTimeout(r, 4));
     }
     this.at.set(x, z, this.complete(x, z));

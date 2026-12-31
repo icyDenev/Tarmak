@@ -597,7 +597,7 @@ export interface TileGround {
 export function buildGround(map: CityMap, american: boolean, banks: Bank[], paving?: Paving, tile?: TileGround, dress: StreetDress = {}): GroundArrays {
   const { graph, terrain } = map;
   const far = tile?.far ?? false;
-  const b = new GroundBuilder(far ? terrain.half! : terrain.grid, tile ? (far ? 512 : 256) : CHUNK, far ? -1 : 0, tile && map.box);
+  const b = new GroundBuilder(far ? terrain.half! : terrain.grid, tile ? (far ? 512 : 512 / 3) : CHUNK, far ? -1 : 0, tile && map.box);
   const groundAt = (x: number, z: number) => b.y(x, z);
   if (tile) {
     // From afar a cutting looks like a road on the ground, and a tunnel like nothing.
