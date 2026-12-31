@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { build, preview } from 'vite';
-import { BUDGET, CHURN, row, SAMPLERS, SHARE_NAMES, SHARES, STEPS } from './verify/budget.mjs';
+import { BUDGET, CHURN, row, SAMPLERS, SHARE_NAMES, SHARES, STEPS, TRAFFIC_NOISE } from './verify/budget.mjs';
 import * as inPage from './verify/page.mjs';
 import { sheet } from './verify/sheet.mjs';
 
@@ -89,7 +89,7 @@ function driven(result, quality) {
   for (const [k, name] of Object.entries(SHARE_NAMES)) {
     const [calls, thousands] = SHARES[k][quality], at = (i) => log.map((f) => f.shares[k]?.[i] ?? 0);
     rows.push({ ...row(`${name}: calls, P95`, share(at(0), 0.95), calls), slack: 3 });
-    if (thousands) rows.push(row(`${name}: triangles in view`, Math.round(Math.max(...at(1))), thousands * 1000));
+    if (thousands) rows.push(row(`${name}: triangles in view`, Math.round(Math.max(...at(1))), thousands * 1000, k === 'cars' ? TRAFFIC_NOISE : undefined));
   }
   return { rows, errors: problems(result) };
 }
