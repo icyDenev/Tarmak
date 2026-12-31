@@ -8,3 +8,4 @@ dev-dist
 .osm-cache
 sound-sources
 __pycache__
+.verify
