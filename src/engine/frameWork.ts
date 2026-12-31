@@ -4,7 +4,7 @@ export type Job = Generator<number | void>;
 /** Milliseconds of each frame that such work may take. */
 const TIME = 1.5;
 /** Bytes after which the rest waits for the next frame. Props and cars on the move need the other half of the limit in DESIGN_PRINCIPLES.md. */
-const BYTES = 128 * 1024;
+const BYTES = 96 * 1024;
 
 /** Work that may take several frames, one job after the other: whatever is not needed at once goes through here. */
 export class FrameWork {

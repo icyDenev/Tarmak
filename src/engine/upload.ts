@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Job } from './frameWork';
 
 /** Bytes in one go. */
-const PIECE = 64 * 1024;
+const PIECE = 32 * 1024;
 const TYPES = new Map<unknown, number>([[Float32Array, 0x1406], [Uint32Array, 0x1405], [Uint16Array, 0x1403], [Int16Array, 0x1402], [Uint8Array, 0x1401], [Int8Array, 0x1400]]);
 
 /**
