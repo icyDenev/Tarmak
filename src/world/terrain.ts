@@ -55,6 +55,17 @@ export class HeightGrid {
     return out;
   }
 
+  /** Exact slope of the flat triangle under a point. */
+  facet(x: number, z: number, out: { x: number; z: number }) {
+    const u = clamp((x - this.x0) / this.step, 0, this.n - 1), w = clamp((z - this.z0) / this.step, 0, this.rows - 1);
+    const i = Math.min(this.n - 2, Math.floor(u)), j = Math.min(this.rows - 2, Math.floor(w));
+    const k = j * this.n + i, a = this.v[k], d = this.v[k + this.n + 1];
+    const right = this.v[k + 1], below = this.v[k + this.n], upper = u - i >= w - j;
+    out.x = (upper ? right - a : d - below) / this.step;
+    out.z = (upper ? d - right : below - a) / this.step;
+    return out;
+  }
+
   /** The same land with only every `k`th point. */
   coarser(k: number): HeightGrid {
     const n = (this.n - 1) / k + 1, rows = (this.rows - 1) / k + 1;

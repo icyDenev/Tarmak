@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { rayUniforms } from './rays';
+import { pixelSize } from './pixelSize';
 
 /** Objects on this layer are left out of the mirror image (they are small, flat or below the water line). */
 export const NO_REFLECT = 1;
@@ -88,7 +89,10 @@ export class PlanarReflection {
     const old = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     renderer.clear();
+    const size = pixelSize.value.clone();
+    pixelSize.value.set(1 / this.target.width, 1 / this.target.height);
     renderer.render(scene, c);
+    pixelSize.value.copy(size);
     renderer.setRenderTarget(old);
     renderer.shadowMap.autoUpdate = shadows;
     hide.forEach((o, i) => (o.visible = was[i]));

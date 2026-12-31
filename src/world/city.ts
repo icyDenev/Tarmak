@@ -15,7 +15,7 @@ import { LooseThings } from './loose';
 import { wallMesh } from './buildings';
 import { type CanopyArrays, canopyMaterial, canopyMesh, canopyUniforms } from './canopy';
 import { type Adopted, CollisionWorld, type PostKind } from './collision';
-import { type GroundArrays, buildWater, groundMaterials, groundMeshes, seaUniforms } from './ground';
+import { type GroundArrays, buildWater, groundMaterial, groundMeshes, seaUniforms } from './ground';
 import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
 import { HOTEL_NAME } from './places';
 import { nearReach, PROP_KINDS, propSpec } from './props/registry';
@@ -177,7 +177,7 @@ export class City implements Footings {
   private coneAt = new THREE.Vector2(Infinity, Infinity);
   /** Shoreline samples as x, z, water level. */
   private shores: number[][] = [];
-  private groundMats: THREE.Material[];
+  private groundMat: THREE.Material;
   private wallMat: THREE.Material;
   private canopyMat: THREE.Material | null = null;
   private propMat = makePropMaterial();
@@ -195,9 +195,9 @@ export class City implements Footings {
     const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
-    this.groundMats = groundMaterials(config.american, tex.ground, reflection, !!region, config.dress?.walk);
+    this.groundMat = groundMaterial(config.american, tex.ground, reflection, !!region, config.dress?.walk);
     this.wallMat = buildingMaterial(tex.facade, q.interiors);
-    this.disposables.push(...this.groundMats, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
+    this.disposables.push(this.groundMat, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);
     this.disposables.push(this.coneMesh, this.coneMesh.geometry, this.coneMesh.material as THREE.Material);
@@ -280,7 +280,7 @@ export class City implements Footings {
   /** The large shapes of a patch, in the scene. */
   private place(patch: Patch, far = false): Placed {
     const placed: Placed = { patch, meshes: [], geometries: [], solids: null, props: [], parked: [], lamps: [] };
-    for (const m of groundMeshes(patch.ground, this.groundMats, far).meshes) this.mesh(placed, m, this.ground);
+    for (const m of groundMeshes(patch.ground, this.groundMat).meshes) this.mesh(placed, m, this.ground);
     for (const w of patch.walls) {
       const m = this.mesh(placed, wallMesh(w, this.wallMat));
       m.castShadow = !far;
@@ -530,7 +530,7 @@ export class City implements Footings {
   }
 
   private addWater(arrays: GroundArrays) {
-    const { meshes, geometries } = groundMeshes(arrays, this.groundMats);
+    const { meshes, geometries } = groundMeshes(arrays, this.groundMat);
     this.ground.add(...meshes);
     this.disposables.push(...geometries);
   }

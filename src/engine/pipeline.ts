@@ -3,6 +3,7 @@ import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectCo
 import type { Grade, QualityConfig } from '../config';
 import { grainRepeat, grainShift, LensPass, makeGrain } from './lens';
 import { surfaceDetail } from './cityMaterial';
+import { pixelSize } from './pixelSize';
 import { OcclusionPass } from './occlusion';
 import { NO_REFLECT, PlanarReflection } from './reflection';
 import { VolumetricPass } from './volumetrics';
@@ -185,6 +186,7 @@ export class Pipeline {
     this.composer.setSize(w, h);
     this.grade.frame(w, h);
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    pixelSize.value.set(1 / s.x, 1 / s.y);
     this.reflection.configure(this.q.reflection, s.x, s.y);
   }
 
