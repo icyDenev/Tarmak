@@ -13,6 +13,7 @@ npm install
 npm run dev         # http://localhost:5173, also reachable from phones on your Wi-Fi
 npm test            # unit tests
 npm run typecheck   # tsc --noEmit
+npm run verify:game # before/after screenshots and WebGL numbers against the budgets, about 6 minutes; needs Playwright
 npm run build       # type check, bundle and offline precache, into dist/
 npm run preview     # serve dist/, with the service worker
 ```
@@ -132,6 +133,8 @@ Gentle knocks dent the bodywork where they land. From about 9 km/h into somethin
 Lamp posts, signals, bins, benches, bollards and hydrants are knocked over, and trees fall when hit fast enough. Walls lose plaster, shop windows smash and shop signs drop. Parked cars get shoved. Traffic, parked and police cars fold in on the side that was hit and lose paint and lamps (`src/vehicles/bruises.ts`). How hard each thing resists is set in `POST_RULES` in `src/world/breakables.ts`.
 
 ## Speed
+
+The budgets are in `DESIGN_PRINCIPLES.md`. `npm run verify:game` compares this branch with the commit it started from and writes a report, screenshots and a before/after picture to `.verify/`. It uses a software renderer, so it counts draw calls and triangles but says nothing about frame rate on a phone.
 
 Settings, Graphics has a speed readout for trying the game on a phone. "Game" is the time spent on driving, traffic and crashes for one picture, "Picture" the time to hand it to the graphics chip. If both are low and the frame rate is too, the chip itself is the limit.
 

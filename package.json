@@ -9,6 +9,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "verify:game": "node scripts/verify-game.mjs",
     "crash:build": "node scripts/crash/build.mjs",
     "light:bake": "node scripts/light/bake.mjs",
     "maps:fetch": "node scripts/fetch-osm.mjs"
