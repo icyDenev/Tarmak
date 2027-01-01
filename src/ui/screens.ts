@@ -45,6 +45,3 @@ export function summaryScreen(st: RunStats, units: 'kmh' | 'mph', on: { retry: (
       h('button', { type: 'button', onclick: on.car }, 'Change car'),
       h('button', { type: 'button', onclick: on.city }, 'Change city'))));
 }
-
-/** The advice to turn the phone is now on the loading screen. main.ts still asks for a notice, and gets an empty one. */
-export const rotateHint = () => document.createDocumentFragment();

@@ -182,6 +182,11 @@ const menu = {
     const page = await open(settingsFor({ quality: 'low' }), { view: TALL, live: true, sharp: 0.5 });
     for (const [size, label] of [[TALL, 'upright'], [WIDE, 'sideways']]) {
       if (label === 'sideways') await turn(page, size, tally, 'menu to sideways');
+      // The start screen, with no page open.
+      await page.evaluate(() => document.querySelector('.tabs button[aria-selected="true"]')?.click());
+      await page.waitForTimeout(300);
+      await inspect(page, tally, `${label}, start screen`, false);
+      await shot(page, `${label}-start`);
       await page.locator('.tabs button').first().evaluate((e) => e.click());
       // Over the lightest and the darkest paint.
       const paints = await page.locator('.paints button').evaluateAll((all) => {
