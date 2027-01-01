@@ -3,7 +3,8 @@ import { clamp, makeRng } from '../../util';
 import { tileNoise } from '../textures';
 import { drawScenes, SHOP_SCENES, TRADES } from './goods';
 import type { CityId } from '../../config';
-import { BAY, FLOOR, ModulePainter, modulesOf, MODULES } from './modules';
+import { BAY, FLOOR, layerOf, ModulePainter, modulesOf, MODULES } from './modules';
+import { motifs } from './motifs';
 import { ROOM_SCENES, ROOMS } from './rooms';
 
 export interface FacadeSet {
@@ -11,7 +12,7 @@ export interface FacadeSet {
   albedo: THREE.DataArrayTexture;
   /** Normal x and y, roughness. */
   detail: THREE.DataArrayTexture;
-  /** Two texels per module: the recessed opening (x, y, w, h as shares); its depth, the number of alternatives, its layer in the pictures, and half of how coarse its plaster is, plus 1 for offices. */
+  /** Two texels per module: the recessed opening (x, y, w, h as shares); its depth, the number of alternatives, its layer in the pictures, and half of how coarse its plaster is, plus 1 for offices. Then two texels per row of modules: how many, and their numbers. */
   meta: THREE.DataTexture;
   /** Shop interiors: back wall and window display of every trade. */
   goods: THREE.DataArrayTexture;
@@ -40,7 +41,9 @@ export function makeFacadeSet(n: number, city: CityId): FacadeSet {
   const used = modulesOf(city), count = used.length;
   const albedo = new Uint8Array(n * n * 4 * count);
   const detail = new Uint8Array(n * n * 4 * count);
-  const meta = new Float32Array(MODULES.length * 2 * 4);
+  const rows = motifs(), tall = Math.max(MODULES.length, rows.length);
+  const meta = new Float32Array(tall * 4 * 4);
+  rows.forEach((row, i) => meta.set([row.length, ...row.map(layerOf)], i * 16 + 8));
   const make = () => {
     const c = document.createElement('canvas');
     c.width = c.height = n;
@@ -54,7 +57,7 @@ export function makeFacadeSet(n: number, city: CityId): FacadeSet {
     const p = new ModulePainter(g, d, n, id, high);
     m.draw(p);
     const [x, y, w, h] = p.recess;
-    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, li, clamp(p.grain * 7, 0.2, 1) * 0.499 + (m.office ? 1 : 0)], id * 8);
+    meta.set([x / BAY, y / high, w / BAY, h / high, p.depth, m.alts ?? 1, li, clamp(p.grain * 7, 0.2, 1) * 0.499 + (m.office ? 1 : 0)], id * 16);
     const c = g.getImageData(0, 0, n, n).data, e = d.getImageData(0, 0, n, n).data;
     // Canvas rows run downwards, texture rows upwards.
     for (let v = 0; v < n; v++)
@@ -80,7 +83,7 @@ export function makeFacadeSet(n: number, city: CityId): FacadeSet {
         detail[o + 1] = (ny * k * 0.5 + 0.5) * 255;
       }
   });
-  const info = new THREE.DataTexture(meta, 2, MODULES.length, THREE.RGBAFormat, THREE.FloatType);
+  const info = new THREE.DataTexture(meta, 4, tall, THREE.RGBAFormat, THREE.FloatType);
   info.needsUpdate = true;
   const half = Math.max(128, n / 2);
   const set = {

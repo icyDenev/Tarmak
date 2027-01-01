@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUMPER, holds, PROP_MATERIAL, type PropBreak, type PropHit } from '../contracts/propBreak';
 import type { InstanceField, Placement } from '../engine/instancing';
 import type { BrokenPost, CollisionWorld, PostKind, PostRule } from './collision';
+import { BENCH_SLATS, benchPiece, footing } from './props/models';
 import { type LooseThings, RigidBody } from './loose';
 import { BrokenTrees, SNAP_AT } from './timber';
 
@@ -53,6 +54,8 @@ export interface Snapped {
   vx: number;
   vz: number;
   how: PropBreak;
+  /** Made of stone or concrete. */
+  stone?: boolean;
   /** Newton-seconds that it took. */
   impulse: number;
   /** Middle height and radius of a tree's crown, in metres. */
@@ -60,6 +63,48 @@ export interface Snapped {
 }
 
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** Copies of one part that came off something: what flies has a body, what stays does not. The oldest go first. */
+class Pieces {
+  readonly mesh: THREE.InstancedMesh;
+  private bodies: (RigidBody | null)[];
+  private scale: THREE.Vector3[] = [];
+  private head = 0;
+  private m = new THREE.Matrix4();
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, private keep: number, private loose: LooseThings) {
+    this.mesh = new THREE.InstancedMesh(geometry, material, keep);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.userData.share = 'props';
+    this.bodies = Array(keep).fill(null);
+  }
+  add(pose: THREE.Matrix4, body: RigidBody | null = null, scale = ONE) {
+    const i = this.head, old = this.bodies[i];
+    this.head = (this.head + 1) % this.keep;
+    if (old) this.loose.remove(old);
+    this.bodies[i] = body && this.loose.add(body);
+    this.scale[i] = scale;
+    this.mesh.setMatrixAt(i, pose);
+    this.mesh.count = Math.max(this.mesh.count, i + 1);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  update() {
+    let moved = false;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const b = this.bodies[i];
+      if (!b || b.asleep) continue;
+      this.mesh.setMatrixAt(i, this.m.compose(b.pos, b.q, this.scale[i]));
+      moved = true;
+    }
+    if (moved) this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.dispose();
+  }
+}
+const ONE = new THREE.Vector3(1, 1, 1);
 
 /** Street furniture and trees that have been hit, and everything still moving because of it. */
 export class Breakables {
@@ -74,7 +119,7 @@ export class Breakables {
   private q2 = new THREE.Quaternion();
   private p = new THREE.Vector3();
 
-  constructor(private world: CollisionWorld, private loose: LooseThings, american: boolean) {
+  constructor(private world: CollisionWorld, private loose: LooseThings, private american: boolean) {
     this.shape = SHAPE(american);
   }
 
@@ -82,8 +127,10 @@ export class Breakables {
   register(field: InstanceField, kind: PostKind, indices: Iterable<number> = field.items.keys()) {
     this.kinds.set(field, kind);
     for (const index of indices) {
-      const { post } = field.items[index];
-      if (post !== undefined) this.owner.set(post, { field, index, kind });
+      const item = field.items[index];
+      // Which lamps are out is told to both of their shapes.
+      if (kind === 'lamp') item.state ??= 0;
+      if (item.post !== undefined) this.owner.set(item.post, { field, index, kind });
     }
   }
   /** The part of the city that these belong to is being taken away. Call this before the field lets go of them. */
@@ -103,6 +150,15 @@ export class Breakables {
     });
   }
   private kinds = new Map<InstanceField, PostKind>();
+  private parts: Record<'footing' | 'slat' | 'end', Pieces> | null = null;
+  private pieces(material: THREE.Material) {
+    if (!this.parts) {
+      const { loose } = this;
+      this.parts = { footing: new Pieces(footing(), material, 12, loose), slat: new Pieces(benchPiece.slat(), material, 40, loose), end: new Pieces(benchPiece.end(), material, 10, loose) };
+      for (const p of Object.values(this.parts)) this.group.add(p.mesh);
+    }
+    return this.parts;
+  }
 
   /** Start the fall of everything that was broken since the last call. */
   collect(): Snapped[] {
@@ -112,9 +168,10 @@ export class Breakables {
       if (!o) continue;
       const item = o.field.items[o.index];
       item.down = true;
+      if (o.kind === 'lamp') item.state = 3;
       this.swaying = this.swaying.filter((s) => s.field !== o.field || s.index !== o.index);
       const crown = o.kind === 'tree' ? this.fell(o.field, o.index, item, hit) : this.topple(o.field, o.index, item, o.kind, hit);
-      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz, how: 'break', impulse: hit.impulse, crown });
+      out.push({ kind: o.kind, item, x: item.x, z: item.z, vx: hit.vx, vz: hit.vz, how: 'break', stone: this.american && o.kind === 'bollard', impulse: hit.impulse, crown });
     }
     this.world.broken.length = 0;
     return out;
@@ -134,12 +191,15 @@ export class Breakables {
     if (rule && rule.strength !== Infinity) s.bent = Math.min(0.3, s.bent + speed * 0.006 * soft);
     item.lean = s.bent;
     if (!old) this.swaying.push(s);
-    return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, how: holds(PROP_MATERIAL[o.kind]), impulse, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
+    return { kind: o.kind, item, x: item.x, z: item.z, vx: nx * speed, vz: nz * speed, how: holds(this.american && o.kind === 'bollard' ? 'stone' : PROP_MATERIAL[o.kind]), impulse, crown: o.kind === 'tree' ? this.crownOf(o.field, item) : undefined };
   }
 
   /** Cut a tree of every kind now, so that the first one to be hit does not hold up the game. */
   prepare() {
-    for (const [field, kind] of this.kinds) if (kind === 'tree') this.trees(field);
+    for (const [field, kind] of this.kinds) {
+      if (kind === 'tree') this.trees(field);
+      else if (kind === 'lamp' || kind === 'bench') this.pieces(field.mesh.material as THREE.Material);
+    }
   }
 
   private trees(field: InstanceField) {
@@ -189,6 +249,9 @@ export class Breakables {
 
   private topple(field: InstanceField, index: number, item: Placement, kind: Exclude<PostKind, 'tree'>, hit: BrokenPost) {
     const speed = Math.hypot(hit.vx, hit.vz) || 1;
+    if (kind === 'bench') return this.scatter(field, index, item, hit, speed);
+    // A lamp shears off its bolts, which stay in the ground.
+    if (kind === 'lamp') this.pieces(field.mesh.material as THREE.Material).footing.add(new THREE.Matrix4().makeRotationY(item.yaw).setPosition(item.x, item.y - 0.03, item.z));
     const [hx, hy, hz] = this.shape[kind];
     const half = new THREE.Vector3(hx * item.sx, (item.tall ? 4.65 : hy) * item.sy, hz * item.sx);
     const rule = POST_RULES[kind];
@@ -198,6 +261,29 @@ export class Breakables {
     const share = kind === 'lamp' || kind === 'signal' ? 0.9 : 0.95;
     body.strike(new THREE.Vector3(0, BUMPER - half.y, 0), new THREE.Vector3(hit.vx * share, 0.5 + speed * (half.y < 1 ? 0.12 : 0.02), hit.vz * share));
     this.follow(field, index, item, body, new THREE.Vector3(0, half.y / item.sy, 0));
+    return undefined;
+  }
+
+  /** A bench goes to pieces: two iron ends and the slats, some of them snapped in two. */
+  private scatter(field: InstanceField, index: number, item: Placement, hit: BrokenPost, speed: number) {
+    const { slat, end } = this.pieces(field.mesh.material as THREE.Material);
+    item.pose = HIDDEN;
+    field.refresh(index);
+    const turn = this.q.setFromAxisAngle(UP, item.yaw).clone(), side = new THREE.Vector3(1, 0, 0).applyQuaternion(turn);
+    const fly = (to: Pieces, x: number, y: number, z: number, tilt: number, half: THREE.Vector3, mass: number, scale: THREE.Vector3) => {
+      const at = new THREE.Vector3(x, y, z).applyQuaternion(turn).add(this.p.set(item.x, item.y, item.z));
+      const b = new RigidBody(at, half, new THREE.Vector3(), mass, undefined, 0.006, 0.55, 0.12);
+      b.q.copy(turn).multiply(this.q2.setFromAxisAngle(AHEAD, tilt));
+      // What the bumper meets goes with the car; the rest is left to fall, and the ends are thrown apart.
+      const share = 0.35 + 0.55 * Math.random(), out = (x + (Math.random() - 0.5) * 0.6) * speed * 0.12;
+      b.strike(new THREE.Vector3((Math.random() - 0.5) * half.x, -half.y, 0), new THREE.Vector3(hit.vx * share + side.x * out, 0.8 + speed * 0.1 * Math.random(), hit.vz * share + side.z * out));
+      to.add(this.m.compose(b.pos, b.q, scale), b, scale);
+    };
+    for (const s of [-1, 1]) fly(end, s * 0.72, 0.46, 0, 0, new THREE.Vector3(0.04, 0.45, 0.3), 12, ONE);
+    BENCH_SLATS.forEach(([y, z, tilt], i) => {
+      const at = (i * 0.37 + speed) % 1 < 0.55 ? 0.35 + 0.3 * Math.random() : 0;
+      for (const [from, to] of at ? [[0, at], [at, 1]] : [[0, 1]]) fly(slat, ((from + to) / 2 - 0.5) * 1.7, y + 0.02, z, tilt, new THREE.Vector3((to - from) * 0.85, 0.021, 0.044), 3 * (to - from), new THREE.Vector3((to - from) * 1.7, 1, 1));
+    });
     return undefined;
   }
 
@@ -220,6 +306,7 @@ export class Breakables {
   }
 
   update(dt: number) {
+    if (this.parts) for (const p of Object.values(this.parts)) p.update();
     for (const o of this.moving) {
       // Whatever lies still can be hit again, and then it moves again.
       if (o.body.asleep && o.resting) continue;
@@ -237,8 +324,14 @@ export class Breakables {
         s.angle += s.rate * (dt / n);
       }
       item.pose ??= new THREE.Matrix4();
-      this.q.setFromAxisAngle(s.axis, s.angle).multiply(this.q2.setFromAxisAngle(UP, item.yaw));
-      item.pose.compose(this.p.set(item.x, item.y, item.z), this.q, new THREE.Vector3(item.sx, item.sy, item.sx));
+      const size = new THREE.Vector3(item.sx, item.sy, item.sz ?? item.sx);
+      if (s.kind === 'tree') item.pose.compose(this.p.set(item.x, item.y, item.z), this.q.setFromAxisAngle(s.axis, s.angle).multiply(this.q2.setFromAxisAngle(UP, item.yaw)), size);
+      else {
+        // The foot is bolted down, so it stays flat and the pole leans out of it.
+        const lean = Math.tan(s.angle);
+        item.pose.compose(this.p.set(0, 0, 0), this.q.setFromAxisAngle(UP, item.yaw), size);
+        item.pose.premultiply(this.m.set(1, -s.axis.z * lean, 0, item.x, 0, Math.cos(s.angle), 0, item.y, 0, s.axis.x * lean, 1, item.z, 0, 0, 0, 1));
+      }
       s.field.refresh(s.index);
       return Math.abs(s.rate) + Math.abs(s.angle - s.bent) > 0.002;
     });
@@ -246,7 +339,8 @@ export class Breakables {
 
   dispose() {
     for (const t of this.timber.values()) t.dispose();
+    if (this.parts) for (const p of Object.values(this.parts)) p.dispose();
     this.group.removeFromParent();
   }
 }
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), AHEAD = new THREE.Vector3(1, 0, 0);

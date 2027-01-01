@@ -131,15 +131,17 @@ function shapesOf(patch, config) {
   const soup = new Soup();
   const corner = (p, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
   const { fixed, canopy, ground } = patch;
-  const built = [...patch.walls, ...(patch.backdrop ? [patch.backdrop] : [])];
+  // The fine parts of houses are left out: the rest is complete without them.
+  const built = [...patch.walls.filter((w) => !w.close), ...(patch.backdrop ? [patch.backdrop] : [])];
   for (const f of fixed) if (f.color) built.push({ position: f.position.array, color: f.color.array });
   for (const { position: p, color: c, aFac: f, index } of built) {
+    const wide = f ? 4 : 3, one = f ? 255 : 1;
     const n = index ? index.length : p.length / 3;
     for (let i = 0; i < n; i += 3) {
       const [u, v, w] = index ? [index[i], index[i + 1], index[i + 2]] : [i, i + 1, i + 2];
       // Walls are part glass, frames and grime, so they give back about half of what their paint would.
-      const k = f && f[u * (f.length / (p.length / 3))] < 99 ? 0.55 : 0.8;
-      soup.add([...corner(p, u), ...corner(p, v), ...corner(p, w)], [c[u * 3] * k, c[u * 3 + 1] * k, c[u * 3 + 2] * k]);
+      const k = f && (f[u * 4] < 999 || f[u * 4] > 1999) ? 0.55 : 0.8;
+      soup.add([...corner(p, u), ...corner(p, v), ...corner(p, w)], [c[u * wide] * k / one, c[u * wide + 1] * k / one, c[u * wide + 2] * k / one]);
     }
   }
   const LEAVES = [0.06, 0.1, 0.03];

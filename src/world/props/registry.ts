@@ -6,7 +6,8 @@ import type { PostKind } from '../collision';
 import { FIXTURE_REACH, fixtureGeometry, type FixtureKind, ON_PAVEMENT, type PavementKind } from '../facade/furniture';
 import { meshBin, NYC_PROPS, type StreetProp } from '../nyc/street';
 import { placeProps, type PlaceProp } from '../places';
-import { lampGeometry, signalGeometry, simpleTree, smallProps, treeGeometry } from '../propModels';
+import { simpleTree, treeGeometry } from '../propModels';
+import { lampFar, lampGeometry, signalGeometry, smallProps } from './models';
 import { fenceGeometry, mastGeometry } from '../streetKit';
 
 /** Every kind of prop that a whole city may have. */
@@ -49,8 +50,11 @@ export function propSpec(kind: string, { config, propScale: k, treeReach, wooded
     shapes: [{ geometry: treeGeometry(kind), from: 0, cap: full }, { geometry: simpleTree(kind), from: 40 + 70 * k, cap: Math.round(cap * k) }],
     material: materials.leaf, radius: treeReach, passes: SHADOW, post: 'tree', coloured: true,
   });
+  /** A finer shape close by, where the phone has the power for it. */
+  const both = (near: () => THREE.BufferGeometry, far: () => THREE.BufferGeometry, from: number, some: number, cap: number): LodSet =>
+    (k > 0.5 ? [{ geometry: near(), from: 0, cap: some }, { geometry: far(), from: from * k, cap }] : oneShape(far(), cap));
   switch (kind) {
-    case 'lamp': return { shapes: oneShape(lampGeometry(config.american), 420), material: materials.prop, radius: 420 * k, passes: BOTH, post: 'lamp' };
+    case 'lamp': return { shapes: both(() => lampGeometry(config.american), () => lampFar(config.american), 45, 24, 420), material: materials.prop, radius: 420 * k, passes: BOTH, post: 'lamp' };
     case 'mast': return { shapes: oneShape(mastGeometry(), 420), material: materials.prop, radius: 520 * k, passes: BOTH, post: 'lamp' };
     case 'fence': return { shapes: oneShape(fenceGeometry(), 220), material: materials.prop, radius: 130 * k, passes: SHADOW, post: 'bollard' };
     case 'bush': return { shapes: oneShape(treeGeometry('bush'), Math.round(620 * k)), material: materials.leaf, radius: 150 * k, passes: SHADOW, coloured: true };
@@ -58,15 +62,15 @@ export function propSpec(kind: string, { config, propScale: k, treeReach, wooded
     case 'tree': return { ...wood(config.tree, 420 * woods, 2800), passes: BOTH };
     case 'parkTree': return wood('boulevard', 260, 1000);
     case 'conifer': return wood('conifer', 160 * woods, 1000);
-    case 'bollard': return { shapes: oneShape(smallProps.bollard(), 160), material: materials.prop, radius: 90, passes: NEITHER, post: 'bollard' };
-    case 'bin': return { shapes: oneShape(config.id === 'nyc' ? meshBin() : smallProps.bin(), 70), material: materials.prop, radius: 110, passes: NEITHER, post: 'bin' };
-    case 'extra': return { shapes: oneShape(config.american ? smallProps.hydrant() : smallProps.bench(), 70), material: materials.prop, radius: 110, passes: NEITHER, post: config.american ? 'hydrant' : 'bench' };
+    case 'bollard': return { shapes: config.american ? both(smallProps.stoneBollard, smallProps.stoneBollardFar, 30, 40, 160) : both(smallProps.bollard, smallProps.bollardFar, 30, 40, 160), material: materials.prop, radius: 90, passes: NEITHER, post: 'bollard' };
+    case 'bin': return { shapes: config.id === 'nyc' ? oneShape(meshBin(), 70) : both(smallProps.bin, smallProps.binFar, 40, 16, 70), material: materials.prop, radius: 110, passes: NEITHER, post: 'bin' };
+    case 'extra': return { shapes: config.american ? both(smallProps.hydrant, smallProps.hydrantFar, 40, 12, 70) : both(smallProps.bench, smallProps.benchFar, 45, 20, 70), material: materials.prop, radius: 110, passes: NEITHER, post: config.american ? 'hydrant' : 'bench' };
     case 'barrier': return { shapes: oneShape(smallProps.barrier(), 120), material: materials.prop, radius: 400, passes: MIRROR };
-    case 'railing': return { shapes: oneShape(smallProps.railing(), 420), material: materials.prop, radius: 260, passes: NEITHER };
+    case 'railing': return { shapes: both(smallProps.railing, smallProps.railingFar, 45, 60, 420), material: materials.prop, radius: 260, passes: NEITHER };
     case 'aircon': return { shapes: oneShape(smallProps.aircon(), 260), material: materials.prop, radius: 380 * k, passes: NEITHER };
     case 'tank': return { shapes: oneShape(smallProps.tank(), 160), material: materials.prop, radius: 420 * k, passes: SHADOW };
-    case 'statue': return { shapes: oneShape(smallProps.statue(), 40), material: materials.prop, radius: 200, passes: SHADOW };
-    case 'fountain': return { shapes: oneShape(smallProps.fountain(), 30), material: materials.prop, radius: 220, passes: SHADOW };
+    case 'statue': return { shapes: both(smallProps.statue, smallProps.statueFar, 60, 8, 40), material: materials.prop, radius: 200, passes: SHADOW };
+    case 'fountain': return { shapes: both(smallProps.fountain, smallProps.fountainFar, 60, 6, 30), material: materials.prop, radius: 220, passes: SHADOW };
     case 'chair': return { shapes: oneShape(smallProps.chair(), 260), material: materials.prop, radius: 90, passes: NEITHER, post: 'bin' };
   }
   if (kind in placeProps) {
