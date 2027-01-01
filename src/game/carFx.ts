@@ -6,6 +6,8 @@ import { Spray, WaterSheets } from '../engine/spray';
 import { Ripples, TraceField, TraceLog, traceUniforms } from '../engine/traces';
 import { type Solid, TyreSmoke } from '../engine/tyreSmoke';
 import type { GameEvent } from '../gameplay/session';
+import { Drips } from '../mechanics/drips';
+import { mount, type Mounted } from '../mechanics/mount';
 import { emptyMech, readMech } from '../mechanics/state';
 import { PARTS } from '../vehicles/carFormat';
 import { SmokingTyres } from '../vehicles/tyreHeat';
@@ -28,6 +30,8 @@ export class CarFx {
   private ripples: Ripples | null = null;
   private work!: WheelWork;
   private mech = emptyMech();
+  private mounted: Mounted | null = null;
+  private drips = new Drips();
   private d = new THREE.Vector3();
 
   constructor(private stage: Stage) {}
@@ -35,6 +39,9 @@ export class CarFx {
   /** Once the city and the car are there. */
   fill() {
     const { pipeline, scene, city, q, weather } = this.stage;
+    this.mounted = mount(this.stage.session, this.stage.car);
+    this.drips.mesh.layers.set(NO_REFLECT);
+    scene.add(this.drips.mesh);
     this.spray = new Spray(q.spray);
     for (const m of [this.spray.mesh, this.sheets.mesh]) {
       m.layers.set(NO_REFLECT);
@@ -54,7 +61,9 @@ export class CarFx {
     for (const t of [...this.traces, this.ripples]) t?.prepare(this.stage.pipeline.renderer);
   }
 
+  /** Called when a drive starts and when the graphics setting changes. */
   useSmoke(id: QualityId) {
+    this.stage.playerCar.setDetail(id);
     const { pipeline: { renderer, camera, volumetrics, hdr }, session, sun } = this.stage;
     this.tyreSmoke?.dispose();
     this.tyreSmoke = volumetrics.fog = hdr ? new TyreSmoke(QUALITY[id].smoke) : null;
@@ -193,15 +202,38 @@ export class CarFx {
       this.puffs[k]--;
       return true;
     };
+    this.mounted?.sync();
     const { parts, coolant } = readMech(this.mech, d, v);
-    const { at } = parts.radiator;
+    // Everything comes out where the broken part is, also while the car lies on its side.
+    const where = (at: THREE.Vector3) => {
+      if (v.free) return this.d.copy(at).applyQuaternion(v.free.quaternion).add(v.free.position);
+      const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c;
+      return this.d.set(x, groundAt(x, z, v.h) + at.y, z);
+    };
     const leak = parts.radiator.health < 1 && coolant > 0 ? 3 + (1 - parts.radiator.health) * 9 : 0;
     const { health: engine, heat } = parts.engine;
     const boil = heat! > 112 && engine > 0 ? 7 : 0;
-    const x = v.x + at.x * c + at.z * s, z = v.z - at.x * s + at.z * c, y = groundAt(x, z) + at.y;
     const r = () => Math.random() - 0.5;
-    if (owe(0, leak + boil)) smoke.puff(x + r(), y - 0.05, z + r(), v.vx * 0.75 + r(), 1.3 + Math.random(), v.vz * 0.75 + r(), 1.4 + Math.random() * 1.2, 1.9, 0.34, 0.9);
-    if (owe(1, engine < 0.45 ? (engine <= 0 ? 3.5 : 6) : 0)) smoke.puff(x + r() * 0.6, y - 0.05, z + r() * 0.6, v.vx * 0.75, 1 + Math.random(), v.vz * 0.75, 2 + Math.random() * 1.5, 2.2, 0.3, 0.13);
+    if (owe(0, leak + boil)) {
+      const { x, y, z } = where(parts.radiator.at);
+      smoke.puff(x + r() * 0.7, y, z + r() * 0.5, v.vx * 0.75 + r(), 1.3 + Math.random(), v.vz * 0.75 + r(), 1.4 + Math.random() * 1.2, 1.9, 0.34, 0.9);
+    }
+    if (owe(1, engine < 0.45 ? (engine <= 0 ? 3.5 : 6) : 0)) {
+      const { x, y, z } = where(parts.engine.at);
+      smoke.puff(x + r() * 0.5, y + 0.1, z + r() * 0.5, v.vx * 0.75, 1 + Math.random(), v.vz * 0.75, 2 + Math.random() * 1.5, 2.2, 0.3, 0.13);
+    }
+    // Coolant runs out green, oil from a cracked engine or gearbox dark.
+    const drip = (k: number, rate: number, at: THREE.Vector3, oil: boolean) => {
+      if (!owe(k, rate)) return;
+      const { x, y, z } = where(at);
+      const floor = floorAt(x, z);
+      if (Math.abs(y - floor) < 2.5) this.drips.add(x + r() * 0.3, floor, z + r() * 0.3, oil, v.speed);
+    };
+    const fast = 1 + Math.min(v.speed, 20) * 0.3;
+    drip(2, parts.radiator.health < 1 && coolant > 0.02 ? 0.7 * fast : 0, parts.radiator.at, false);
+    drip(3, engine < 0.7 ? (1 - engine) * 0.5 * fast : 0, parts.engine.at, true);
+    drip(4, parts.gearbox.health < 0.6 ? 0.35 * fast : 0, parts.gearbox.at, true);
+    this.drips.update(dt);
     // Bare metal on the road.
     if (v.speed > 3) d.wheels.forEach((w, i) => {
       if (!w.broken || Math.random() > dt * 14) return;
@@ -216,12 +248,13 @@ export class CarFx {
     }
     smoke.update(dt, this.stage.pipeline.renderer.domElement.height / (2 * Math.tan((this.stage.pipeline.camera.fov * Math.PI) / 360)));
   }
-  private puffs = [0, 0];
+  private puffs = [0, 0, 0, 0, 0];
 
   dispose() {
     this.tyreSmoke?.dispose();
     this.stage.pipeline.volumetrics.fog = null;
     this.spray.dispose();
+    this.drips.dispose();
     this.sheets.dispose();
     for (const t of this.traces) t.dispose();
     this.ripples?.dispose();

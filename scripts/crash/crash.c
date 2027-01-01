@@ -79,10 +79,17 @@ static struct {
   int struts, skins, cabins;
 } s;
 
+static inline float clamp(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+static inline float least(float a, float b) { return a < b ? a : b; }
+static inline float most(float a, float b) { return a > b ? a : b; }
+static inline float root(float x) { return __builtin_sqrtf(x); }
+
+#include "drive.h"
+
 /** Where everything is, in the order above. */
 static const void *const table[] = {
   px, py, pz, vx, vy, vz, ease, mass, rest_x, rest_y, rest_z, strut_a, strut_b, len, whole, bend, real, spread_out,
-  rings, skin, cabin, ground, hub_n, hub_w, grid_n, grid_w, dents, faces, poles, others, wheels, &s,
+  rings, skin, cabin, ground, hub_n, hub_w, grid_n, grid_w, dents, faces, poles, others, wheels, &s, &setup, &now,
 };
 const void *const *EXPORT(layout)(void) { return table; }
 
@@ -91,12 +98,8 @@ const void *const *EXPORT(layout)(void) { return table; }
 static const float STIFF = 5.2e5f, DAMP = 220, DENSE = 0.32f, TAUT = 1.22f, GIVEBACK = 0.4f, SPRUNG = 0.05f, SCRAPE = 0.45f;
 
 #define F(a) ((float *)(a))
-static inline float clamp(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
-static inline float least(float a, float b) { return a < b ? a : b; }
-static inline float most(float a, float b) { return a > b ? a : b; }
 static inline f4 least4(f4 a, f4 b) { return PICK(a < b, a, b); }
 static inline f4 most4(f4 a, f4 b) { return PICK(a > b, a, b); }
-static inline float root(float x) { return __builtin_sqrtf(x); }
 static inline f4 get(const f4 *a, int i) { return *(const f4u *)(F(a) + i); }
 static inline void put(f4 *a, int i, f4 x) { *(f4u *)(F(a) + i) = x; }
 static inline f4 pick(const f4 *a, const int *i) { return (f4){F(a)[i[0]], F(a)[i[1]], F(a)[i[2]], F(a)[i[3]]}; }

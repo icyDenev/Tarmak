@@ -11,27 +11,38 @@ export const emptyMech = (): MechState => ({
   coolant: 1,
 });
 
-/**
- * Bring `out` up to date. This stands in until the parts have bodies of their own: they sit where the damage rules
- * look for them, and the radiator and the engine where the steam comes out from under the bonnet.
- */
+/** Moved with the metal it is bolted to. */
+const place = (to: THREE.Vector3, at: THREE.Vector3, d: CarDamage) => d.crumple.moved(at, to);
+
+/** Bring `out` up to date: how each part is, and where it is now. */
 export function readMech(out: MechState, d: CarDamage, v: Vehicle): MechState {
   const { radiator, engine, gearbox, battery } = out.parts;
+  const spots = d.insides?.anatomy;
   radiator.health = d.radiator;
   radiator.heat = engine.heat = d.heat;
-  radiator.at.set(0, v.bonnet, v.hl - 0.55);
   engine.health = d.engine;
   engine.speed = (v.rpm * Math.PI) / 30;
-  engine.at.copy(radiator.at);
   gearbox.health = d.gearbox;
-  gearbox.at.set(0, 0.5, v.hl - 0.7);
   battery.health = d.battery;
-  battery.at.set(0.45, 0.7, v.hl - 0.55);
-  WHEELS.forEach((id, i) => {
-    const w = d.wheels[i], to = out.parts[id];
+  if (spots) {
+    place(radiator.at, spots.radiator, d);
+    place(engine.at, spots.engine, d);
+    place(gearbox.at, spots.gearbox, d);
+    place(battery.at, spots.battery, d);
+  } else {
+    // A car without worked-out parts steams from under its bonnet.
+    radiator.at.set(0, v.bonnet, v.hl - 0.55);
+    engine.at.copy(radiator.at);
+    gearbox.at.set(0, 0.5, v.hl - 0.7);
+    battery.at.set(0.45, 0.7, v.hl - 0.55);
+  }
+  for (let i = 0; i < 4; i++) {
+    const w = d.wheels[i], to = out.parts[WHEELS[i]];
     to.health = w.gone || w.broken ? 0 : 1 - Math.min(1, w.hurt / 0.17);
-    to.at.copy(d.model.hubs[i]);
-  });
+    to.speed = w.gone ? 0 : v.insides ? v.insides.spin(i) : null;
+    if (spots) place(to.at, d.model.hubs[i], d);
+    else to.at.copy(d.model.hubs[i]);
+  }
   out.coolant = d.coolant;
   return out;
 }

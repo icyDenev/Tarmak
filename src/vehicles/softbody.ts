@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../util';
 import { PARTS, type CarModel } from './carFormat';
-import { PLAIN, SIMD } from './crashCode';
+import { compiled, type Compiled, type Exports, type Place } from './compiled';
 import type { Crumple } from './crumple';
 
 /** Points of the frame across, up and along the car. */
@@ -13,27 +13,6 @@ const at = (i: number, j: number, k: number) => i + ROW * (j + BY * k);
 /** Struts run to every neighbour that shares an edge or a face diagonal. */
 const DIRS: [number, number, number][] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1], [0, 1, 1], [0, 1, -1]];
 
-const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-/** The compiled code: see scripts/crash/crash.c. Browsers from before 2021 to 2023 lack SIMD and get a slower build of the same source. */
-const fast = bytes(SIMD);
-const code = await WebAssembly.compile(WebAssembly.validate(fast) ? fast : bytes(PLAIN));
-
-/** What crash.c offers. Everything else goes through its memory, at the places `layout` points to. */
-interface Exports {
-  memory: WebAssembly.Memory;
-  layout(): number;
-  step(dt: number, fine: number, faces: number, poles: number): void;
-  nudge(dx: number, dz: number, vx: number, vz: number, turn: number): void;
-  shift(dx: number, dy: number, dz: number): void;
-  arrest(nx: number, nz: number, share: number): void;
-  frame(): void;
-  motion(): void;
-  begin(): void;
-  follow(): number;
-}
-/** Order of the pointers in `layout`. */
-const PLACES = ['px', 'py', 'pz', 'vx', 'vy', 'vz', 'ease', 'mass', 'restX', 'restY', 'restZ', 'strutA', 'strutB', 'len', 'whole', 'bend', 'real', 'spreadOut',
-  'rings', 'skin', 'cabin', 'ground', 'hubN', 'hubW', 'gridN', 'gridW', 'dents', 'faces', 'poles', 'others', 'wheels', 'state'] as const;
 /** Fields of the state in crash.c, counted in numbers of four bytes. */
 export const S = {
   quarter: 0, grip: 1, brake: 2, cap: 3, strength: 4, x: 5, z: 6, nx: 7, nz: 8, kind: 9, wall: 10, post: 11, grindX: 12, grindZ: 13, grindSpeed: 14, folding: 15,
@@ -59,11 +38,12 @@ export interface Mount {
  * code in whose memory the arrays lie.
  */
 export class SoftBody {
-  readonly run: Exports;
+  readonly run!: Exports;
   /** Every number of the compiled code, as single-precision and as whole numbers, and where each table starts. */
-  readonly f: Float32Array;
-  readonly i: Int32Array;
-  readonly start4 = {} as Record<(typeof PLACES)[number], number>;
+  readonly f!: Float32Array;
+  readonly i!: Int32Array;
+  readonly start4!: Record<Place, number>;
+  readonly code: Compiled;
   /** Positions are measured from here, which keeps them exact far from the middle of the map. */
   readonly base = new THREE.Vector3();
   /** Position from `base`, and speed. */
@@ -100,12 +80,10 @@ export class SoftBody {
   private readonly floor: number;
 
   constructor(model: CarModel, readonly crumple: Crumple, total: number) {
-    this.run = new WebAssembly.Instance(code).exports as unknown as Exports;
-    const { buffer } = this.run.memory;
-    const f = (this.f = new Float32Array(buffer)), whole = (this.i = new Int32Array(buffer));
-    PLACES.forEach((name, k) => (this.start4[name] = whole[this.run.layout() / 4 + k] / 4));
-    const { start4: o } = this;
-    const view = (name: (typeof PLACES)[number], count = N) => f.subarray(o[name], o[name] + count);
+    const { run, f, i: whole, start4: o } = (this.code = compiled());
+    Object.assign(this, { run, f, i: whole, start4: o });
+    const { buffer } = run.memory;
+    const view = (name: Place, count = N) => f.subarray(o[name], o[name] + count);
     [this.px, this.py, this.pz, this.vx, this.vy, this.vz, this.restZ, this.ground] = (['px', 'py', 'pz', 'vx', 'vy', 'vz', 'restZ', 'ground'] as const).map((n) => view(n));
     const mass = view('mass'), ease = view('ease'), restX = view('restX'), restY = view('restY'), { restZ, points, skin } = this;
 

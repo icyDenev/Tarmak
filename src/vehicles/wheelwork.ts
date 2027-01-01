@@ -101,7 +101,7 @@ export class WheelWork {
     const track = v.hw * 0.84, axle = wheelbase / 2;
     const speed = v.speed, pace = Math.min(speed, 60);
     const stood: Wheel[] = [];
-    let sink = 0;
+    let sink = 0, loose = 0;
     for (let k = 0; k < 4; k++) {
       const front = k < 2, side = k % 2 ? -1 : 1, f = front ? axle : -axle;
       const x = v.x + s * f + c * side * track, z = v.z + c * f - s * side * track;
@@ -121,6 +121,7 @@ export class WheelWork {
         const z0 = sinkage(soil);
         // Spinning wheels dig themselves in.
         const dig = 1 + 0.5 * v.skid;
+        loose += 0.25;
         grip = soil.grip / w.grip;
         drag = rutDrag(soil, z0, tyre) * dig;
         sink += (z0 * 0.6) / 4;
@@ -229,7 +230,7 @@ export class WheelWork {
       }
     }
     const { grip, drag, tug } = stand(stood, v.mass, v.hl * 2, v.hw * 2);
-    Object.assign(v.ground, { grip, drag, tug: tug * smoothstep(2, 6, speed) });
+    Object.assign(v.ground, { grip, drag, tug: tug * smoothstep(2, 6, speed), loose });
     v.ground.sink += (sink - v.ground.sink) * Math.min(1, dt * 7);
   }
 

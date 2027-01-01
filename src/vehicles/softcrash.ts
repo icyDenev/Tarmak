@@ -145,7 +145,7 @@ export class SoftCrash {
     const { body, car, at, close } = this;
     const { f, base, start4: { wheels, others, state } } = body;
     f[state + S.quarter] = car.mass / 4;
-    f[state + S.grip] = car.spec.grip * car.road * car.ground.grip * car.handicap.grip;
+    f[state + S.grip] = car.spec.grip * car.footing * car.handicap.grip;
     f[state + S.brake] = pedals.brake * car.mass * 0.25;
     f[state + S.cap] = cap;
     for (let i = 0; i < 4; i++) {
@@ -155,7 +155,7 @@ export class SoftCrash {
       f[k + 1] = floorAt(at.x, at.z) - base.y;
       f[k + 2] = Math.sin(steer);
       f[k + 3] = Math.cos(steer);
-      f[k + 4] = i > 1 ? (pedals.drive * car.mass) / 2 : 0;
+      f[k + 4] = car.insides ? car.insides.force(i) : i > 1 ? (pedals.drive * car.mass) / 2 : 0;
       f[k + 5] = this.lost(i) ? 1 : 0;
     }
     close.forEach((o, i) => {

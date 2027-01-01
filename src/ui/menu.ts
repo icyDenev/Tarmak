@@ -7,6 +7,7 @@ import { toast } from './dom';
 import { GarageUI } from './garage';
 import { GarageScene } from './garage3d';
 import type { SettingsHooks } from './settingsPanel';
+import { tunePage } from './mods/tune';
 import { followWindow } from './viewport';
 
 /** The launch screen: the car in the studio, and the garage's pages in front of it. */
@@ -22,7 +23,7 @@ export class Menu {
     this.ui = new GarageUI({
       ...o,
       // Pages from other files go in this list. They stand before the settings.
-      pages: [],
+      pages: [tunePage({ settings, car: () => carById(settings.car), onShow: () => this.studio.car, changed: (key) => { o.changed(key); this.ui.refresh(); } })],
       onCar: () => {
         this.showCar();
         saveSettings(settings);
