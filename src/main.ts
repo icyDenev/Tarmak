@@ -20,7 +20,7 @@ import { isTouch, loadSettings, saveSettings, type Settings } from './settings';
 import { h, toast } from './ui/dom';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
-import { loadingScreen, pauseScreen, rotateHint, summaryScreen } from './ui/screens';
+import { loadingScreen, pauseScreen, summaryScreen } from './ui/screens';
 import { settingsPanel } from './ui/settingsPanel';
 import { loadOwnCars } from './own/ownCars';
 import { hasCity, loadCity } from './world/osmLoader';
@@ -172,7 +172,6 @@ async function drive() {
   hud.setSteering(settings.steering);
   hud.setMeter(settings.meter);
   ui.replaceChildren(hud.el);
-  if (isTouch()) ui.append(rotateHint());
   audio.unlock();
   audio.startEngine(carById(settings.car));
   audio.setActive(true);
