@@ -7,7 +7,8 @@ import { makeRng } from '../util';
 import { CATHEDRAL, placeCathedral } from './cathedral';
 import type { CollisionWorld } from './collision';
 import { type Building, type CityMap, inBounds, pointInArea } from './osmLoader';
-import { box, cyl, part } from './propModels';
+import { box, cyl, GLOW, part } from './propModels';
+import { ball, chamfered, fluted, sculpted, squared, tube, turned } from './props/shapes';
 import { fixtureGeometry } from './facade/furniture';
 import { buildBeach, oceanCycleTrack, prepareBeach, spanishLane } from './miamiBeach';
 import { buildDowntown, prepareDowntown } from './miamiDowntown';
@@ -150,23 +151,13 @@ function along(line: Spot[], d: number): { x: number; z: number; dx: number; dz:
 }
 const lengthOf = (line: Spot[]) => line.slice(1).reduce((s, [x, z], i) => s + Math.hypot(x - line[i][0], z - line[i][1]), 0);
 
-/** Shaft with flutes that catch the light. */
-function fluted(foot: number, top: number, h: number, y: number, flutes = 14): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(top, foot, h, flutes * 2, 1, true);
-  const p = g.getAttribute('position');
-  for (let i = 0; i < p.count; i++) if (i % (flutes * 2 + 1) % 2) p.setXYZ(i, p.getX(i) * 0.86, p.getY(i), p.getZ(i) * 0.86);
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
-  return flat.translate(0, y + h / 2, 0);
-}
-
 /** Tall fluted columns with tops of white rings on a common pedestal: one beside the gate, two at the far end of each colonnade. */
 function ringedColumns(count: 1 | 2): THREE.BufferGeometry[] {
   const w = count === 2 ? 4.2 : 2.1;
-  const g = [part(box(w + 0.35, 0.5, 2.45, 0, 0.25, 0), SHADOW), part(box(w, 2.5, 2.1, 0, 1.75, 0), STONE), part(box(w + 0.35, 0.3, 2.45, 0, 3.15, 0), PALE)];
+  const g = [part(chamfered(w + 0.35, 0.5, 2.45, 0.08), SHADOW), part(box(w, 2.5, 2.1, 0, 1.75, 0), STONE), part(chamfered(w + 0.1, 0.12, 2.2, 0.06, 0.5), STONE), ...[[w + 0.14, 2.24, 2.9], [w + 0.35, 2.45, 3.02]].map(([a, b, y]) => part(chamfered(a, y > 3 ? 0.28 : 0.13, b, 0.05, y), PALE)), part(chamfered(w - 0.5, 0.05, 1.7, 0.03).rotateX(Math.PI / 2).translate(0, 1.75, 1.05), PALE)];
   for (const x of count === 2 ? [-1.05, 1.05] : [0]) {
-    g.push(part(fluted(0.78, 0.68, 7.4, 3.3).translate(x, 0, 0), STONE));
-    for (let i = 0; i < 3; i++) g.push(part(cyl(0.86, 0.86, 0.14, x, 10.7 + i * 0.48, 0, 18), PALE), part(cyl(0.6, 0.6, 0.34, x, 10.84 + i * 0.48, 0, 14), STONE));
+    g.push(part(turned([[0.98, 3.3], [0.98, 3.4], [0.93, 3.46], [0.84, 3.48], [0.88, 3.56], [0.8, 3.62]], 20).translate(x, 0, 0), PALE), part(fluted(0.78, 0.68, 7.1, 3.6).translate(x, 0, 0), STONE));
+    for (let i = 0; i < 3; i++) g.push(part(turned([[0.68, 0], [0.84, 0.03], [0.87, 0.07], [0.84, 0.12], [0.6, 0.15]], 20).translate(x, 10.7 + i * 0.48, 0), PALE), part(cyl(0.6, 0.6, 0.34, x, 10.84 + i * 0.48, 0, 14), STONE));
     g.push(part(cyl(0.6, 0.25, 0.4, x, 12.14, 0, 14), PALE));
   }
   return g;
@@ -195,13 +186,13 @@ function colonnade(line: Spot[], out: Places, world: CollisionWorld) {
     const a = along(line, (total * i) / pieces), b = along(line, (total * (i + 1)) / pieces);
     const yaw = Math.atan2(-(b.z - a.z), b.x - a.x), len = Math.hypot(b.x - a.x, b.z - a.z) + 0.12;
     const [x, z] = [(a.x + b.x) / 2, (a.z + b.z) / 2];
-    put([part(box(len, 0.42, 1.5, 0, 2.95, 0), STONE), part(box(len, 0.12, 1.75, 0, 3.22, 0), PALE)], x, base, z, yaw);
+    put([part(box(len, 0.42, 1.5, 0, 2.95, 0), STONE), part(box(len, 0.06, 1.58, 0, 3.02, 0), PALE), part(box(len, 0.08, 1.66, 0, 3.18, 0), STONE), part(box(len, 0.1, 1.8, 0, 3.26, 0), PALE)], x, base, z, yaw);
   }
   const posts = Math.round(total / 3.6);
   for (let i = 0; i <= posts; i++) {
     const p = along(line, (total * i) / posts), yaw = Math.atan2(-p.dz, p.dx), y = groundAt(p.x, p.z);
     const h = base + 2.74 - y;
-    put([part(box(0.72, h + 0.3, 0.72, 0, h / 2 - 0.15, 0), STONE), part(box(0.95, 0.24, 0.95, 0, 0.12, 0), SHADOW)], p.x, y, p.z, yaw);
+    put([part(box(0.72, h + 0.3, 0.72, 0, h / 2 - 0.15, 0), STONE), part(squared([[0.49, -0.3], [0.49, 0.2], [0.44, 0.26], [0.44, 0.32], [0.38, 0.4]]), SHADOW), part(squared([[0.37, h - 0.34], [0.41, h - 0.3], [0.41, h - 0.24], [0.37, h - 0.22], [0.37, h - 0.12], [0.49, h - 0.02], [0.49, h + 0.01]]), PALE)], p.x, y, p.z, yaw);
     world.addBox({ x: p.x, z: p.z, yaw, hl: 0.4, hw: 0.4 });
   }
   // Towards the square, whichever way the line runs.
@@ -391,11 +382,14 @@ function flowerBed(out: Places, world: CollisionWorld) {
 function fisherman(out: Places, world: CollisionWorld) {
   const [x, z] = [-124.5, 67.5], y = groundAt(x, z), BRONZE = '#5b4a37';
   for (const g of [
-    cyl(0.1, 0.11, 0.55, -0.14, 0, 0), cyl(0.1, 0.11, 0.55, 0.14, 0, 0), cyl(0.33, 0.21, 0.95, 0, 0.45, 0, 9), cyl(0.25, 0.17, 0.35, 0, 1.38, 0, 9),
-    new THREE.SphereGeometry(0.135, 9, 7).translate(0, 1.84, 0.02), cyl(0.17, 0.13, 0.12, 0, 1.9, 0, 9),
-    new THREE.CylinderGeometry(0.055, 0.075, 0.55, 6).rotateX(1.1).rotateZ(-0.2).translate(0.2, 1.52, 0.25), new THREE.CylinderGeometry(0.055, 0.075, 0.55, 6).rotateX(1.1).rotateZ(0.2).translate(-0.2, 1.52, 0.25),
-    new THREE.SphereGeometry(0.12, 8, 6).scale(1.5, 0.8, 0.7).translate(0, 1.7, 0.5),
-  ]) out.parts.push(part(g, BRONZE, 0, 0.45).rotateY(2.4).translate(x, y, z));
+    sculpted([[0.34, 0.33, 0.27, 0, 0, 0.07], [0.6, 0.29, 0.24, 0, 0, 0.06], [0.95, 0.24, 0.19, 0, 0, 0.03], [1.2, 0.25, 0.18], [1.42, 0.25, 0.16], [1.53, 0.19, 0.13], [1.6, 0.08, 0.08]], 16, 6),
+    sculpted([[1.58, 0.06, 0.07, 0, 0.01], [1.65, 0.085, 0.1, 0, 0.03], [1.74, 0.098, 0.115, 0, 0.02], [1.82, 0.1, 0.115, 0, 0.01], [1.9, 0.06, 0.07], [1.92, 0.001, 0.001]], 12), turned([[0.125, 1.82], [0.15, 1.87], [0.13, 1.92], [0, 1.95]], 12),
+    new THREE.CylinderGeometry(0.13, 0.13, 0.02, 10, 1, false, -Math.PI / 2, Math.PI).translate(0, 1.83, 0.07), ball(0.022, 0, 1.73, 0.15, 5, 4), ball(0.085, 0, 1.64, 0.1, 8, 5),
+    ...[-1, 1].flatMap((s) => [tube([[s * 0.13, 0.45, 0], [s * 0.14, 0.22, 0.01], [s * 0.14, 0.06, 0]], [0.1, 0.085, 0.09], 8), ball(0.095, s * 0.14, 0.055, 0.1, 8, 5), ball(0.09, s * 0.22, 1.44, 0, 8, 6), tube([[s * 0.22, 1.44, 0], [s * 0.3, 1.25, 0.2], [s * 0.14, 1.62, 0.44]], [0.085, 0.07, 0.045], 8, 4), ball(0.055, s * 0.13, 1.65, 0.45, 7, 5)]),
+    // His catch: body and tail.
+    sculpted([[-0.26, 0.012, 0.01], [-0.16, 0.06, 0.03], [0, 0.085, 0.045], [0.14, 0.06, 0.035], [0.24, 0.02, 0.014], [0.34, 0.09, 0.008]], 10).rotateZ(Math.PI / 2).translate(0, 1.7, 0.47),
+  ]) out.parts.push(part(g, BRONZE, GLOW.bronze).rotateY(2.4).translate(x, y, z));
+  out.parts.push(part(chamfered(0.95, 0.12, 0.8, 0.03), SHADOW).rotateY(2.4).translate(x, y - 0.06, z));
   world.addPost(x, z, 0.33);
 }
 
