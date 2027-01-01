@@ -255,7 +255,6 @@ export class Game implements Stage {
     const cam = this.pipeline.camera;
     this.focus(real);
     city.update(cam.position, session.time);
-    if (this.bounce instanceof BounceField) this.bounce.follow(this.pipeline.renderer, cam.position.x, cam.position.z, dt);
 
     this.cars.update(dt, time);
     this.carFx.trail(dt);
@@ -366,6 +365,9 @@ export class Game implements Stage {
     this.copies?.hide();
     this.scene.updateMatrixWorld();
     this.pipeline.render(this.scene, dt, hidden);
+    // What can wait gets what is left of this frame.
+    if (this.bounce instanceof BounceField) this.bounce.follow(this.pipeline.renderer, cam.x, cam.z, dt);
+    this.city.build();
   }
 
   dispose() {

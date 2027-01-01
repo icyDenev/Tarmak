@@ -165,6 +165,8 @@ export class City implements Footings {
   readonly facade: FacadeSet;
   readonly ground = new THREE.Group();
   readonly parked: ParkedCar[] = [];
+  /** Goes up whenever `parked` gets new cars. */
+  parkedVersion = 0;
   /** Picks a model and colour for each car that is parked somewhere. */
   dressParked: ((car: ParkedCar) => void) | null = null;
   readonly coneMesh: THREE.InstancedMesh;
@@ -334,6 +336,7 @@ export class City implements Footings {
     const slots = patch.parked.map((p) => {
       const slot = this.freeSlots.pop() ?? this.parked.length;
       this.parked[slot] = { ...p };
+      this.parkedVersion++;
       this.dressParked?.(this.parked[slot]);
       parked.push(slot);
       return slot;
@@ -525,6 +528,9 @@ export class City implements Footings {
       this.askedAt.set(x, z);
       this.request(x, z);
     }
+  }
+  /** Get on with the squares that have been asked for. Call this at the end of a frame. */
+  build() {
     this.work.run();
   }
 

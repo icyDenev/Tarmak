@@ -50,7 +50,9 @@ interface Slot {
   col: number;
   row: number;
   /** The tile whose light is there now, and the one that was asked for last. */
-  has: string;
+  /** The tile that is on the graphics card. */
+  hasCol: number;
+  hasRow: number;
   wants: string;
 }
 
@@ -70,6 +72,8 @@ export class BounceField {
   private unpacker: Unpacker;
   private arrived: { slot: Slot; key: string; tile: LightTile }[] = [];
   private evening = false;
+  /** What was asked for last. */
+  private asked = { col: NaN, row: NaN, evening: false };
   private to = new THREE.Vector3();
 
   constructor(private setup: LightSetup) {
@@ -88,7 +92,7 @@ export class BounceField {
     this.texture = volume(n * AROUND);
     this.texture.needsUpdate = true;
     this.piece = volume(n);
-    this.slots = Array.from({ length: AROUND * AROUND }, () => ({ col: NaN, row: NaN, has: '', wants: '' }));
+    this.slots = Array.from({ length: AROUND * AROUND }, () => ({ col: NaN, row: NaN, hasCol: NaN, hasRow: NaN, wants: '' }));
     this.unpacker = new Unpacker(setup);
   }
 
@@ -102,6 +106,9 @@ export class BounceField {
   private ask(x: number, z: number) {
     const { box, tile } = this.setup.head;
     const c0 = Math.round((x - box[0]) / tile) - AROUND / 2, r0 = Math.round((z - box[1]) / tile) - AROUND / 2;
+    const { asked } = this;
+    if (asked.col === c0 && asked.row === r0 && asked.evening === this.evening) return;
+    Object.assign(asked, { col: c0, row: r0, evening: this.evening });
     // Texture coordinates count from the origin of the world, tiles from the corner of the map.
     const place = (v: number, corner: number) => (((v + Math.round(corner / tile) + AROUND / 2) % AROUND) + AROUND) % AROUND;
     for (let row = r0; row < r0 + AROUND; row++)
@@ -136,7 +143,8 @@ export class BounceField {
     for (let l = 0; l < levels * FIELD_BLOCKS; l++) for (let j = 0; j < n; j++) all.set(a.tile.subarray((l * n + j) * n * 4, (l * n + j + 1) * n * 4), ((l * side + y + j) * side + x) * 4);
     this.piece.image.data = a.tile;
     renderer.copyTextureToTexture(this.piece, this.texture, null, this.to);
-    a.slot.has = this.name(a.slot.col, a.slot.row);
+    a.slot.hasCol = a.slot.col;
+    a.slot.hasRow = a.slot.row;
     return true;
   }
 
@@ -144,8 +152,8 @@ export class BounceField {
   private complete(x: number, z: number) {
     const { box, tile } = this.setup.head;
     let reach = this.half - tile / 2 - SPARE;
-    for (const { col, row, has } of this.slots) {
-      if (has === this.name(col, row)) continue;
+    for (const { col, row, hasCol, hasRow } of this.slots) {
+      if (hasCol === col && hasRow === row) continue;
       const x0 = box[0] + col * tile, z0 = box[1] + row * tile;
       reach = Math.min(reach, Math.max(x0 - x, x - x0 - tile, z0 - z, z - z0 - tile));
     }
@@ -164,7 +172,7 @@ export class BounceField {
   async fill(renderer: THREE.WebGLRenderer, x: number, z: number) {
     this.ask(x, z);
     const end = performance.now() + 8000;
-    while (this.slots.some((s) => s.has !== this.name(s.col, s.row)) && performance.now() < end) {
+    while (this.slots.some((s) => s.hasCol !== s.col || s.hasRow !== s.row) && performance.now() < end) {
       while (this.put(renderer, false)) { /* nobody is playing yet */ }
       await new Promise((r) => setTimeout(r, 4));
     }

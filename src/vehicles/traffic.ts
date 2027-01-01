@@ -82,6 +82,8 @@ export class Traffic {
   private rng = makeRng(Date.now() & 0xffff);
   private at = { x: 0, z: 0, dx: 0, dz: 0 };
   private spawnTimer = 0;
+  /** Where the cars are, x and z in turn. Reading it makes no garbage, and every car looks at all others. */
+  private spots = new Float64Array(128);
   /** Streets around the player, and where they were looked up. */
   private drivable: GraphEdge[] = [];
   private lookedAt = { x: Infinity, z: Infinity };
@@ -184,13 +186,18 @@ export class Traffic {
       const ahead = d < 170 && inSight(c.x - player.x, c.z - player.z, player.yaw, view, 0.2);
       if (d > 320 || (!ahead && ((c.crashed > 9 && d > 60) || (c.waiting > 25 && d > 90)))) {
         cars.splice(i, 1);
-        continue;
       }
+    }
+    if (this.spots.length < cars.length * 2) this.spots = new Float64Array(cars.length * 4);
+    for (let i = 0; i < cars.length; i++) this.spot(i);
+    for (let i = cars.length - 1; i >= 0; i--) {
+      const c = cars[i];
       if (c.crashed >= 0) this.slideWreck(c, dt);
       else {
-        this.drive(c, dt, time, player, others, sirens);
+        this.drive(c, i, dt, time, player, others, sirens);
         if (threatens(player, c)) c.horn.alarm(0.12 + c.phase * 0.3);
       }
+      this.spot(i);
       c.h = groundAt(c.x, c.z, c.h);
       const honk = c.horn.update(dt);
       if (honk) this.honks.push({ car: c, long: honk === 'long' });
@@ -200,6 +207,12 @@ export class Traffic {
       this.spawnTimer = 0.08;
       this.trySpawn(player.x, player.z, { yaw: player.yaw, view }, 90);
     }
+  }
+
+  private spot(i: number) {
+    const c = this.cars[i];
+    this.spots[i * 2] = c.x;
+    this.spots[i * 2 + 1] = c.z;
   }
 
   /** A car that has been hit slides to a stop under tyre friction. */
@@ -232,7 +245,7 @@ export class Traffic {
     return gap <= 0 ? 0 : Math.sqrt(2 * 3.5 * gap) * 0.8;
   }
 
-  private drive(c: TrafficCar, dt: number, time: number, player: Obb, others: readonly Obb[], sirens: readonly { x: number; z: number }[]) {
+  private drive(c: TrafficCar, index: number, dt: number, time: number, player: Obb, others: readonly Obb[], sirens: readonly { x: number; z: number }[]) {
     const e = c.edge;
     const node = c.dir > 0 ? e.b : e.a;
     const end = e.len - this.cut(e, node);
@@ -266,7 +279,9 @@ export class Traffic {
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     if (close(c, player)) target = Math.min(target, this.behind(c, player, fx, fz));
     for (const o of others) if (close(c, o)) target = Math.min(target, this.behind(c, o, fx, fz));
-    for (const o of this.cars) if (close(c, o)) target = Math.min(target, this.behind(c, o, fx, fz));
+    const { spots, cars } = this, x = spots[index * 2], z = spots[index * 2 + 1];
+    for (let i = 0; i < cars.length; i++)
+      if (Math.abs(spots[i * 2] - x) < 50 && Math.abs(spots[i * 2 + 1] - z) < 50) target = Math.min(target, this.behind(c, cars[i], fx, fz));
 
     // Pull over for sirens coming up from behind.
     const siren = sirens.some((p) => {

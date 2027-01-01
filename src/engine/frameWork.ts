@@ -6,21 +6,18 @@ const TIME = 1.5;
 /** Bytes after which the rest waits for the next frame. Props and cars on the move need the other half of the limit in DESIGN_PRINCIPLES.md. */
 const BYTES = 64 * 1024;
 
-let sent = 0, waiting = false, held = false;
+let sent = 0, props = 0;
 /** Call this once at the start of every frame. */
 export function beginFrame() {
-  sent = 0;
-  held = waiting;
-  waiting = false;
+  sent = props = 0;
 }
 /** Has something large gone to the graphics card in this frame already? */
 export const crowded = () => sent >= BYTES;
-/** May this many bytes go to the graphics card in this frame? If not, whoever asked comes first in the next. */
+/** Props that have come into view send their places. That cannot wait, so the city's squares get what it leaves over. */
+export const sendProps = (bytes: number) => void (props += bytes);
+/** May this many bytes go to the graphics card in this frame? If not, ask again in the next: `FrameWork.run` comes last in a frame. */
 export function claim(bytes: number) {
-  if (sent && sent + bytes > BYTES) {
-    waiting = true;
-    return false;
-  }
+  if (sent + props && sent + props + bytes > BYTES) return false;
   sent += bytes;
   return true;
 }
@@ -33,12 +30,10 @@ export class FrameWork {
     this.jobs.push({ job, done });
   }
 
-  /** Do as much as fits in this frame. */
+  /** Do as much as fits in this frame. Call this at its end, when everything else has been sent. */
   run() {
     const start = performance.now();
-    // Somebody has been turned away in the frame before.
-    if (held) return;
-    while (this.jobs.length && sent < BYTES && performance.now() - start < TIME) {
+    while (this.jobs.length && sent + props < BYTES && performance.now() - start < TIME) {
       const { job, done } = this.jobs[0];
       const step = job.next();
       sent += step.value || 0;
