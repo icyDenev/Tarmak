@@ -126,6 +126,7 @@ export class PlayerCar {
   setDetail(quality: QualityId) {
     const list = quality === 'high' ? undefined : this.model.lighter?.[quality];
     for (const k of CAR_SHAPES) this.shapes[k].setIndex(list?.[k] ?? this.model[k].index);
+    if ('mech' in this.config) this.insides?.fit(this.config as FittedCar, { low: 0.5, medium: 0.75, high: 1 }[quality]);
   }
 
   /** Steps of the rays that show the street in paint and glass. */

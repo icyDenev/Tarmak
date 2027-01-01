@@ -57,6 +57,11 @@ class Builder {
   readonly look: number[] = [];
   readonly index: number[] = [];
   slot: Slot = 'engine';
+  /** `round` is the share of the sides and steps that curved shapes keep. */
+  constructor(private readonly round: number) {}
+  private few(n: number, least: number) {
+    return Math.min(n, Math.max(least, Math.round(n * this.round)));
+  }
   bone: Bone = 'frame';
 
   /** `to` and `along` hang the shape between two bones: `along` is 0 at the first and 1 at the second. */
@@ -88,7 +93,7 @@ class Builder {
     // A double ring keeps an edge crisp, and a small step in front of it catches the light.
     for (const [t, r] of rings) pts.push(new THREE.Vector2(r, t * length));
     pts.push(new THREE.Vector2(0, rings[rings.length - 1][0] * length));
-    const g = new THREE.LatheGeometry(pts, sides);
+    const g = new THREE.LatheGeometry(pts, this.few(sides, 6));
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize())).translate(from.x, from.y, from.z);
     const d2 = length * length;
     this.add(g, look, to, to && ((p) => p.clone().sub(from).dot(dir) / d2));
@@ -100,6 +105,8 @@ class Builder {
   }
   /** A pipe or hose through points. */
   pipe(points: (P | THREE.Vector3)[], r: number, look: Look, { to, steps = 8, sides = 5 }: { to?: Bone; steps?: number; sides?: number } = {}) {
+    steps = this.few(steps, 3);
+    sides = this.few(sides, 3);
     const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(v3)), steps, r, sides);
     const row = sides + 1, along = new Map<string, number>();
     const p = g.getAttribute('position');
@@ -134,8 +141,8 @@ export interface Bits {
 }
 
 /** Everything under the skin of a car with the parts that are fitted, as one mesh, and the middle of each moving part. */
-export function makeBits(car: FittedCar, a: Anatomy, hubs: readonly THREE.Vector3[], parts: Partial<Record<Slot, string>>): Bits {
-  const b = new Builder(), { layout: l } = a, R = car.body.wheelRadius;
+export function makeBits(car: FittedCar, a: Anatomy, hubs: readonly THREE.Vector3[], parts: Partial<Record<Slot, string>>, round = 1): Bits {
+  const b = new Builder(round), { layout: l } = a, R = car.body.wheelRadius;
   const rest = Object.fromEntries(BONES.map((k) => [k, new THREE.Vector3()])) as Rest, axes = { prop: new THREE.Vector3(0, 0, 1), propF: new THREE.Vector3(0, 0, 1) };
   rest.engine.copy(a.engine);
   rest.gearbox.copy(a.gearbox);

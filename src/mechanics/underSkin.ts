@@ -98,7 +98,7 @@ export class UnderSkin {
   private readonly e = new THREE.Euler();
   private readonly q = new THREE.Quaternion();
 
-  constructor(private readonly model: CarModel, private readonly hl: number, car: CarUniforms, fitted: FittedCar) {
+  constructor(private readonly model: CarModel, private readonly hl: number, car: CarUniforms, fitted: FittedCar, private round = 1) {
     this.mesh = new THREE.Mesh(undefined, makeMaterial(this.uniforms, car));
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
@@ -106,14 +106,15 @@ export class UnderSkin {
     this.fit(fitted);
   }
 
-  /** Show other parts. */
-  fit(car: FittedCar) {
-    const key = JSON.stringify(car.mech.parts);
+  /** Show other parts, or the same ones with a smaller share `round` of the sides on their curves. */
+  fit(car: FittedCar, round = this.round) {
+    this.round = round;
+    const key = JSON.stringify([car.mech.parts, round]);
     if (this.bits && key === this.fitted) return;
     this.fitted = key;
     this.bits?.geometry.dispose();
     this.anatomy = anatomyOf(car.mech.layout, this.model.hubs, this.hl);
-    this.bits = makeBits(car, this.anatomy, this.model.hubs, car.mech.parts);
+    this.bits = makeBits(car, this.anatomy, this.model.hubs, car.mech.parts, round);
     this.mesh.geometry = this.bits.geometry;
     this.pose(null, null, 0, 0);
   }
