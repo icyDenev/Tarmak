@@ -65,6 +65,8 @@ export class Menu {
     pipeline.setBloom(0.55);
     pipeline.volumetrics.shaftColor.setRGB(0, 0, 0);
     this.showCar();
+    // Coming back from a drive, the car stands alone again.
+    this.ui.close();
     this.ui.refresh();
   }
   leave() {

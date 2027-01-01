@@ -5,10 +5,11 @@
  */
 export function followWindow() {
   const page = document.documentElement;
-  let told = '', until = 0, waiting = false;
+  const now = () => `${window.innerWidth}x${window.innerHeight}`;
+  let told = now(), until = 0, waiting = false;
   const look = () => {
     waiting = false;
-    const size = `${window.innerWidth}x${window.innerHeight}`;
+    const size = now();
     if (size !== told) {
       told = size;
       window.dispatchEvent(new Event('resize'));
