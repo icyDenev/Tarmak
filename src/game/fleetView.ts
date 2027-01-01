@@ -6,8 +6,9 @@ import { ContactPatches } from '../engine/contactPatches';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { clamp01 } from '../util';
 import { unhurt } from '../vehicles/bruises';
-import type { StreetModels } from '../vehicles/carFormat';
-import { Fleet, MODEL_BODY } from '../vehicles/fleet';
+import { Fleet, type FleetDetail, MODEL_BODY } from '../vehicles/fleet';
+import type { StreetModels } from '../vehicles/streetFormat';
+import { streetPano } from '../vehicles/streetMaterial';
 import { makePropMaterial, part } from '../world/propModels';
 import { groundAt } from '../world/terrain';
 import type { Stage } from './stage';
@@ -19,8 +20,14 @@ const WHITE = new THREE.Color(1, 1, 1);
 const POLICE_PAINT = new THREE.Color(0.3, 0.3, 0.32);
 const SPOT = new THREE.Color(0.85, 0.93, 1);
 const NO_DENTS = unhurt();
-/** Metres from the camera up to which parked cars are drawn, and over how many they grow into place. */
-const PARKED_REACH = 150, PARKED_GROWS = 20;
+/** Over how many metres parked cars come into view, pixel by pixel. */
+const PARKED_FADE = 20;
+/** What each quality spends on other cars, by the number of shadow cascades that goes with it, and how far away parked ones are drawn. */
+const DETAIL: Record<0 | 2 | 4, FleetDetail & { parked: number }> = {
+  0: { triangles: 24e3, from: [7, 30], parked: 125 },
+  2: { triangles: 85e3, from: [15, 52], parked: 150 },
+  4: { triangles: 205e3, from: [26, 85], parked: 170 },
+};
 
 /** Every car that is not the player's, the police lights and the helicopter. */
 export class FleetView {
@@ -53,7 +60,7 @@ export class FleetView {
 
   fill(models: StreetModels) {
     this.patches = new ContactPatches(170);
-    this.fleet = new Fleet(models, this.patches);
+    this.fleet = new Fleet(models, this.patches, DETAIL[this.stage.q.cascades], this.stage.cityConfig.american);
   }
 
   update(dt: number, time: number) {
@@ -120,22 +127,25 @@ export class FleetView {
     const { session, city, car, rays, view, playerCar, pipeline } = this.stage;
     const { fleet, one } = this;
     rays.begin();
+    streetPano.value = playerCar.root.visible ? 1 : 0;
     const v = session.player, cam = pipeline.camera;
-    fleet.begin(view);
+    fleet.begin(view, cam.position.x, cam.position.z);
+    const reach = DETAIL[this.stage.q.cascades].parked;
     if (playerCar.root.visible) this.patches.add(v.x, v.z, v.yaw, car.body.length, car.body.width, v.h);
     Object.assign(one, { h: -1e4, pitch: 0, roll: 0, brake: 0, lamps: 0, spin: 0, phase: 0, dents: NO_DENTS });
     for (const p of city.parked) {
       if (p.gone) continue;
       if (Math.abs(p.x - v.x) + Math.abs(p.z - v.z) < 60) rays.add(p.x, p.z, p.yaw, MODEL_BODY[p.model!], p.color!, false);
       const d = Math.hypot(p.x - cam.position.x, p.z - cam.position.z);
-      if (d >= PARKED_REACH) continue;
+      if (d >= reach) continue;
       one.model = p.model!;
       one.x = p.x;
       one.z = p.z;
       one.yaw = p.yaw;
       one.paint = p.color!;
-      // Far cars grow into place, so that none pops up.
-      one.size = clamp01((PARKED_REACH - d) / PARKED_GROWS);
+      // No two parked cars need look alike in dirt, rims and seats.
+      one.phase = (((p.x * 0.377 + p.z * 0.618) % 1) + 1) % 1;
+      one.size = clamp01((reach - d) / PARKED_FADE);
       fleet.add(one);
     }
     one.size = 1;

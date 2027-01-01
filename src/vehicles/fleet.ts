@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { cityMaterial } from '../engine/cityMaterial';
-import { cascadeOf, CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
-import { CASCADES, movedDepth } from '../engine/sunShadow';
-import { groundAt, groundPose } from '../world/terrain';
-import { type CarBody, carById } from '../config';
-import type { StreetModels } from './carFormat';
-import { fleetGeometry, SURF } from './carBuilder';
+import type { LodSet, LodShape } from '../contracts/lodSet';
 import type { StreetCar } from '../contracts/streetCar';
 import type { ContactPatches } from '../engine/contactPatches';
+import { cascadeOf, CASTS, SEEN, sendFirst, type View } from '../engine/cull';
+import { CASCADES } from '../engine/sunShadow';
+import { groundAt, groundPose } from '../world/terrain';
+import { type CarBody, carById } from '../config';
+import type { StreetModels } from './streetFormat';
+import { packStreet, SHAPES, type StreetKind, type StreetShapes } from './carBuilder';
+import { makeStreetDepth, makeStreetMaterial } from './streetMaterial';
 
 export type ModelId = 'hatch' | 'classic' | 'coupe' | 'muscle' | 'suv' | 'camper' | 'taxi' | 'police' | 'policeSuv';
 const [norda, bulwark, pip, massif] = ['norda', 'bulwark', 'pip', 'massif'].map((id) => carById(id).body);
@@ -16,185 +17,259 @@ export const MODEL_BODY: Record<ModelId, CarBody> = {
   classic: { length: 4.48, width: 1.7, height: 1.37, wheelbase: 2.63, wheelRadius: 0.326, cowl: { z: 0.75, y: 0.95 }, roof: -0.3 },
   camper: { length: 6.13, width: 2.0, height: 2.1, wheelbase: 3.1, wheelRadius: 0.29, cowl: { z: 2.4, y: 1.1 }, roof: 0 },
 };
-const CAPACITY: Record<ModelId, number> = { hatch: 75, classic: 40, coupe: 45, muscle: 30, suv: 70, camper: 8, taxi: 40, police: 14, policeSuv: 8 };
-const MODEL: Record<ModelId, keyof StreetModels> = { hatch: 'pip', classic: 'classic', coupe: 'norda', muscle: 'bulwark', suv: 'massif', camper: 'camper', taxi: 'massif', police: 'bulwark', policeSuv: 'massif' };
+const MODEL: Record<ModelId, [keyof StreetModels, StreetKind['plates'], StreetKind['extra']?]> = {
+  hatch: ['pip', [0.33, 0.62]], classic: ['classic', [0.36, 0.6]], coupe: ['norda', [0.36, 0.55]], muscle: ['bulwark', [0.36, 0.62]], suv: ['massif', [0.47, 0.8]],
+  camper: ['camper', [0.5, 0.56]], taxi: ['massif', [0.47, 0.8], 'taxi'], police: ['bulwark', [0.36, 0.62], 'police'], policeSuv: ['massif', [0.47, 0.8], 'police'],
+};
+export const KINDS = Object.keys(MODEL) as ModelId[];
 
 /** What other people drive. Campers do not fit the parking bays. */
 export function randomModel(r: number, parked = false): ModelId {
   return r < 0.3 ? 'hatch' : r < 0.44 ? 'classic' : r < 0.59 ? 'coupe' : r < 0.69 ? 'muscle' : r < 0.95 || parked ? 'suv' : 'camper';
 }
 
-const FOLD_PARS = 'varying float vDent;';
-/** GLSL that folds in the sides that were struck, for the car and for its shadow. */
-const FOLD = /* glsl */ `
-  // Struck sides fold in: most at the very end, with a buckle in the metal behind it.
-  vDent = 0.0;
-  if (!isWheel && dot(iHurt, vec4(1.0)) > 0.0) {
-    float lump = 0.72 + 0.28 * sin(position.x * 7.3 + position.y * 5.1 + iCar.w * 9.0) * cos(position.z * 6.1 + position.y * 3.0);
-    vec4 near = smoothstep(vec4(0.5, 0.5, 0.35, 0.35), vec4(1.0), vec4(aEnds.x, -aEnds.x, aEnds.y, -aEnds.y));
-    // Crumpling gets weaker towards the stiff cabin roof, and along the doors away from the middle.
-    vec4 push = iHurt * near * lump * vec4(vec2(1.0 - 0.45 * smoothstep(0.7, 1.3, position.y)), vec2((1.0 - aEnds.x * aEnds.x * 0.8) * (1.0 - 0.7 * smoothstep(0.9, 1.4, position.y))));
-    transformed.z += (push.y - push.x) * 0.62;
-    transformed.x += (push.w - push.z) * 0.34;
-    transformed.y += (push.x + push.y) * (1.0 - max(near.x, near.y)) * 0.9 * step(0.55, position.y) - (push.x + push.y) * 0.05;
-    vDent = clamp(dot(iHurt, near), 0.0, 1.0);
-  }`;
+/** How much is spent on other cars: triangles in view, and metres at which the second and the third shape have taken over. */
+export interface FleetDetail {
+  triangles: number;
+  from: [number, number];
+}
+/** The next shape begins to show at this share of the distance at which it has taken over. */
+const FADE = 0.86;
+/** Most cars in one list. */
+const CAP = 180;
 
-/** Draws every car that is not the player's: one InstancedMesh per body shape. */
+/** Share of its pixels that a shape gives up to the next one, 0 up close and 1 from `at` metres on. */
+const given = (at: number, d: number) => (at <= 0 ? 1 : Math.min(1, Math.max(0, (d / at - FADE) / (1 - FADE))));
+
+/** One list of copies, drawn with one call. */
+class Batch {
+  readonly mesh: THREE.InstancedMesh;
+  private attributes: THREE.InstancedBufferAttribute[];
+  private kind = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
+  private info = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
+  private hurt = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
+
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material) {
+    const mesh = (this.mesh = new THREE.InstancedMesh(geometry, material, CAP));
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 3).fill(1), 3);
+    geometry.setAttribute('iKind', this.kind);
+    geometry.setAttribute('iCar', this.info);
+    geometry.setAttribute('iHurt', this.hurt);
+    this.attributes = [mesh.instanceMatrix, mesh.instanceColor, this.kind, this.info, this.hurt];
+    for (const a of this.attributes) a.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+  }
+  /** Draw the pixels from `lo` to `hi` of a car, both 0..1. */
+  add(c: Seen, first: number, lo: number, hi: number) {
+    const { mesh } = this, i = mesh.count;
+    if (i >= CAP || lo >= hi) return;
+    mesh.count++;
+    c.matrix.toArray(mesh.instanceMatrix.array, i * 16);
+    c.paint.toArray(mesh.instanceColor!.array, i * 3);
+    this.kind.setXYZW(i, first, c.kind, lo, hi);
+    this.info.setXYZW(i, c.brake, c.lamps, c.spin, c.phase);
+    this.hurt.setXYZW(i, c.dents[0], c.dents[1], c.dents[2], c.dents[3]);
+  }
+  /** `count` copies are on show, where that is not all of them. */
+  end(count = this.mesh.count) {
+    this.mesh.visible = this.mesh.count > 0;
+    if (this.mesh.visible) for (const a of this.attributes) sendFirst(a, this.mesh.count);
+    this.mesh.count = count;
+  }
+}
+
+/** One car of this frame, kept from frame to frame. */
+interface Seen {
+  matrix: THREE.Matrix4;
+  kind: number;
+  paint: THREE.Color;
+  brake: number;
+  lamps: number;
+  spin: number;
+  phase: number;
+  dents: StreetCar['dents'];
+  size: number;
+  /** Metres from the camera. */
+  away: number;
+  sees: number;
+}
+
+/**
+ * Draws every car that is not the player's: one call for all that are close by, one for those further off and one for the
+ * rest, whatever kind they are (see `packStreet`). Shadows are thrown by the two simpler shapes.
+ */
 export class Fleet {
   readonly group = new THREE.Group();
-  private meshes = {} as Record<ModelId, THREE.InstancedMesh>;
-  private info = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
-  private hurt = {} as Record<ModelId, THREE.InstancedBufferAttribute>;
-  /** How many cars of each kind, at the front of the list, each shadow cascade draws. */
-  private casters = {} as Record<ModelId, number[]>;
+  readonly shapes: LodSet;
+  private parts: StreetShapes;
+  private views: Batch[];
+  private shadows: Batch[];
+  /** How many cars at the front of each shadow list a cascade draws. */
+  private casters = [new Array<number>(CASCADES).fill(0), new Array<number>(CASCADES).fill(0)];
   private view: View | null = null;
-  private material: THREE.MeshStandardMaterial;
-  private depth = movedDepth({ key: 'fleet', pars: `attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; ${FOLD_PARS}`, main: `bool isWheel = aSurf.x > 99.0; ${FOLD}` });
-  private m = new THREE.Matrix4();
+  private eye = { x: 0, z: 0 };
+  private cars: Seen[] = [];
+  private order: Seen[] = [];
+  private count = 0;
+  /** Distances at which the second and the third shape have taken over now. */
+  private swap: [number, number];
+  private material: THREE.MeshPhysicalMaterial;
+  private depth: THREE.MeshDepthMaterial;
   private q = new THREE.Quaternion();
   private tip = new THREE.Quaternion();
   private e = new THREE.Euler();
   private p = new THREE.Vector3();
-  private s = new THREE.Vector3(1, 1, 1);
 
-  constructor(models: StreetModels, private patches: ContactPatches) {
-    this.material = cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1 }), {
-      key: 'fleet',
-      vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; varying float vDent; flat varying vec2 vLampOut; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
-      beginNormal: /* glsl */ `
-        #include <beginnormal_vertex>
-        float spinS = sin(iCar.z), spinC = cos(iCar.z);
-        bool isWheel = aSurf.x > 99.0;
-        if (isWheel) objectNormal.yz = vec2(objectNormal.y * spinC - objectNormal.z * spinS, objectNormal.y * spinS + objectNormal.z * spinC);`,
-      vertexMain: /* glsl */ `
-        vSurf = mod(aSurf.x, 100.0); vCar = iCar; vBody = position;
-        if (isWheel) {
-          vec2 r = transformed.yz - aSurf.yz;
-          transformed.yz = aSurf.yz + vec2(r.x * spinC - r.y * spinS, r.x * spinS + r.y * spinC);
-        }
-        vLampOut = iHurt.xy;
-        ${FOLD}
-        #ifdef USE_INSTANCING_COLOR
-          // Only the paintwork takes the instance colour.
-          if (vSurf > 0.5) vColor.rgb = color;
-        #endif`,
-      // iCar: x brake lights, y 0 parked / 1 lights on / 2 police, z wheel angle, w strobe phase.
-      fragmentPars: 'flat varying float vSurf; varying vec4 vCar; varying vec3 vBody; varying float vDent; flat varying vec2 vLampOut;',
-      color: /* glsl */ `
-        // Black-and-white livery: dark bonnet and boot, white doors and roof.
-        if (vCar.y > 1.5 && vSurf < 0.5) diffuseColor.rgb = abs(vBody.z + 0.25) < 0.95 ? vec3(0.78) : vec3(0.012, 0.014, 0.02);
-        if (vDent > 0.03 && vSurf < 0.5) {
-          // Paint comes off in thin scrapes along the car where it was struck, not in patches all over.
-          vec4 g = texture2D(uNoise, vec2(vBody.z * 0.6 + vCar.w, vBody.y * 9.0 + vBody.x * 4.0));
-          vec4 f = texture2D(uNoise, vBody.zy * 6.3 + vBody.x * 4.1);
-          float lost = vDent * vDent * 0.5 + (g.a - 0.5) * 0.8 + (f.g - 0.5) * 0.5;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.155, 0.15), smoothstep(0.52, 0.72, lost) * 0.65);
-        }
-        // Crazed glass.
-        if (abs(vSurf - 2.0) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.46, 0.47), smoothstep(0.25, 0.5, vDent) * smoothstep(0.35, 0.7, texture2D(uNoise, vBody.xy * 2.7 + vBody.z).a) * 0.8);
-        // Road film on the sills and around the wheels, thicker on wet days and different on every car.
-        float film = smoothstep(0.75, 0.2, vBody.y + (texture2D(uNoise, vBody.zy * 0.7 + vCar.w).g - 0.5) * 0.5) * (0.25 + 0.5 * max(uWet, uSnow)) * step(vSurf, 1.5);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.105, 0.085), film);`,
-      // Parked cars collect snow; moving ones keep a little on the roof.
-      snow: 'smoothstep(0.55, 0.85, snowUp + (texture2D(uNoise, vBody.xz * 0.4 + vCar.w).g - 0.5) * 0.4) * (vCar.y < 0.5 ? 1.0 : 0.75 * smoothstep(1.2, 1.35, vBody.y))',
-      roughness: 'roughnessFactor = vSurf < 0.5 ? 0.28 - 0.14 * uWet : abs(vSurf - 2.0) < 0.5 ? 0.05 : abs(vSurf - 7.0) < 0.5 ? 0.3 : 0.7;',
-      metalness: 'metalnessFactor = vSurf < 0.5 ? 0.35 : abs(vSurf - 7.0) < 0.5 ? 0.9 : 0.0;',
-      // Creases too fine for the mesh.
-      normal: 'if (vDent > 0.03) normal = normalize(normal + (texture2D(uNoise, vBody.zy * 0.55 + vBody.x * 0.6).agb - 0.5) * vDent * 2.6);',
-      emissive: /* glsl */ `
-        int surf = int(vSurf + 0.5);
-        float on = step(0.5, vCar.y) * step(0.2, uNight);
-        if (surf == ${SURF.head}) totalEmissiveRadiance += vec3(1.0, 0.95, 0.85) * on * 7.0 * step(vLampOut.x, 0.45);
-        else if (surf == ${SURF.tail}) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (on * 1.3 + vCar.x * 6.0) * step(vLampOut.y, 0.45);
-        else if (surf == ${SURF.white} && vCar.y < 1.5) totalEmissiveRadiance += vec3(1.0, 0.85, 0.5) * on * 1.6;
-        else if (vCar.y > 1.5 && (surf == ${SURF.red} || surf == ${SURF.blue})) {
-          float t = fract(uTime * 2.1 + vCar.w);
-          float quick = step(0.35, fract(t * 6.0));
-          float side = surf == ${SURF.red} ? step(t, 0.5) : step(0.5, t);
-          totalEmissiveRadiance += (surf == ${SURF.red} ? vec3(1.0, 0.03, 0.03) : vec3(0.05, 0.18, 1.0)) * (0.5 + side * quick * 16.0);
-        }`,
+  constructor(models: StreetModels, private patches: ContactPatches, private detail: FleetDetail, american: boolean) {
+    const kinds = KINDS.map((id): StreetKind => ({ body: MODEL_BODY[id], model: models[MODEL[id][0]], plates: MODEL[id][1], extra: MODEL[id][2] }));
+    this.parts = packStreet(kinds, american);
+    const { texture, corners } = this.parts;
+    const measures = kinds.map(({ body, model: { hubs } }) => {
+      const z = [...new Set(hubs.map((h) => h.z))];
+      return { body, hubs: [hubs[0].y, z[0], z[1], z[z.length - 1]] as [number, number, number, number] };
     });
-    for (const id of Object.keys(CAPACITY) as ModelId[]) {
-      const geo = fleetGeometry(MODEL_BODY[id], id === 'police' || id === 'policeSuv', id === 'taxi', models[MODEL[id]]);
-      const n = CAPACITY[id];
-      const mesh = new THREE.InstancedMesh(geo, this.material, n);
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);
-      this.info[id] = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
-      geo.setAttribute('iCar', this.info[id]);
-      this.hurt[id] = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
-      geo.setAttribute('iHurt', this.hurt[id]);
-      // Where a vertex sits between the ends (x) and the sides (y) of its car, -1..1.
-      const p = geo.getAttribute('position');
-      const ends = new Float32Array(p.count * 2);
-      for (let i = 0; i < p.count; i++) ends.set([(p.getZ(i) * 2) / MODEL_BODY[id].length, (p.getX(i) * 2) / MODEL_BODY[id].width], i * 2);
-      geo.setAttribute('aEnds', new THREE.BufferAttribute(ends, 2));
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
+    this.material = makeStreetMaterial(texture, measures, american);
+    this.depth = makeStreetDepth(texture, measures, american);
+    // Nothing but a number for every corner; the rest is in the texture.
+    const numbers = new THREE.BufferAttribute(Float32Array.from({ length: Math.max(...corners) }, (_, i) => i), 1);
+    const shape = (i: number) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', numbers);
+      // The shader fetches the real normals, but three.js shades flat what has none.
+      g.setAttribute('normal', numbers);
+      g.setDrawRange(0, corners[i]);
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 3.5);
+      return g;
+    };
+    this.swap = [...detail.from];
+    this.shapes = Array.from({ length: SHAPES }, (_, i): LodShape => ({ geometry: shape(i), from: i ? detail.from[i - 1] : 0, cap: CAP })) as [LodShape, ...LodShape[]];
+    this.views = this.shapes.map(({ geometry }) => new Batch(geometry, this.material));
+    for (const { mesh } of this.views) mesh.receiveShadow = true;
+    // The two finer cascades get the second shape, the coarser ones the third.
+    this.shadows = [1, 2].map((i) => new Batch(shape(i), this.material));
+    this.shadows.forEach(({ mesh }, k) => {
+      mesh.castShadow = true;
+      // A shader that differed from that of the cars on show would have to be built as well.
+      mesh.receiveShadow = true;
       mesh.customDepthMaterial = this.depth;
-      limitCasters(mesh, (c) => this.casters[id][c]);
-      this.meshes[id] = mesh;
-      this.group.add(mesh);
-    }
-    this.group.add(patches.mesh);
-    this.begin(null);
+      mesh.onBeforeShadow = (_r, _s, _c, shadowCamera) => { mesh.count = this.casters[k][shadowCamera.userData.cascade ?? 0]; };
+      mesh.onAfterShadow = () => { mesh.count = 0; };
+    });
+    this.group.add(...[...this.views, ...this.shadows].map((b) => b.mesh), patches.mesh);
+    this.begin(null, 0, 0);
   }
 
-  /** Start a new list of cars. Those that `view` cannot see are left out. */
-  begin(view: View | null) {
+  /** Triangles of a car in each shape. */
+  get triangles() {
+    return this.parts.corners.map((c) => c / 3);
+  }
+
+  /** Start a new list of cars, seen from (x, z). Those that `view` cannot see are left out. */
+  begin(view: View | null, x: number, z: number) {
     this.view = view;
-    for (const id of Object.keys(this.meshes) as ModelId[]) {
-      this.meshes[id].count = 0;
-      this.casters[id] = new Array(CASCADES).fill(0);
-    }
+    this.eye.x = x;
+    this.eye.z = z;
+    this.count = 0;
     this.patches.begin();
   }
 
   add(car: StreetCar) {
     const { model: id, x, z, h, yaw, size } = car;
-    const mesh = this.meshes[id];
-    let i = mesh.count;
-    if (i >= CAPACITY[id]) return;
     const b = MODEL_BODY[id];
-    const sees = this.view ? this.view.sees(x, groundAt(x, z, h), z, b.length * 0.6 + 1, true, true) : CASTS;
-    if (!sees) return;
-    mesh.count++;
-    if (sees & CASTS) {
-      // Make room at the end of its own cascade: the first car of every later group moves to the end of that group.
-      const ends = this.casters[id];
-      for (let c = CASCADES - 1; c >= cascadeOf(sees); c--) {
-        const first = ends[c]++;
-        if (first < i) for (const a of [mesh.instanceMatrix, mesh.instanceColor!, this.info[id], this.hurt[id]]) a.copyAt(i, a, first);
-        i = first;
-      }
-    }
+    const sees = this.view ? this.view.sees(x, groundAt(x, z, h), z, b.length * 0.6 + 1, true, true) : SEEN | CASTS;
+    if (!sees || this.count >= CAP) return;
+    const c = (this.cars[this.count++] ??= { matrix: new THREE.Matrix4(), kind: 0, paint: car.paint, brake: 0, lamps: 0, spin: 0, phase: 0, dents: car.dents, size: 1, away: 0, sees: 0 });
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q, h);
-    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(car.pitch, 0, car.roll, 'YXZ'))), this.s.setScalar(size));
-    mesh.setMatrixAt(i, this.m);
-    mesh.setColorAt(i, car.paint);
-    this.info[id].setXYZW(i, car.brake, car.lamps, car.spin, car.phase);
-    this.hurt[id].setXYZW(i, ...car.dents);
+    c.matrix.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(car.pitch, 0, car.roll, 'YXZ'))), ONE);
+    c.kind = KINDS.indexOf(id);
+    c.paint = car.paint;
+    c.brake = car.brake;
+    c.lamps = car.lamps;
+    c.spin = car.spin;
+    c.phase = car.phase;
+    c.dents = car.dents;
+    c.size = size;
+    c.away = Math.hypot(x - this.eye.x, z - this.eye.z);
+    c.sees = sees;
     this.patches.add(x, z, yaw, b.length * size, b.width * size, h);
   }
 
+  /**
+   * Where the shapes may change so that this frame stays within its triangles. The closest cars are served first: a part of
+   * what is left over goes into the finest shape, the rest into the second.
+   */
+  private limits(): [number, number] {
+    const [fine, middle, plain] = this.triangles, { order } = this;
+    let seen = 0;
+    for (const c of order) if (c.sees & SEEN) seen++;
+    // Cars that are changing are drawn in both shapes.
+    let room = this.detail.triangles * 0.93 - seen * plain, forFine = room * 0.5;
+    const out: [number, number] = [Infinity, Infinity];
+    for (const c of order) {
+      if (!(c.sees & SEEN)) continue;
+      const near = c.away * FADE;
+      if (near < this.detail.from[0] && out[0] === Infinity) {
+        forFine -= fine - plain;
+        if (forFine < 0) out[0] = c.away;
+        else {
+          room -= fine - plain;
+          continue;
+        }
+      }
+      if (near >= this.detail.from[1]) break;
+      room -= middle - plain;
+      if (room < 0) {
+        out[1] = c.away;
+        break;
+      }
+    }
+    return out;
+  }
+
   end() {
-    for (const id of Object.keys(this.meshes) as ModelId[]) {
-      const m = this.meshes[id];
-      m.visible = m.count > 0;
-      if (!m.count) continue;
-      for (const a of [m.instanceMatrix, m.instanceColor!, this.info[id], this.hurt[id]]) sendFirst(a, m.count);
+    const { cars, order, swap, count, views, shadows, parts } = this;
+    order.length = count;
+    for (let i = 0; i < count; i++) order[i] = cars[i];
+    order.sort(closest);
+    // Limits hold at once; whatever is gained comes back slowly, so that no car changes back and forth.
+    const most = this.limits();
+    for (const i of [0, 1] as const) swap[i] = Math.min(most[i], swap[i] + (Math.min(this.detail.from[i], most[i] * 0.95) - swap[i]) * 0.04);
+    swap[0] = Math.min(swap[0], swap[1]);
+
+    for (const b of [...views, ...shadows]) b.mesh.count = 0;
+    for (const c of order) {
+      if (!(c.sees & SEEN)) continue;
+      const a = given(swap[0], c.away), b = given(swap[1], c.away);
+      views[0].add(c, parts.first[0][c.kind], a * c.size, c.size);
+      views[1].add(c, parts.first[1][c.kind], b * c.size, a * c.size);
+      views[2].add(c, parts.first[2][c.kind], 0, b * c.size);
+    }
+    for (const b of views) b.end();
+    // Those in the finest cascade come first, and each cascade draws everything up to its own.
+    for (let level = 0; level < CASCADES; level++) {
+      for (const c of order) if (c.sees & CASTS && cascadeOf(c.sees) === level && c.size > 0.5) for (const [k, b] of shadows.entries()) if (k || level < 2) b.add(c, parts.first[k + 1][c.kind], 0, 1);
+      this.casters[0][level] = level < 2 ? shadows[0].mesh.count : 0;
+      this.casters[1][level] = level < 2 ? 0 : shadows[1].mesh.count;
+    }
+    for (const b of shadows) {
+      b.end(0);
+      b.mesh.visible = true;
     }
     this.patches.end();
   }
 
   dispose() {
-    for (const id of Object.keys(this.meshes) as ModelId[]) {
-      this.meshes[id].geometry.dispose();
-      this.meshes[id].dispose();
+    for (const { mesh } of [...this.views, ...this.shadows]) {
+      mesh.geometry.dispose();
+      mesh.dispose();
     }
+    this.parts.texture.dispose();
     this.patches.dispose();
     this.material.dispose();
     this.depth.dispose();
     this.group.removeFromParent();
   }
 }
+const ONE = new THREE.Vector3(1, 1, 1);
+const closest = (a: Seen, b: Seen) => a.away - b.away;
