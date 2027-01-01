@@ -104,6 +104,12 @@ static float top_torque(float w) {
   return mix(setup.torque[k], setup.torque[k + 1], at - k) * (1 + setup.boost * now.pressure);
 }
 
+/** How hard the engine could push in gear `g` at this speed. */
+static float reach(int g, float wheel) {
+  const float w = wheel * setup.ratio[g];
+  return w > setup.limit * 0.985f ? 0 : top_torque(w) * setup.ratio[g];
+}
+
 /** Pick a gear as an automatic does: by the speed over the ground, so that spinning wheels do not fool it. */
 static void choose(float dt) {
   now.shift = most(0, now.shift - dt);
@@ -117,8 +123,17 @@ static void choose(float dt) {
   const float wheel = most(0, now.speed) / setup.radius, up = mix(0.62f, 0.965f, now.throttle), down = mix(0.4f, 0.8f, now.throttle);
   if (now.shift <= 0) {
     int to = g;
-    if (g < last && wheel * setup.ratio[g] > up * setup.limit) to = g + 1;
-    while (to > 1 && wheel * setup.ratio[to - 1] < down * setup.limit) to--;
+    if (now.throttle > 0.9f) {
+      // Foot down: the gear that pushes hardest, with enough of a margin that it does not hunt.
+      // Wheels that push also slip a little, so the engine meets its limit before the speed over the ground says so.
+      const float fs = setup.ahead, drum = fs * (now.spin[0] + now.spin[1]) / 2 + (1 - fs) * (now.spin[2] + now.spin[3]) / 2;
+      const float w = clamp(drum, wheel, wheel * 1.25f);
+      if (g < last && reach(g + 1, w) > reach(g, w) * 1.01f) to = g + 1;
+      else while (to > 1 && wheel * setup.ratio[to - 1] < down * setup.limit && reach(to - 1, w) > reach(to, w) * 1.05f) to--;
+    } else {
+      if (g < last && wheel * setup.ratio[g] > up * setup.limit) to = g + 1;
+      while (to > 1 && wheel * setup.ratio[to - 1] < down * setup.limit) to--;
+    }
     if (to != g) now.shift = setup.change * (to > g ? 1 : 0.6f);
     g = to;
   }

@@ -52,27 +52,28 @@ export interface Layout {
 const EVEN_PULL = [0.45, 0.62, 0.78, 0.9, 0.97, 1, 0.98, 0.9, 0.76];
 const LOW_PULL = [0.6, 0.78, 0.92, 1, 1, 0.98, 0.93, 0.84, 0.7];
 const TURBO_PULL = [0.42, 0.56, 0.74, 0.88, 0.97, 1, 1, 0.97, 0.9];
+const BROAD_PULL = [0.6, 0.8, 0.95, 0.96, 0.94, 0.95, 0.98, 1, 0.98];
 
 export const LAYOUTS: Record<string, Layout> = {
   norda: {
-    engine: 'front', drive: 'rear', across: false, shape: 'flat6', cylinders: 6, blown: false, bell: 'six', torque: 810, curve: EVEN_PULL, boost: 0, spool: 0, flywheel: 0.17,
-    first: 26, last: 75.2, ahead: 0, lockOn: 0.35, lockOff: 0.1, front: 0.51, tall: 0.47, bounce: 1.6, lean: 0.047, even: 0.56, clearance: 0.13, travel: 0.085, rim: 19, brakeRim: 17, bay: 2, inlet: 2, air: 0.000607, bite: 0.988,
+    engine: 'front', drive: 'rear', across: false, shape: 'flat6', cylinders: 6, blown: false, bell: 'six', torque: 732, curve: EVEN_PULL, boost: 0, spool: 0, flywheel: 0.17,
+    first: 24.5, last: 77.6, ahead: 0, lockOn: 0.35, lockOff: 0.1, front: 0.51, tall: 0.47, bounce: 1.6, lean: 0.047, even: 0.56, clearance: 0.13, travel: 0.085, rim: 19, brakeRim: 17, bay: 2, inlet: 2, air: 9.35e-4, bite: 0.988,
   },
   bulwark: {
-    engine: 'front', drive: 'rear', across: false, shape: 'v8', cylinders: 8, blown: false, bell: 'eight', torque: 1214, curve: LOW_PULL, boost: 0, spool: 0, flywheel: 0.26,
-    first: 27, last: 82, ahead: 0, lockOn: 0.38, lockOff: 0.14, front: 0.52, tall: 0.46, bounce: 1.5, lean: 0.047, even: 0.54, clearance: 0.12, travel: 0.085, rim: 19, brakeRim: 18, bay: 3, inlet: 3, air: 0.000492, bite: 1.269,
+    engine: 'front', drive: 'rear', across: false, shape: 'v8', cylinders: 8, blown: false, bell: 'eight', torque: 1099, curve: LOW_PULL, boost: 0, spool: 0, flywheel: 0.26,
+    first: 26.2, last: 84.6, ahead: 0, lockOn: 0.38, lockOff: 0.14, front: 0.52, tall: 0.46, bounce: 1.5, lean: 0.047, even: 0.54, clearance: 0.12, travel: 0.085, rim: 19, brakeRim: 18, bay: 3, inlet: 3, air: 8.84e-4, bite: 1.269,
   },
   vento: {
-    engine: 'mid', drive: 'rear', across: false, shape: 'v10', cylinders: 10, blown: false, bell: 'ten', torque: 1252, curve: EVEN_PULL, boost: 0, spool: 0, flywheel: 0.14,
-    first: 27, last: 100, ahead: 0, lockOn: 0.4, lockOff: 0.16, front: 0.42, tall: 0.42, bounce: 1.9, lean: 0.044, even: 0.52, clearance: 0.1, travel: 0.065, rim: 20, brakeRim: 19, bay: 2, inlet: 3, air: 0.000418, bite: 1.046,
+    engine: 'mid', drive: 'rear', across: false, shape: 'v10', cylinders: 10, blown: false, bell: 'ten', torque: 839, curve: EVEN_PULL, boost: 0, spool: 0, flywheel: 0.14,
+    first: 27, last: 103.1, ahead: 0, lockOn: 0.4, lockOff: 0.16, front: 0.42, tall: 0.42, bounce: 1.9, lean: 0.044, even: 0.52, clearance: 0.1, travel: 0.065, rim: 20, brakeRim: 19, bay: 2, inlet: 3, air: 7.05e-4, bite: 1.046,
   },
   pip: {
-    engine: 'front', drive: 'front', across: true, shape: 'line4', cylinders: 4, blown: true, bell: 'four', torque: 430, curve: TURBO_PULL, boost: 0.35, spool: 3.5, flywheel: 0.13,
-    first: 16, last: 62, ahead: 1, lockOn: 0.12, lockOff: 0, front: 0.61, tall: 0.52, bounce: 1.6, lean: 0.05, even: 0.5, clearance: 0.14, travel: 0.09, rim: 17, brakeRim: 16, bay: 1, inlet: 1, air: 9.5e-4, bite: 1.05,
+    engine: 'front', drive: 'front', across: true, shape: 'line4', cylinders: 4, blown: true, bell: 'four', torque: 370, curve: TURBO_PULL, boost: 0.35, spool: 6, flywheel: 0.13,
+    first: 17.3, last: 62, ahead: 1, lockOn: 0.12, lockOff: 0, front: 0.61, tall: 0.52, bounce: 1.6, lean: 0.05, even: 0.5, clearance: 0.14, travel: 0.09, rim: 17, brakeRim: 16, bay: 1, inlet: 1, air: 1.04e-3, bite: 1.018,
   },
   massif: {
-    engine: 'front', drive: 'all', across: false, shape: 'v8', cylinders: 8, blown: true, bell: 'eight', torque: 601, curve: TURBO_PULL, boost: 0.35, spool: 4, flywheel: 0.24,
-    first: 22.8, last: 72.8, ahead: 0.42, lockOn: 0.25, lockOff: 0, front: 0.53, tall: 0.66, bounce: 1.45, lean: 0.055, even: 0.55, clearance: 0.21, travel: 0.11, rim: 20, brakeRim: 18, bay: 3, inlet: 3, air: 7.8e-4, bite: 1.06,
+    engine: 'front', drive: 'all', across: false, shape: 'v8', cylinders: 8, blown: true, bell: 'eight', torque: 551, curve: BROAD_PULL, boost: 0.35, spool: 6, flywheel: 0.24,
+    first: 23.5, last: 75.1, ahead: 0.42, lockOn: 0.25, lockOff: 0, front: 0.53, tall: 0.66, bounce: 1.45, lean: 0.055, even: 0.55, clearance: 0.21, travel: 0.11, rim: 20, brakeRim: 18, bay: 3, inlet: 3, air: 7.2e-4, bite: 1.06,
   },
 };
 

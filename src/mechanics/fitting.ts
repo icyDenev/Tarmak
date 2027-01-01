@@ -77,8 +77,8 @@ export function problems(l: Layout, parts: Parts): Problem[] {
   const torque = (k.power * (1 + l.boost + k.boost)) / (1 + l.boost);
   for (const slot of ['gearbox', 'clutch', 'shafts'] as const) {
     if (slot === 'clutch' && own) continue;
-    const most = SPARE[slot] * k[slot] * (slot === 'shafts' && l.drive === 'all' ? 1.35 : 1);
-    if (torque > most + 1e-6) out.push({ slot, with: 'engine', text: `${parts[slot].name}: good for ${Math.round(most * peak(l))} Nm, but the engine makes ${Math.round(torque * peak(l))} Nm.` });
+    const most = holds(l, k, slot);
+    if (torque * peak(l) > most + 1e-3) out.push({ slot, with: 'engine', text: `${parts[slot].name}: good for ${Math.round(most)} Nm, but the engine makes ${Math.round(torque * peak(l))} Nm.` });
   }
   if (own && parts.clutch.id !== 'stock') out.push({ slot: 'clutch', with: 'gearbox', text: 'The dual-clutch gearbox brings its own clutches.' });
   const rim = l.rim + k.rim, from = parts.brakes.id === 'stock' ? l.brakeRim : parts.brakes.fits?.rimFrom ?? 0, to = parts.tyres.fits?.rimTo ?? Infinity;
@@ -86,6 +86,8 @@ export function problems(l: Layout, parts: Parts): Problem[] {
   if (rim > to) out.push({ slot: 'wheels', with: 'tyres', text: `${parts.tyres.name} need a tall side wall: wheels of ${to} inches or less. These have ${rim}.` });
   return out;
 }
+/** Newton-metres that a part behind the engine can take. Four driven wheels share the load on the shafts. */
+export const holds = (l: Layout, k: Knobs, slot: keyof typeof SPARE) => SPARE[slot] * k[slot] * (slot === 'shafts' && l.drive === 'all' ? 1.35 : 1) * peak(l);
 const peak = (l: Layout) => l.torque * (1 + l.boost);
 
 /**

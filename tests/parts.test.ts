@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { CARS, carById } from '../src/config';
 import { BUILD_VERSION } from '../src/contracts/build';
 import { measure } from '../src/mechanics/bench';
-import { buildWith, fitParts, fitting, fittedOf, partsOf, presetBuild, presetParts, problems, refuses } from '../src/mechanics/fitting';
+import { buildWith, fitParts, fitting, fittedOf, knobsOf, partsOf, presetBuild, presetParts, problems, refuses } from '../src/mechanics/fitting';
 import { layoutOf } from '../src/mechanics/layout';
-import { PARTS_OF, partOf, PRESETS, SLOTS } from '../src/mechanics/parts';
+import { PARTS_OF, partOf, PRESETS, type Slot, SLOTS } from '../src/mechanics/parts';
+import { LESSONS } from '../src/ui/mods/lessons';
 
 const at = (id: string) => layoutOf(carById(id));
 const stock = partsOf({});
@@ -72,6 +73,7 @@ describe('presets', () => {
       expect(track.sprint).toBeLessThan(was.sprint);
       expect(track.wet).toBeLessThan(was.wet);
       expect(track.tired).toBeLessThan(track.stop * 1.15);
+      expect(drift.pull).toBeLessThan(was.pull);
       expect(daily.wet).toBeGreaterThan(was.wet);
       expect(daily.snow).toBeGreaterThan(was.snow * 1.1);
       expect(rally.rough).toBeGreaterThan(was.rough * 1.25);
@@ -88,5 +90,24 @@ describe('a saved build', () => {
     expect(parts.diff.id).toBe('stock');
     expect(parts.engine.id).toBe('stock');
     expect(parts.tyres.id).toBe('slick');
+  });
+});
+
+describe('the explainers', () => {
+  it('have a knob for every kind of part that moves the figure it is about', () => {
+    for (const c of CARS) {
+      const now = knobsOf(stock), was = measure(fittedOf(c, stock));
+      const at = (slot: Slot, x: number) => measure(fittedOf(c, stock, LESSONS[slot].turn(x, now)));
+      for (const slot of SLOTS) expect(LESSONS[slot].turn(0, now), slot).toEqual(Object.fromEntries(Object.keys(LESSONS[slot].turn(0, now)).map((k) => [k, now[k as keyof typeof now]])));
+      expect(at('engine', 1).pull).toBeLessThan(was.pull);
+      expect(at('cooling', -1).heat).toBeGreaterThan(was.heat);
+      expect(at('shafts', 1).shafts).toBeGreaterThan(was.shafts * 1.5);
+      expect(at('springs', -1).rough).toBeGreaterThan(at('springs', 1).rough);
+      expect(at('brakes', 1).tired).toBeLessThan(was.tired);
+      expect(at('wheels', 1).tough).toBeLessThan(was.tough);
+      expect(at('tyres', 1).wet).toBeGreaterThan(at('tyres', -1).wet);
+      expect(at('tyres', 1).dry).toBeLessThan(at('tyres', -1).dry);
+      expect(at('guard', 1).tough).toBeGreaterThan(was.tough);
+    }
   });
 });

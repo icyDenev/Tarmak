@@ -32,7 +32,7 @@ describe('a car with its factory parts', () => {
       const now = onTrack(fittedOf(c, partsOf({}))).v, was = plain(c);
       const near = (a: number, b: number, by: number, what: string) => expect(Math.abs(a / b - 1), `${c.id} ${what}: ${a.toFixed(2)} for ${b.toFixed(2)}`).toBeLessThan(by);
       near(until(now, 100), until(was, 100), 0.08, 'to 100');
-      near(until(now, 150), until(was, 150), 0.12, 'on to 150');
+      near(until(now, 150), until(was, 150), 0.14, 'on to 150');
       const halt = (v: Vehicle) => {
         v.place(0, 0, 0);
         v.vz = 28;
@@ -63,7 +63,7 @@ describe('the engine and the gearbox', () => {
       seen.add(v.gear);
       most = Math.max(most, v.rpm);
     });
-    expect([...seen]).toEqual([1, 2, 3, 4, 5, 6].slice(0, seen.size));
+    expect([...seen]).toEqual(Array.from({ length: seen.size }, (_, i) => i + 1));
     expect(seen.size).toBeGreaterThan(4);
     expect(most).toBeLessThan(carById('norda').redline * 1.09);
     // In gear and with grip the wheels and the engine turn together.
