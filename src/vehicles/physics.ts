@@ -1,7 +1,7 @@
 import type { Quaternion, Vector3 } from 'three';
 import type { Body } from '../world/collision';
 import { groundAt, groundSlope } from '../world/terrain';
-import { clamp, damp, lerp } from '../util';
+import { clamp, damp, lerp, span } from '../util';
 import { unhurt } from './bruises';
 
 export interface DriveInput {
@@ -147,7 +147,7 @@ export class Vehicle implements Body {
     return this.insides ? this.insides.grip(this) : this.road * this.ground.grip;
   }
   get speed() {
-    return Math.hypot(this.vx, this.vz);
+    return span(this.vx, this.vz);
   }
   get speedKmh() {
     return this.speed * 3.6;

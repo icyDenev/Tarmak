@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { StreetCar } from '../contracts/streetCar';
 import { cityUniforms, POLICE_LIGHTS } from '../engine/cityMaterial';
-import { ContactPatches } from '../engine/contactPatches';
+import { ContactPatches, Rest } from '../engine/contactPatches';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
-import { clamp01 } from '../util';
+import { clamp01, span } from '../util';
 import { unhurt } from '../vehicles/bruises';
 import { Fleet, type FleetDetail, MODEL_BODY } from '../vehicles/fleet';
 import type { StreetModels } from '../vehicles/streetFormat';
@@ -70,7 +70,7 @@ export class FleetView {
 
   private updatePoliceLights(time: number) {
     const { x, z } = this.stage.session.player;
-    const near = this.stage.session.police.units.map((u) => ({ u, d: Math.hypot(u.car.x - x, u.car.z - z) })).sort((a, b) => a.d - b.d);
+    const near = this.stage.session.police.units.map((u) => ({ u, d: span(u.car.x - x, u.car.z - z) })).sort((a, b) => a.d - b.d);
     const mesh = this.policeCones;
     let n = 0;
     for (let i = 0; i < POLICE_LIGHTS; i++) {
@@ -136,8 +136,9 @@ export class FleetView {
     for (const p of city.parked) {
       if (p.gone) continue;
       if (Math.abs(p.x - v.x) + Math.abs(p.z - v.z) < 60) rays.add(p.x, p.z, p.yaw, MODEL_BODY[p.model!], p.color!, false);
-      const d = Math.hypot(p.x - cam.position.x, p.z - cam.position.z);
-      if (d >= reach) continue;
+      const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
+      if (dx * dx + dz * dz >= reach * reach) continue;
+      const d = span(dx, dz);
       one.model = p.model!;
       one.x = p.x;
       one.z = p.z;
@@ -146,7 +147,7 @@ export class FleetView {
       // No two parked cars need look alike in dirt, rims and seats.
       one.phase = (((p.x * 0.377 + p.z * 0.618) % 1) + 1) % 1;
       one.size = clamp01((reach - d) / PARKED_FADE);
-      fleet.add(one);
+      fleet.add(one, (p.rest ??= new Rest()));
     }
     one.size = 1;
     for (const t of session.traffic.cars) rays.add(t.x, t.z, t.yaw, MODEL_BODY[t.model], t.color, true, t.h);

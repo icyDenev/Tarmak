@@ -5,6 +5,7 @@ import { groundAt, groundNormal } from '../world/terrain';
 import { cityUniforms, HAZE_GLSL, POLICE_LIGHTS } from './cityMaterial';
 import { CROWNS, LAYERS, RAY_REACH, RayField, type RayScene, type RayWatcher, SPAN, TEXEL, TILE, TREE_KINDS } from './rayField';
 import { SKY_GLSL, skyUniforms } from './sky';
+import { span } from '../util';
 
 /** Other cars that rays can meet: the closest ones. */
 const CARS = 6;
@@ -408,7 +409,7 @@ export class CarRays implements RayWatcher {
   }
   add(x: number, z: number, yaw: number, body: { length: number; width: number; height: number }, color: THREE.Color, on: boolean, h?: number) {
     const p = rayUniforms.uRaySelf.value;
-    const d = Math.hypot(x - p.x, z - p.y);
+    const d = span(x - p.x, z - p.y);
     if (d < CAR_REACH) this.cars.push({ d, x, z, yaw, hl: body.length / 2, hw: body.width / 2, h: body.height, y: groundAt(x, z, h), r: color.r, g: color.g, b: color.b, on: on ? 1 : 0 });
   }
 

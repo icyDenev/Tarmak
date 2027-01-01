@@ -93,7 +93,7 @@ export class Menu {
     const { settings } = this.o;
     const id = settings.city;
     try {
-      const map = await loadCity(id);
+      const map = await loadCity(id, settings.quality);
       if (settings.city === id) this.studio.setCity(map, cityById(id).american ? '#ffcf5a' : '#fff0cf');
     } catch {
       toast('That city map did not load. Check the connection and try again.');

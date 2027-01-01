@@ -1,4 +1,4 @@
-import type { CityId } from '../config';
+import type { CityId, QualityId } from '../config';
 import type { Trade } from './facade/goods';
 import type { Portrait } from './facade/portraits';
 import { flatTerrain, parseTerrain, type Terrain, type TerrainFile } from './terrain';
@@ -204,7 +204,7 @@ export function parseCity(geo: CityGeoJson, terrain: Terrain = flatTerrain(geo.p
 const files = import.meta.glob<string>('./cities/*.geojson', { query: '?url', import: 'default', eager: true });
 const heights = import.meta.glob<string>('./cities/*.terrain.json', { query: '?url', import: 'default', eager: true });
 const regions = import.meta.glob<string>('./cities/*.region', { query: '?url', import: 'default', eager: true });
-const cache = new Map<CityId, Promise<CityMap>>();
+const cache = new Map<CityId, { coarse: number; job: Promise<CityMap> }>();
 
 export const hasCity = (id: CityId) => `./cities/${id}.geojson` in files || `./cities/${id}.region` in regions;
 
@@ -214,9 +214,11 @@ async function fetchBytes(url: string, id: string) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Load a bundled district. After the first visit it comes from the service worker's cache. */
-export function loadCity(id: CityId): Promise<CityMap> {
-  let job = cache.get(id);
+/** Load a bundled district. After the first visit it comes from the service worker's cache.
+ * Low draws the ground of a whole city on a 16 m grid, which the districts have anyway, and not on the 8 m one of the file. */
+export function loadCity(id: CityId, quality: QualityId): Promise<CityMap> {
+  const coarse = quality === 'low' ? 2 : 1, had = cache.get(id);
+  let job = had?.coarse === coarse ? had.job : null;
   if (!job) {
     const get = async <T>(url: string) => {
       const res = await fetch(url);
@@ -224,10 +226,11 @@ export function loadCity(id: CityId): Promise<CityMap> {
       return (await res.json()) as T;
     };
     const whole = regions[`./cities/${id}.region`];
-    job = whole ? fetchBytes(whole, id).then((b) => openRegion(b, new URL(whole, location.href).href)).then((r) => r.map) : Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
+    job = whole ? fetchBytes(whole, id).then((b) => openRegion(b, new URL(whole, location.href).href, coarse)).then((r) => r.map) : Promise.all([get<CityGeoJson>(files[`./cities/${id}.geojson`]), get<TerrainFile>(heights[`./cities/${id}.terrain.json`])])
       .then(([geo, terrain]) => parseCity(geo, parseTerrain(terrain)));
-    job.catch(() => cache.delete(id));
-    cache.set(id, job);
+    const entry = { coarse, job };
+    job.catch(() => cache.get(id) === entry && cache.delete(id));
+    cache.set(id, entry);
   }
   return job;
 }

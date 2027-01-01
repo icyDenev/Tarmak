@@ -190,7 +190,7 @@ class GroundBuilder {
     for (const [i, j, k] of triangulate(a.rings)) this.tri(pts[i], pts[j], pts[k], [layer + 8 * rank, this.edge, tint, flags]);
   }
   disc(x: number, z: number, radius: number, layer: number, rank: number, tint = 0, flags = 0) {
-    const n = 14;
+    const n = this.grid.step > 8 && this.box ? 9 : 14;
     const rim = Array.from({ length: n }, (_, i): Corner => [x + Math.cos((i / n) * 6.28319) * radius, z + Math.sin((i / n) * 6.28319) * radius, 99, 0, -1, -1]);
     this.begin();
     for (let i = 0; i < n; i++) this.tri([x, z, 99, 0, -1, -1], rim[i], rim[(i + 1) % n], [layer + 8 * rank, 0, tint, flags]);
@@ -226,10 +226,10 @@ class GroundBuilder {
       out.push(i / 3, (up ? j : k) / 3, (up ? k : j) / 3);
     }
   }
-  /** Upright quad, seen from both sides. */
-  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number, flags = 0, ends = [[99, 0, -1, -1], [99, 0, -1, -1]], rise = 0) {
+  /** Upright quad, seen from both sides, or only from the one that `faces` names. */
+  wall(x0: number, z0: number, x1: number, z1: number, top0: number, top1: number, foot0: number, foot1: number, layer: number, flags = 0, ends = [[99, 0, -1, -1], [99, 0, -1, -1]], rise = 0, faces = [1, -1]) {
     const out = this.bucket((x0 + x1) / 2, (z0 + z1) / 2);
-    for (const s of [1, -1]) {
+    for (const s of faces) {
       const [nx, nz] = [-(z1 - z0) * s, (x1 - x0) * s];
       const g = [layer + 8 * (DRY_RANK + 1), 0, 0, flags];
       // With `rise` the shader can tell how high up the wall it is.
@@ -318,13 +318,14 @@ class GroundBuilder {
         this.bucket(x, z).push(a, a + n + 1, a + n + 2, a, a + n + 2, a + 1);
       }
     // Where the fine ground of one tile meets the coarse ground of the next, a curtain hides the gap.
-    const curtain = (ax: number, az: number, bx: number, bz: number) => {
+    // Whoever can look into the gap sees the higher side of it from outside.
+    const curtain = (ax: number, az: number, bx: number, bz: number, out: number) => {
       const [x, z] = [(ax + bx) / 2, (az + bz) / 2];
       if ([-0.1, 0.1].some((d) => this.hollow.has(`${this.cell(x + d, this.grid.x0)},${this.cell(z + d, this.grid.z0)}`))) return;
-      if (!sea?.(x, z)) this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 5, this.y(bx, bz) - 5, GROUND.grass);
+      if (!sea?.(x, z)) this.wall(ax, az, bx, bz, this.y(ax, az), this.y(bx, bz), this.y(ax, az) - 5, this.y(bx, bz) - 5, GROUND.grass, 0, undefined, 0, [out]);
     };
-    for (let i = 0; i < n; i++) for (const z of [z0, z1]) curtain(x0 + i * step, z, x0 + (i + 1) * step, z);
-    for (let j = 0; j < rows; j++) for (const x of [x0, x1]) curtain(x, z0 + j * step, x, z0 + (j + 1) * step);
+    for (let i = 0; i < n; i++) for (const z of [z0, z1]) curtain(x0 + i * step, z, x0 + (i + 1) * step, z, z === z0 ? -1 : 1);
+    for (let j = 0; j < rows; j++) for (const x of [x0, x1]) curtain(x, z0 + j * step, x, z0 + (j + 1) * step, x === x0 ? 1 : -1);
     if (sea) for (let x = x0; x < x1; x += 64) for (let z = z0; z < z1; z += 64) if (sea(x + 32, z + 32)) this.level({ rings: [[x, z, x + 64, z, x + 64, z + 64, x, z + 64]] }, 0, GROUND.water, this.bucket(x, z));
   }
   /** A flat four-sided piece at any height. Corners run round it, seen from the side it faces. */

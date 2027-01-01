@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CITIES } from '../src/config';
 import { InstanceField, type Placement } from '../src/engine/instancing';
 import { Breakables, POST_RULES } from '../src/world/breakables';
+import { pickRuns } from '../src/engine/runs';
 import { buildBuildings, type WallArrays } from '../src/world/buildings';
 import { CollisionWorld } from '../src/world/collision';
 import { layerOf } from '../src/world/facade/modules';
@@ -44,9 +45,42 @@ describe('walls', async () => {
   const { walls } = buildBuildings(map, config, new CollisionWorld(2000), () => 4);
   const count = (l: WallArrays[]) => l.reduce((n, w) => n + w.index.length / 3, 0);
   const near = walls.filter((w) => w.close), base = walls.filter((w) => !w.close);
-  it('keep their fine parts apart, in pieces small enough to leave out', () => {
+  it('keep their fine parts apart, house by house, so that they can be left out', () => {
     expect(near.length).toBeGreaterThan(10);
-    for (const { close } of near) expect(Math.max(close![2] - close![0], close![3] - close![1])).toBeLessThan(330);
+    for (const { runs, index } of walls) {
+      let next = 0;
+      for (let i = 0; i < runs.length; i += 6) {
+        expect(runs[i + 4]).toBe(next);
+        next += runs[i + 5];
+      }
+      expect(next).toBe(index.length);
+    }
+    for (const { runs } of near) for (let i = 3; i < runs.length; i += 6) expect(runs[i]).toBeLessThan(330);
+  });
+  it('are drawn from the first house in view to the last', () => {
+    const { runs, index } = base.find((w) => w.runs.length > 30)!;
+    const g = new THREE.BufferGeometry(), camera = new THREE.PerspectiveCamera(60, 2, 0.1, 2000);
+    const look = (yaw: number, reach?: number) => {
+      camera.position.set(runs[0], 2, runs[2]);
+      camera.rotation.y = yaw;
+      camera.updateMatrixWorld();
+      pickRuns(g, runs, camera, reach);
+      return g.drawRange;
+    };
+    for (const yaw of [0, 2, 4]) {
+      const { start, count } = look(yaw);
+      // The camera stands in the first house.
+      expect(start).toBe(0);
+      expect(count).toBeLessThanOrEqual(index.length);
+    }
+    expect(look(0, 1).count).toBeLessThan(index.length);
+    camera.position.y = 2;
+    runs.forEach((_, i) => i % 6 === 0 && (runs[i] += 1e5));
+    camera.position.set(0, 2, 0);
+    camera.rotation.y = Math.PI / 2;
+    camera.updateMatrixWorld();
+    pickRuns(g, runs, camera);
+    expect(g.drawRange.count).toBe(-1);
   });
   it('stay light from afar', () => {
     expect(count(base)).toBeLessThan(330_000);

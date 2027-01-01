@@ -3,6 +3,7 @@ import type { LodSet, LodShape } from '../contracts/lodSet';
 import { cascadeOf, CASTS, limitCasters, MOVE, SEEN, sendFirst, type View } from './cull';
 import { NO_REFLECT } from './reflection';
 import { CASCADES } from './sunShadow';
+import { span } from '../util';
 
 /** One placed copy of a prop. */
 export interface Placement {
@@ -214,13 +215,13 @@ export class InstanceField {
 
   /** Find the copies within reach of the camera. */
   update(x: number, z: number) {
-    const moved = Math.hypot(x - this.lastX, z - this.lastZ);
+    const moved = span(x - this.lastX, z - this.lastZ);
     if (this.lastX !== Infinity && moved < this.radius * STEP) return this.ease(0.03);
     const jump = !this.reach || (moved > this.radius && this.lastX !== Infinity);
     this.lastX = x;
     this.lastZ = z;
     const found: number[] = [];
-    const away = (i: number) => Math.hypot(this.items[i].x - x, this.items[i].z - z);
+    const away = (i: number) => span(this.items[i].x - x, this.items[i].z - z);
     const r = this.radius;
     for (let cx = Math.floor((x - r) / this.cell); cx <= Math.floor((x + r) / this.cell); cx++)
       for (let cz = Math.floor((z - r) / this.cell); cz <= Math.floor((z + r) / this.cell); cz++)

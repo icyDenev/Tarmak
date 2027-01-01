@@ -70,7 +70,7 @@ export class Region {
   private nodes = new Map<string, number[]>();
   private cache = new Map<string, Promise<TileFeatures>>();
 
-  constructor(readonly url: string, private head: Header, private body: Uint8Array<ArrayBuffer>, readonly shared: Shared, private density: Uint8Array, terrain: Terrain, roads: Road[]) {
+  constructor(readonly url: string, private head: Header, private body: Uint8Array<ArrayBuffer>, readonly shared: Shared, private density: Uint8Array, terrain: Terrain, roads: Road[], readonly coarse = 1) {
     const { box, tile } = head;
     this.tile = tile;
     this.cols = Math.round((box[2] - box[0]) / tile);
@@ -244,7 +244,7 @@ function parseTile(raw: RawFeature[]): TileFeatures {
  * Heights in centimetres, each as its zigzag distance from the plane through its three neighbours to the north-west;
  * the low bytes of all points before the high ones.
  */
-function parseHeights(b: Uint8Array, h: Header): Terrain {
+function parseHeights(b: Uint8Array, h: Header): HeightGrid {
   const [n, rows] = h.size;
   const count = n * rows;
   const v = new Float32Array(count);
@@ -256,8 +256,23 @@ function parseHeights(b: Uint8Array, h: Header): Terrain {
     v[k] = cm[k] / 100;
   }
   const half = Math.max(...h.box.map(Math.abs));
-  const grid = new HeightGrid(half, h.step, null, { x0: h.box[0], z0: h.box[1], n, rows, v });
-  return { grid, far: grid.coarser(8), half: grid.coarser(4), flat: false };
+  return new HeightGrid(half, h.step, null, { x0: h.box[0], z0: h.box[1], n, rows, v });
+}
+
+/** Bridges and tunnels begin at the height of the fine ground. On a coarser one their ends move with it, and the change fades towards the other end. */
+function meetGround(roads: Road[], fine: HeightGrid, grid: HeightGrid) {
+  for (const { pts, ys } of roads) {
+    if (!ys) continue;
+    const along = [0];
+    for (let i = 1; i < ys.length; i++) along.push(along[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]));
+    const len = along[along.length - 1] || 1;
+    const gap = (i: number) => {
+      const [x, z] = [pts[i * 2], pts[i * 2 + 1]], y = fine.at(x, z);
+      return Math.abs(ys[i] - y) < 0.5 ? grid.at(x, z) - y : 0;
+    };
+    const first = gap(0), last = gap(ys.length - 1);
+    for (let i = 0; i < ys.length; i++) ys[i] += first + ((last - first) * along[i]) / len;
+  }
 }
 
 /** Where a motorway leaves the map its two carriageways are joined, so that traffic can turn round and come back. */
@@ -280,7 +295,8 @@ function turnRounds(roads: Road[], [x0, z0, x1, z1]: Bounds): Road[] {
   });
 }
 
-export async function openRegion(bytes: Uint8Array<ArrayBuffer>, url: string): Promise<Region> {
+/** `coarse` leaves only every so many points of the height grid. The ground is cut along its lines, so this decides how many triangles it has. */
+export async function openRegion(bytes: Uint8Array<ArrayBuffer>, url: string, coarse = 1): Promise<Region> {
   if (new TextDecoder().decode(bytes.subarray(0, 4)) !== 'TRMK') throw new Error('This is not a city file.');
   const len = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + len))) as Header;
@@ -292,8 +308,10 @@ export async function openRegion(bytes: Uint8Array<ArrayBuffer>, url: string): P
     name: (p.n as string) ?? '', localName: (p.nl as string) ?? '', ys: (p.ys as number[] | undefined)?.map((y) => y / 100), covered: !!p.tu,
   }));
   roads.push(...turnRounds(roads, head.box));
-  const terrain = parseHeights(heights, head);
+  const fine = parseHeights(heights, head), grid = coarse > 1 ? fine.coarser(coarse) : fine;
+  if (coarse > 1) meetGround(roads, fine, grid);
+  const terrain: Terrain = { grid, far: fine.coarser(8), half: fine.coarser(4), flat: false };
   for (const r of roads) r.sunk = !!r.ys && r.ys.reduce((s, y, i) => s + y - terrain.grid.at(r.pts[i * 2], r.pts[i * 2 + 1]), 0) < 0;
   terrain.decks = new Decks(roads);
-  return new Region(url, head, body, shared, built, terrain, roads);
+  return new Region(url, head, body, shared, built, terrain, roads, coarse);
 }

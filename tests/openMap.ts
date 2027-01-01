@@ -9,7 +9,7 @@ const file = (name: string) => new URL(`../src/world/cities/${name}`, import.met
 const read = (name: string) => JSON.parse(readFileSync(file(name), 'utf8'));
 
 export const isRegion = (id: CityId) => existsSync(file(`${id}.region`));
-export const openWhole = (id: CityId): Promise<Region> => openRegion(new Uint8Array(readFileSync(file(`${id}.region`))), id);
+export const openWhole = (id: CityId, coarse = 1): Promise<Region> => openRegion(new Uint8Array(readFileSync(file(`${id}.region`))), id, coarse);
 
 /** Several tiles of a whole city as one map. */
 async function join(region: Region, box: Bounds): Promise<CityMap> {

@@ -118,7 +118,7 @@ export class GarageUI {
     for (const c of CITIES) {
       if (!hasCity(c.id)) continue;
       try {
-        const map = await loadCity(c.id);
+        const map = await loadCity(c.id, this.o.settings.quality);
         this.thumbs.set(c.id, drawCityMap(map, 220, { land: '#1c1f23', water: '#1d4a70', park: '#23382a', road: '#e9e6da', minWidth: 0.9 }));
         if (this.open?.id === 'city') this.open.refresh?.();
       } catch {

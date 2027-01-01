@@ -12,6 +12,7 @@ export interface TileJob {
 /** The first message a worker gets; every other one is a TileJob. */
 export interface TileSetup {
   url: string;
+  coarse: number;
   config: CityConfig;
   aspects: Record<string, number>;
 }
@@ -26,7 +27,7 @@ export async function makeTile(region: Region, config: CityConfig, aspects: Reco
     const px = Math.max(x0 + 3, Math.min(x1 - 3, x)), pz = Math.max(z0 + 3, Math.min(z1 - 3, z));
     return region.map.water.some((w) => w.level < 0.5 && pointInArea(px, pz, w));
   };
-  return buildPatch(map, config, { aspect: (name) => aspects[name] ?? 4, spare: region.spareShops, far, built: (x, z) => region.built(x, z), sea: outside ? sea : null });
+  return buildPatch(map, config, { aspect: (name) => aspects[name] ?? 4, spare: region.spareShops, far, lite: region.coarse > 1, built: (x, z) => region.built(x, z), sea: outside ? sea : null });
 }
 
 /** Every block of memory in a patch, to be handed over and not copied. */
@@ -52,7 +53,7 @@ export class TileMaker {
       this.here = true;
       return;
     }
-    const setup: TileSetup = { url: region.url, config, aspects };
+    const setup: TileSetup = { url: region.url, coarse: region.coarse, config, aspects };
     for (let i = 0; i < count; i++) {
       const w = new Worker(new URL('./tileWorker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<TileReply>) => this.hear(w, e.data);

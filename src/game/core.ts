@@ -5,6 +5,7 @@ import { View } from '../engine/cull';
 import { BounceField } from '../engine/bounceField';
 import { type BounceLight, disposeBounce, loadBounce, useBounce } from '../engine/bounce';
 import { cityUniforms } from '../engine/cityMaterial';
+import { Empties, splitMaterials } from '../engine/twins';
 import { warmUp } from '../engine/warm';
 import { makeRain } from '../engine/effects';
 import { ShaderSet } from '../engine/shaderSet';
@@ -18,7 +19,7 @@ import { NO_REFLECT } from '../engine/reflection';
 import { drivingFocus, Track } from '../engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from '../engine/sunShadow';
 import { Session, startOn } from '../gameplay/session';
-import { clamp01, damp, makeRng, pick } from '../util';
+import { clamp01, damp, makeRng, pick, span, span3 } from '../util';
 import { getCarModel, getStreetModels } from '../vehicles/carFormat';
 import type { DriveInput } from '../vehicles/physics';
 import { MODEL_BODY, randomModel } from '../vehicles/fleet';
@@ -66,6 +67,7 @@ export class Game implements Stage {
   /** The player's car, followed for motion blur, and 0..1 how much the camera is at rest. */
   private carTrack = new Track();
   private still = 0;
+  private copies: Empties | null = null;
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
   time: TimeId = 'night';
@@ -75,6 +77,8 @@ export class Game implements Stage {
     this.rig = new CameraRig(pipeline.camera);
     this.env = new EnvironmentMaker(pipeline.renderer);
     this.scene.add(this.sky, this.sun, this.sun.target);
+    // Once per frame is enough, not once for each of its pictures.
+    this.scene.matrixWorldAutoUpdate = false;
     this.shadow = new SunShadow(pipeline.renderer, this.hero);
     // It has everything the renderer asks for; only the declared type is narrower.
     this.sun.shadow = this.shadow as unknown as THREE.DirectionalLightShadow;
@@ -115,7 +119,7 @@ export class Game implements Stage {
     g.rays.setSize(q.panorama);
     g.rays.fill(pipeline.renderer, g.session.player.x, g.session.player.z);
     g.hero.meshes = g.playerCar.casters;
-    g.hero.radius = Math.hypot(car.body.length, car.body.width, car.body.height) / 2 + 0.4;
+    g.hero.radius = span3(car.body.length, car.body.width, car.body.height) / 2 + 0.4;
     g.effects.fill(g.city.loose);
     g.scene.add(...g.effects.objects, g.fleet.group, g.playerCar.root);
     if (WEATHER[weather].rain) {
@@ -150,6 +154,8 @@ export class Game implements Stage {
     g.carFx.prepare();
     for (const t of [pipeline.volumetrics, pipeline.lens]) t.prepare(pipeline.renderer);
     g.scene.add(g.shaders.group);
+    splitMaterials([g.scene]);
+    g.copies = new Empties(g.scene);
     g.warm();
     g.shaders.group.removeFromParent();
     g.render(0);
@@ -291,7 +297,7 @@ export class Game implements Stage {
     const { near } = this;
     let n = 0;
     const consider = (c: Game['near'][number]['c'], id: keyof typeof MODEL_BODY, lift: number) => {
-      const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+      const d = span(c.x - cam.x, c.z - cam.z);
       if (d >= 120 || Math.abs(c.vx) + Math.abs(c.vz) + Math.abs(c.yawRate) <= 0.1) return;
       const e = (near[n++] ??= { c, id, lift, d });
       e.c = c;
@@ -357,6 +363,8 @@ export class Game implements Stage {
     // far away beyond recognition, but water shows the houses on the other shore.
     if (wetRoad) for (const o of this.city.housesBeyond(cam, MIRROR_REACH)) hidden.push(o);
     else hidden.push(this.fleet.group);
+    this.copies?.hide();
+    this.scene.updateMatrixWorld();
     this.pipeline.render(this.scene, dt, hidden);
   }
 

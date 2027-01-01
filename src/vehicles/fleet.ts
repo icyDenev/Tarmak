@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { LodSet, LodShape } from '../contracts/lodSet';
 import type { StreetCar } from '../contracts/streetCar';
-import type { ContactPatches } from '../engine/contactPatches';
+import type { ContactPatches, Rest } from '../engine/contactPatches';
 import { cascadeOf, CASTS, SEEN, sendFirst, type View } from '../engine/cull';
 import { CASCADES } from '../engine/sunShadow';
 import { groundAt, groundPose } from '../world/terrain';
@@ -9,6 +9,7 @@ import { type CarBody, carById } from '../config';
 import type { StreetModels } from './streetFormat';
 import { packStreet, SHAPES, type StreetKind, type StreetShapes } from './carBuilder';
 import { makeStreetDepth, makeStreetMaterial } from './streetMaterial';
+import { span } from '../util';
 
 export type ModelId = 'hatch' | 'classic' | 'coupe' | 'muscle' | 'suv' | 'camper' | 'taxi' | 'police' | 'policeSuv';
 const [norda, bulwark, pip, massif] = ['norda', 'bulwark', 'pip', 'massif'].map((id) => carById(id).body);
@@ -174,14 +175,22 @@ export class Fleet {
     this.patches.begin();
   }
 
-  add(car: StreetCar) {
+  /** `rest` belongs to a car that does not move, and remembers how it stands. */
+  add(car: StreetCar, rest?: Rest) {
     const { model: id, x, z, h, yaw, size } = car;
     const b = MODEL_BODY[id];
-    const sees = this.view ? this.view.sees(x, groundAt(x, z, h), z, b.length * 0.6 + 1, true, true) : SEEN | CASTS;
+    const sees = this.view ? this.view.sees(x, rest && rest.y === rest.y ? rest.y : groundAt(x, z, h), z, b.length * 0.6 + 1, true, true) : SEEN | CASTS;
     if (!sees || this.count >= CAP) return;
     const c = (this.cars[this.count++] ??= { matrix: new THREE.Matrix4(), kind: 0, paint: car.paint, brake: 0, lamps: 0, spin: 0, phase: 0, dents: car.dents, size: 1, away: 0, sees: 0 });
-    const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q, h);
-    c.matrix.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(car.pitch, 0, car.roll, 'YXZ'))), ONE);
+    if (rest && rest.y === rest.y) c.matrix.copy(rest.matrix);
+    else {
+      const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q, h);
+      c.matrix.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(car.pitch, 0, car.roll, 'YXZ'))), ONE);
+      if (rest) {
+        rest.matrix.copy(c.matrix);
+        rest.y = y;
+      }
+    }
     c.kind = KINDS.indexOf(id);
     c.paint = car.paint;
     c.brake = car.brake;
@@ -190,22 +199,24 @@ export class Fleet {
     c.phase = car.phase;
     c.dents = car.dents;
     c.size = size;
-    c.away = Math.hypot(x - this.eye.x, z - this.eye.z);
+    c.away = span(x - this.eye.x, z - this.eye.z);
     c.sees = sees;
-    this.patches.add(x, z, yaw, b.length * size, b.width * size, h);
+    this.patches.add(x, z, yaw, b.length * size, b.width * size, h, rest);
   }
 
   /**
    * Where the shapes may change so that this frame stays within its triangles. The closest cars are served first: a part of
    * what is left over goes into the finest shape, the rest into the second.
    */
-  private limits(): [number, number] {
+  private most: [number, number] = [Infinity, Infinity];
+  private limits() {
     const [fine, middle, plain] = this.triangles, { order } = this;
     let seen = 0;
     for (const c of order) if (c.sees & SEEN) seen++;
     // Cars that are changing are drawn in both shapes.
     let room = this.detail.triangles * 0.93 - seen * plain, forFine = room * 0.5;
-    const out: [number, number] = [Infinity, Infinity];
+    const out = this.most;
+    out[0] = out[1] = Infinity;
     for (const c of order) {
       if (!(c.sees & SEEN)) continue;
       const near = c.away * FADE;
@@ -237,7 +248,8 @@ export class Fleet {
     for (const i of [0, 1] as const) swap[i] = Math.min(most[i], swap[i] + (Math.min(this.detail.from[i], most[i] * 0.95) - swap[i]) * 0.04);
     swap[0] = Math.min(swap[0], swap[1]);
 
-    for (const b of [...views, ...shadows]) b.mesh.count = 0;
+    for (const b of views) b.mesh.count = 0;
+    for (const b of shadows) b.mesh.count = 0;
     for (const c of order) {
       if (!(c.sees & SEEN)) continue;
       const a = given(swap[0], c.away), b = given(swap[1], c.away);

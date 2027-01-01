@@ -4,7 +4,7 @@ export type Job = Generator<number | void>;
 /** Milliseconds of each frame that such work may take. */
 const TIME = 1.5;
 /** Bytes after which the rest waits for the next frame. Props and cars on the move need the other half of the limit in DESIGN_PRINCIPLES.md. */
-const BYTES = 96 * 1024;
+const BYTES = 64 * 1024;
 
 let sent = 0, waiting = false, held = false;
 /** Call this once at the start of every frame. */
@@ -14,7 +14,7 @@ export function beginFrame() {
   waiting = false;
 }
 /** Has something large gone to the graphics card in this frame already? */
-export const crowded = () => sent > 128 * 1024;
+export const crowded = () => sent >= BYTES;
 /** May this many bytes go to the graphics card in this frame? If not, whoever asked comes first in the next. */
 export function claim(bytes: number) {
   if (sent && sent + bytes > BYTES) {

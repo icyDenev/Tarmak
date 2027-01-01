@@ -56,7 +56,10 @@ abstract class Window {
       for (let j = Math.floor(z0 / size + e); j < z1 / size - e; j++) {
         const px = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * res);
         const a = px(x0 / size - i), b = px(z0 / size - j);
-        target.scissor.set(a, b, px(x1 / size - i) - a, px(z1 / size - j) - b);
+        const w = px(x1 / size - i) - a, h = px(z1 / size - j) - b;
+        // Marks made just outside the window leave nothing to draw.
+        if (w <= 0 || h <= 0) continue;
+        target.scissor.set(a, b, w, h);
         this.tile.value.set(i, j, size);
         r.setRenderTarget(target);
         draw();
@@ -92,6 +95,16 @@ function strokes(count: number) {
   g.setAttribute('aMark', mark);
   g.setAttribute('aWide', wide);
   return { g, seg, mark, wide };
+}
+/** The part of a rectangle that the first `n` strokes can touch. Mostly that is one copy of the texture and not all four. */
+function touched({ seg: { array: p }, wide: { array: w } }: ReturnType<typeof strokes>, n: number, [x0, z0, x1, z1]: number[]): number[] {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) {
+    const k = i * 4, m = w[i * 2] * 3.2;
+    b[0] = Math.min(b[0], p[k] - m, p[k + 2] - m); b[1] = Math.min(b[1], p[k + 1] - m, p[k + 3] - m);
+    b[2] = Math.max(b[2], p[k] + m, p[k + 2] + m); b[3] = Math.max(b[3], p[k + 1] + m, p[k + 3] + m);
+  }
+  return [Math.max(x0, b[0]), Math.max(z0, b[1]), Math.min(x1, b[2]), Math.min(z1, b[3])];
 }
 const STROKE_GLSL = /* glsl */ `
   attribute vec4 aSeg, aMark;
@@ -274,7 +287,7 @@ export class TraceField extends Window {
         a.addUpdateRange(0, n * a.itemSize);
         a.needsUpdate = true;
       }
-      this.into(r, this.target, rect, () => r.render(this.scene, this.camera));
+      this.into(r, this.target, touched(this.s, n, rect), () => r.render(this.scene, this.camera));
       n = 0;
     };
     for (let k = from; k < to; k++) {
@@ -405,7 +418,7 @@ export class Ripples extends Window {
       if (this.n) {
         this.s.g.instanceCount = this.n;
         this.s.seg.needsUpdate = this.s.mark.needsUpdate = this.s.wide.needsUpdate = true;
-        this.into(r, this.a, [this.cx - h, this.cz - h, this.cx + h, this.cz + h], () => r.render(this.pushScene, this.camera));
+        this.into(r, this.a, touched(this.s, this.n, [this.cx - h, this.cz - h, this.cx + h, this.cz + h]), () => r.render(this.pushScene, this.camera));
         this.n = 0;
       }
       const t = Math.min(dt, 0.04), dx = this.size / this.res;

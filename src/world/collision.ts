@@ -1,4 +1,4 @@
-import { clamp } from '../util';
+import { clamp, span } from '../util';
 import type { Bounds } from './osmLoader';
 
 /** An oriented box on the ground: centre, heading (forward = (sin, cos)), half length and half width. */
@@ -37,7 +37,7 @@ function pointSeg(px: number, pz: number, ax: number, az: number, bx: number, bz
   const dx = bx - ax;
   const dz = bz - az;
   const t = clamp(((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+  return span(px - ax - dx * t, pz - az - dz * t);
 }
 
 export interface Contact {
@@ -54,7 +54,7 @@ export const contact: Contact = { nx: 0, nz: 0, depth: 0, x: 0, z: 0 };
 /** Separating-axis overlap test. Returns a shared Contact object, or null. */
 export function obbOverlap(a: Obb, b: Obb): Contact | null {
   if (!sameFloor(a, b)) return null;
-  const rr = Math.hypot(a.hl, a.hw) + Math.hypot(b.hl, b.hw);
+  const rr = span(a.hl, a.hw) + span(b.hl, b.hw);
   if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 > rr * rr) return null;
   corners(a, ca);
   corners(b, cb);
@@ -299,6 +299,8 @@ const ROOF = 2;
 /** Whether two bodies are on the same floor. */
 export const sameFloor = (a: { h?: number }, b: { h?: number }) => !(Math.abs((a.h ?? NaN) - (b.h ?? NaN)) > 3);
 
+const NONE: readonly number[] = [];
+
 /** Solid scenery: wall segments and round posts, in a uniform grid. */
 export class CollisionWorld {
   private segs: number[] = [];
@@ -403,7 +405,7 @@ export class CollisionWorld {
   private postCell: number[] = [];
   private cellsOf(id: number, visit: (cell: number) => void) {
     const [x0, z0, x1, z1] = this.segs.slice(id * 4, id * 4 + 4);
-    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / (CELL / 3)));
+    const n = Math.max(1, Math.ceil(span(x1 - x0, z1 - z0) / (CELL / 3)));
     let last = NaN;
     for (let i = 0; i <= n; i++) {
       const c = this.cell(Math.floor((x0 + ((x1 - x0) * i) / n) / CELL), Math.floor((z0 + ((z1 - z0) * i) / n) / CELL));
@@ -471,14 +473,14 @@ export class CollisionWorld {
     for (let cx = Math.floor((x - m) / CELL); cx <= Math.floor((x + m) / CELL); cx++)
       for (let cz = Math.floor((z - m) / CELL); cz <= Math.floor((z + m) / CELL); cz++) {
         const c = this.cell(cx, cz);
-        for (const i of this.segGrid.get(c) ?? []) {
+        for (const i of this.segGrid.get(c) ?? NONE) {
           if (this.stamp[i] === this.tick) continue;
           this.stamp[i] = this.tick;
           // Comparisons with NaN are false: without a height, everything counts.
           if (level > this.his[i] || level + ROOF < this.los[i]) continue;
           seg(i * 4);
         }
-        if (post) for (const i of this.postGrid.get(c) ?? []) if (!(level > this.postHi[i] || level + ROOF < this.postLo[i])) post(i * 3);
+        if (post) for (const i of this.postGrid.get(c) ?? NONE) if (!(level > this.postHi[i] || level + ROOF < this.postLo[i])) post(i * 3);
       }
   }
 
@@ -530,7 +532,7 @@ export class CollisionWorld {
         const t = clamp((px * dx + pz * dz) / (dx * dx + dz * dz || 1), 0, 1);
         const nx = px - dx * t;
         const nz = pz - dz * t;
-        const d = Math.hypot(nx, nz);
+        const d = span(nx, nz);
         if (d >= r || d <= 1e-6) return;
         const tag = this.tags[i / 4];
         if (tag > 0 && closing(ox, oz, nx / d, nz / d) > 0.8) {
@@ -541,7 +543,7 @@ export class CollisionWorld {
       }, (i) => {
         const nx = b.x + ox - this.posts[i];
         const nz = b.z + oz - this.posts[i + 1];
-        const d = Math.hypot(nx, nz);
+        const d = span(nx, nz);
         const rr = r + this.posts[i + 2];
         if (d >= rr || d <= 1e-6) return;
         const rule = this.rules[i / 3];
@@ -578,7 +580,7 @@ export class CollisionWorld {
       const S = this.segs;
       if (pointSeg(x, z, S[i], S[i + 1], S[i + 2], S[i + 3]) < r) walls.push(i);
     }, (i) => {
-      if (Math.hypot(this.posts[i] - x, this.posts[i + 1] - z) < r + this.posts[i + 2]) posts.push(i / 3);
+      if (span(this.posts[i] - x, this.posts[i + 1] - z) < r + this.posts[i + 2]) posts.push(i / 3);
     });
   }
   segment(i: number, out: number[]) {
@@ -590,7 +592,7 @@ export class CollisionWorld {
   }
   /** Take a post out of the way and report it broken. */
   snap(id: number, vx: number, vz: number, paid: boolean) {
-    this.broken.push({ id, vx, vz, paid, impulse: (this.rules[id]?.mass ?? 0) * Math.hypot(vx, vz) });
+    this.broken.push({ id, vx, vz, paid, impulse: (this.rules[id]?.mass ?? 0) * span(vx, vz) });
     this.posts[id * 3 + 2] = -1e3;
   }
   wake(car: number) {
@@ -634,7 +636,7 @@ export class CollisionWorld {
     const out = this.wallHit;
     const test = (px: number, pz: number, room: number) => {
       const dx = x - px, dz = z - pz;
-      const d = Math.hypot(dx, dz);
+      const d = span(dx, dz);
       if (room - d <= best || d < 1e-4) return;
       best = out.depth = room - d;
       out.nx = dx / d;
@@ -651,7 +653,7 @@ export class CollisionWorld {
 
   wallAt(i: number, x: number, z: number, hx: number, hz: number): WallHit {
     const S = this.segs;
-    const len = Math.hypot(S[i + 2] - S[i], S[i + 3] - S[i + 1]) || 1;
+    const len = span(S[i + 2] - S[i], S[i + 3] - S[i + 1]) || 1;
     let nx = -(S[i + 3] - S[i + 1]) / len, nz = (S[i + 2] - S[i]) / len;
     const t = clamp((x - S[i]) * nz - (z - S[i + 1]) * nx, 0, len);
     const flip = nx * hx + nz * hz < 0;
@@ -664,7 +666,7 @@ export class CollisionWorld {
 
   /** True when nothing solid crosses the straight line between two points. */
   clear(x0: number, z0: number, x1: number, z1: number) {
-    const len = Math.hypot(x1 - x0, z1 - z0);
+    const len = span(x1 - x0, z1 - z0);
     const steps = Math.max(1, Math.ceil(len / CELL));
     let open = true;
     for (let i = 0; i <= steps && open; i++) {
@@ -699,7 +701,7 @@ export class CollisionWorld {
       const S = this.segs;
       best = Math.min(best, pointSeg(x, z, S[i], S[i + 1], S[i + 2], S[i + 3]));
     }, (i) => {
-      best = Math.min(best, Math.hypot(x - this.posts[i], z - this.posts[i + 1]) - this.posts[i + 2]);
+      best = Math.min(best, span(x - this.posts[i], z - this.posts[i + 1]) - this.posts[i + 2]);
     });
     return best;
   }

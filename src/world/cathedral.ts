@@ -31,6 +31,8 @@ function arch(path: THREE.Path, x: number, y: number, w: number, h: number) {
 }
 interface Opening { x: number; y: number; w: number; h: number }
 
+/** Share of the corners that round arches get. From afar fewer do. */
+let round = 1;
 /** A wall with openings that go right through it. */
 function pierced(outline: [number, number][], openings: Opening[], depth: number, curve = 7) {
   const s = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
@@ -39,7 +41,7 @@ function pierced(outline: [number, number][], openings: Opening[], depth: number
     arch(hole, o.x, o.y, o.w, o.h);
     s.holes.push(hole);
   }
-  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: curve });
+  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: Math.round(curve * round) });
 }
 const rect = (x0: number, x1: number, y0: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
@@ -53,7 +55,7 @@ function archivolt(x: number, spring: number, r: number, wide: number, depth: nu
 function pane(o: Opening, z: number, put: Put, color = GLASS, bars = true) {
   const s = new THREE.Shape();
   arch(s, o.x, o.y, o.w, o.h);
-  put(new THREE.ShapeGeometry(s, 8).translate(0, 0, z), color, GLOW.none, 2);
+  put(new THREE.ShapeGeometry(s, 8 * round).translate(0, 0, z), color, GLOW.none, 2);
   if (!bars) return;
   const cols = Math.max(2, Math.round(o.w / 0.6));
   for (let i = 1; i < cols; i++) put(box(0.05, o.h - o.w * 0.2, 0.06, o.x - o.w / 2 + (o.w * i) / cols, o.y + (o.h - o.w * 0.2) / 2, z + 0.03), '#6d706b', GLOW.none);
@@ -326,6 +328,7 @@ function apses(out: Parts, rough: boolean) {
 
 /** The whole building round its own middle, on ground at height 0. `rough` leaves out what is not seen from afar. */
 export function cathedralParts(rough = false): THREE.BufferGeometry[] {
+  round = rough ? 0.5 : 1;
   const out: Parts = [];
   const stone = (g: THREE.BufferGeometry, c = STONE) => out.push(part(g, c, GLOW.stone));
   stone(box(HALF_X * 2, EAVES + 4, HALF_Z * 2, 0, EAVES / 2 - 2, 0));
