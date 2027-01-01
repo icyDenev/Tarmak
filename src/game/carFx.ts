@@ -61,7 +61,9 @@ export class CarFx {
     for (const t of [...this.traces, this.ripples]) t?.prepare(this.stage.pipeline.renderer);
   }
 
+  /** Called when a drive starts and when the graphics setting changes. */
   useSmoke(id: QualityId) {
+    this.stage.playerCar.setDetail(id);
     const { pipeline: { renderer, camera, volumetrics, hdr }, session, sun } = this.stage;
     this.tyreSmoke?.dispose();
     this.tyreSmoke = volumetrics.fog = hdr ? new TyreSmoke(QUALITY[id].smoke) : null;

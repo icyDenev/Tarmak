@@ -63,14 +63,14 @@ export function tunePage({ settings, car, onShow, changed }: TuneHooks): MenuTab
       },
     }, p.name),
   }));
-  const good = h('strong'), cost = h('span'), about = h('p.about', { role: 'status' }, good, ' ', cost);
+  const good = h('strong'), cost = h('span'), about = h('p.gain', { role: 'status' }, good, ' ', cost);
   const figures = SHOWN.map((id) => {
     const value = h('b'), change = h('small');
     return { id, value, change, el: h('div.figure', {}, h('span', {}, FIGURES[id].name), value, change) };
   });
   const rows = SLOTS.map((slot) => {
     const name = h('span'), list = h('div.choices', { role: 'radiogroup', 'aria-label': SLOT_NAMES[slot], hidden: true });
-    const head = h('button.slot', { type: 'button', 'aria-expanded': 'false', onclick: () => toggle(slot) }, h('strong', {}, SLOT_NAMES[slot]), name);
+    const head = h('button.fitslot', { type: 'button', 'aria-expanded': 'false', onclick: () => toggle(slot) }, h('strong', {}, SLOT_NAMES[slot]), name);
     return { slot, name, list, head, el: h('div.part', {}, head, list) };
   });
   const toggle = (slot: Slot) => {

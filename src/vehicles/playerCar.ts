@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import type { CarConfig } from '../config';
+import type { CarConfig, QualityId } from '../config';
 import { cityUniforms } from '../engine/cityMaterial';
 import { setRaySteps } from '../engine/rays';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
 import { groundPose } from '../world/terrain';
 import { hullPoints, type LooseThings, RigidBody } from '../world/loose';
-import { PARTS, ZONES, type CarModel } from './carFormat';
+import { CAR_SHAPES, type CarModel, type CarShape, PARTS, ZONES } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
 import { type CarDamage, softness } from './damage';
 import type { FittedCar } from '../mechanics/fitting';
@@ -34,6 +34,7 @@ export class PlayerCar {
   private steer = 0;
   private trash: { dispose(): void }[] = [];
   private shell: THREE.Mesh[] = [];
+  private readonly shapes: Record<CarShape, THREE.BufferGeometry>;
   private version = 0;
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
@@ -56,7 +57,9 @@ export class PlayerCar {
     const glass = this.glass = makeGlassMaterial(u, !!model.skin);
     const depth = makeCarDepth(u);
     this.setColor(color);
-    [model.body, model.glass].forEach((geo, i) => {
+    // Shapes of its own over the shared corners, so that this car can be lighter than the one in the garage.
+    const own = this.shapes = Object.fromEntries(CAR_SHAPES.map((k) => [k, shared(model[k])])) as Record<CarShape, THREE.BufferGeometry>;
+    [own.body, own.glass].forEach((geo, i) => {
       const mesh = new THREE.Mesh(geo, i ? glass : this.paint);
       if (!i) this.casters.push(mesh);
       mesh.castShadow = i === 0;
@@ -76,10 +79,10 @@ export class PlayerCar {
       this.trash.push(im);
       return im;
     };
-    this.wheels = spinning(model.wheel);
+    this.wheels = spinning(own.wheel);
     this.wheels.castShadow = this.wheels.receiveShadow = true;
     this.casters.push(this.wheels);
-    this.calipers = spinning(model.caliper);
+    this.calipers = spinning(own.caliper);
     this.root.add(this.body);
     this.trash.push(this.paint, glass, depth, this.beams, this.beams.geometry, this.beams.material as THREE.Material);
     if ('mech' in config) this.fitInsides(config);
@@ -117,6 +120,12 @@ export class PlayerCar {
     if (!this.insides || !this.seenThrough) return;
     this.body.updateMatrix();
     this.insides.pose(this.body.matrix, this.hubs, 110, 1.2, dt);
+  }
+
+  /** Draw fewer triangles on the lower graphics settings. Dents carry over, because the corners stay the same. */
+  setDetail(quality: QualityId) {
+    const list = quality === 'high' ? undefined : this.model.lighter?.[quality];
+    for (const k of CAR_SHAPES) this.shapes[k].setIndex(list?.[k] ?? this.model[k].index);
   }
 
   /** Steps of the rays that show the street in paint and glass. */
@@ -320,6 +329,12 @@ export class PlayerCar {
     this.root.removeFromParent();
     this.beams.removeFromParent();
   }
+}
+/** Another shape over the same corners. Nothing to throw away: the corners and triangles belong to the model. */
+function shared(g: THREE.BufferGeometry) {
+  const out = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(g.attributes)) out.setAttribute(k, a);
+  return out.setIndex(g.index);
 }
 const clampAcc = (a: number) => Math.max(-14, Math.min(14, a));
 const UPRIGHT = new THREE.Quaternion();

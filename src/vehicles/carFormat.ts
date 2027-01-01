@@ -35,7 +35,11 @@ export interface CarModel {
   skin?: THREE.DataArrayTexture;
   /** Size of each wheel compared with `wheel`, where they differ. */
   wheelScale?: THREE.Vector3[];
+  /** Shorter lists of triangles over the same corners, for the lower graphics settings, where the file has them. */
+  lighter?: Partial<Record<'medium' | 'low', Record<CarShape, THREE.BufferAttribute>>>;
 }
+export const CAR_SHAPES = ['body', 'glass', 'wheel', 'caliper'] as const;
+export type CarShape = (typeof CAR_SHAPES)[number];
 
 function boxes(geos: THREE.BufferGeometry[], channel: 'x' | 'z', count: number): PartBox[] {
   const lo = Array.from({ length: count }, () => new THREE.Vector3(1e9, 1e9, 1e9));
@@ -143,13 +147,19 @@ function reader(scene: THREE.Object3D) {
     g.applyMatrix4(mesh.matrixWorld);
     return g;
   };
-  return { geo, hubs: scene.userData.hubs };
+  const triangles = (name: string) => (scene.getObjectByName(name) as THREE.Mesh | undefined)?.geometry.index ?? null;
+  return { geo, triangles, hubs: scene.userData.hubs };
 }
 
 export function modelFromScene(scene: THREE.Object3D): CarModel {
-  const { geo, hubs: at } = reader(scene);
+  const { geo, triangles, hubs: at } = reader(scene);
   const hubs = (at as number[][]).map((h) => new THREE.Vector3(...h));
-  return finish({ body: geo('car'), glass: geo('glass'), wheel: geo('wheel'), caliper: geo('caliper'), hubs });
+  const lighter: CarModel['lighter'] = {};
+  for (const level of ['medium', 'low'] as const) {
+    const [body, glass, wheel, caliper] = ['car', 'glass', 'wheel', 'caliper'].map((n) => triangles(`${n}-${level}`));
+    if (body && glass && wheel && caliper) lighter[level] = { body, glass, wheel, caliper };
+  }
+  return finish({ body: geo('car'), glass: geo('glass'), wheel: geo('wheel'), caliper: geo('caliper'), hubs, lighter });
 }
 
 const FILES: Record<string, string> = { norda: nordaUrl, bulwark: bulwarkUrl, vento: ventoUrl, pip: pipUrl, massif: massifUrl };
