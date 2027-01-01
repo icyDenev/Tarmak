@@ -50,7 +50,7 @@ describe('compiled crash code', () => {
 
   it('was built from the source that is here', () => {
     // If this fails: npm run crash:build
-    expect(createHash('sha256').update(readFileSync('scripts/crash/crash.c')).digest('hex')).toBe(SOURCE);
+    expect(createHash('sha256').update(readFileSync('scripts/crash/crash.c')).update(readFileSync('scripts/crash/drive.h')).digest('hex')).toBe(SOURCE);
   });
   it('gives the same crash in browsers without SIMD', async () => {
     const fast = await crash(18);

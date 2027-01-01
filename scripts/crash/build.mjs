@@ -1,5 +1,5 @@
-// Compiles crash.c to WebAssembly and stores it as text in src/vehicles/crashCode.ts, so that the game needs
-// neither a compiler to be built nor another file to be fetched. Run it after every change to crash.c:
+// Compiles crash.c, with drive.h in it, to WebAssembly and stores it as text in src/vehicles/crashCode.ts, so that the game needs
+// neither a compiler to be built nor another file to be fetched. Run it after every change to either:
 //   npm run crash:build        (needs clang and wasm-ld, version 16 or newer: apt install clang lld)
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,8 +19,8 @@ const build = (simd) => {
   console.log(simd ? 'with SIMD' : 'without  ', code.length, 'bytes');
   return code.toString('base64');
 };
-const hash = createHash('sha256').update(readFileSync(source)).digest('hex');
-writeFileSync(target, `// Made by scripts/crash/build.mjs from scripts/crash/crash.c. Do not edit.
+const hash = createHash('sha256').update(readFileSync(source)).update(readFileSync(new URL('drive.h', import.meta.url))).digest('hex');
+writeFileSync(target, `// Made by scripts/crash/build.mjs from scripts/crash/crash.c and drive.h. Do not edit.
 export const SOURCE = '${hash}';
 export const SIMD = '${build(true)}';
 export const PLAIN = '${build(false)}';

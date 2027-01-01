@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../util';
 import { LAMPS, PARTS, ZONES, type CarModel, type PartId, type ZoneId } from './carFormat';
 import { Crumple } from './crumple';
+import type { Anatomy } from '../mechanics/anatomy';
 import type { RigidBody } from '../world/loose';
 import type { Handicap } from './physics';
 
@@ -74,6 +75,17 @@ const whole = (): WheelState => ({ hurt: 0, camber: 0, toe: 0, pressure: FULL, f
 
 const v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
 
+/** What sits under the skin of a car whose mechanics are worked out, and how well it is protected. */
+export interface UnderTheSkin {
+  anatomy: Anatomy;
+  /** How much further a wheel can be knocked than on the car as it came. */
+  sturdy: number;
+  /** Has a plate under its nose. */
+  guarded: boolean;
+  /** °C of the engine, as its work and its cooling have made it. */
+  readonly heat: number;
+}
+
 /** What a run has done to a car: folded metal, broken panes, loose and lost panels, and what fails underneath. */
 export class CarDamage {
   readonly crumple: Crumple;
@@ -93,6 +105,8 @@ export class CarDamage {
   heat = 88;
   /** Bumped by a repair, so that views know to start again from the clean car. */
   version = 0;
+  /** Null for a car that only has the rules below: then the engine is taken to be in the nose. */
+  insides: UnderTheSkin | null = null;
   private rack = 0;
   private known = new Set<Fault>();
   private luck: number[];
@@ -216,7 +230,7 @@ export class CarDamage {
       this.crumple.sample(h.x, h.y, h.z, v);
       this.crumple.sample(h.x + side * 0.12, h.y, h.z + 0.3, a);
       this.crumple.sample(h.x + side * 0.12, h.y, h.z - 0.3, b);
-      const hurt = Math.max(v.length(), (a.length() + b.length()) * 0.42);
+      const hurt = Math.max(v.length(), (a.length() + b.length()) * 0.42) / (this.insides?.sturdy ?? 1);
       if (hurt <= w.hurt + 0.004) return;
       w.hurt = hurt;
       // Pushed in at the front edge the wheel toes in; pushed in at the rear edge it splays.
@@ -268,8 +282,10 @@ export class CarDamage {
       this.battery = 0;
       this.fail('battery');
     }
-    crumple.sample(0, 0.5, hl - 0.7, b);
-    const deep = -b.z;
+    // An engine behind the seats is safe in a head-on crash, and the first to suffer when something runs into the tail.
+    const behind = this.insides?.anatomy.layout.engine === 'mid';
+    crumple.sample(0, 0.5, behind ? 0.5 - hl : hl - 0.7, b);
+    const deep = behind ? b.z : -b.z;
     // A blow that stops the car dead from town speed trips the fuel cut-off or tears the mounts.
     if (deep > 0.1) this.engine = Math.min(this.engine, clamp(1 - (deep - 0.1) / 0.24, 0, 1));
     if (this.shake > 19.5) this.engine = 0;
@@ -277,12 +293,21 @@ export class CarDamage {
       this.gearbox = Math.min(this.gearbox, 0.4);
       this.fail('gearbox');
     }
+    if (this.insides?.anatomy.diffR && !behind) {
+      // The rear axle takes the blow that the gearbox takes in front.
+      const { x, y, z } = this.insides.anatomy.diffR;
+      crumple.sample(x, y, z, b);
+      if (b.z > 0.26) {
+        this.gearbox = Math.min(this.gearbox, 0.55);
+        this.fail('gearbox');
+      }
+    }
     if (this.engine < 0.12) this.stall();
   }
 
   /** Something scraped along the underside. */
   scrape(speed: number, mass: number) {
-    if (speed * mass < 260 || this.radiator < 0.2) return;
+    if (this.insides?.guarded || speed * mass < 260 || this.radiator < 0.2) return;
     this.radiator = Math.min(this.radiator, 0.75);
     this.fail('radiator');
   }
@@ -325,10 +350,11 @@ export class CarDamage {
     let changed = false;
     // A holed radiator empties itself whether the engine runs or not.
     if (this.radiator < 1) this.coolant = Math.max(0, this.coolant - (dt * (1.05 - this.radiator)) / 22);
+    if (this.insides) this.heat = this.insides.heat;
     if (this.engine > 0) {
       const cooling = this.coolant * this.radiator * (0.4 + Math.min(1, speed / 20) * 0.6);
       const want = 88 + Math.max(0, 0.55 - cooling) * (70 + load * 90);
-      this.heat += clamp(want - this.heat, -3 * dt, (1.2 + load * 3.2) * dt);
+      if (!this.insides) this.heat += clamp(want - this.heat, -3 * dt, (1.2 + load * 3.2) * dt);
       if (this.heat > 118) this.fail('overheating');
       if (this.heat > 128) {
         const before = this.engine;
@@ -396,6 +422,12 @@ export class CarDamage {
     }
   }
 
+  /** Share of its power that the engine still brings to the axles. */
+  get output() {
+    const engine = this.engine <= 0 ? 0 : 0.25 + 0.75 * this.engine;
+    return engine * (this.heat > 118 ? 0.65 : 1) * (0.5 + 0.5 * this.gearbox);
+  }
+
   handling(): Handicap {
     let pull = this.rack, drag = 0, grip = 1, lock = 1, driven = 1;
     this.wheels.forEach((w, i) => {
@@ -406,12 +438,10 @@ export class CarDamage {
       pull += side * d * 0.09 + (i < 2 && !w.gone ? w.toe * 0.45 : 0);
       grip -= w.gone ? 0.17 : w.broken ? 0.14 : softness(w) * 0.08;
       if (i < 2) lock -= w.gone || w.broken ? 0.32 : softness(w) * 0.1;
-      // An open differential spins the wheel that carries nothing.
-      if (i > 1 && (w.gone || w.broken)) driven *= 0.45;
+      // An open differential spins the wheel that carries nothing. Differentials that are worked out do so by themselves.
+      if (!this.insides && i > 1 && (w.gone || w.broken)) driven *= 0.45;
     });
-    const fade = this.heat > 118 ? 0.65 : 1;
-    const engine = this.engine <= 0 ? 0 : 0.25 + 0.75 * this.engine;
-    return { pull: clamp(pull, -0.6, 0.6), power: engine * fade * driven * (0.5 + 0.5 * this.gearbox), drag, grip, lock, dead: this.engine <= 0 };
+    return { pull: clamp(pull, -0.6, 0.6), power: this.output * driven, drag, grip, lock, dead: this.engine <= 0 };
   }
 
   /** How badly the steering is bent, 0 straight to 1. */

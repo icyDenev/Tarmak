@@ -8,6 +8,9 @@ import { hullPoints, type LooseThings, RigidBody } from '../world/loose';
 import { PARTS, ZONES, type CarModel } from './carFormat';
 import { carUniforms, makeCarDepth, makeCarMaterial, makeGlassMaterial } from './carMaterial';
 import { type CarDamage, softness } from './damage';
+import type { FittedCar } from '../mechanics/fitting';
+import type { Slot } from '../mechanics/parts';
+import { UnderSkin } from '../mechanics/underSkin';
 import type { Vehicle } from './physics';
 import type { Weathering } from './weathering';
 
@@ -30,6 +33,7 @@ export class PlayerCar {
   private spin = 0;
   private steer = 0;
   private trash: { dispose(): void }[] = [];
+  private shell: THREE.Mesh[] = [];
   private version = 0;
   private v = new THREE.Vector3();
   private d = new THREE.Vector3();
@@ -38,8 +42,13 @@ export class PlayerCar {
   private e = new THREE.Euler();
   private q = new THREE.Quaternion();
   private lastF = 0;
+  /** Engine, axles and springs. Null for a car whose mechanics nobody has asked for. */
+  private insides: UnderSkin | null = null;
+  private seenThrough = false;
+  /** Pose of every wheel without its spin. */
+  private readonly hubs = [0, 1, 2, 3].map(() => new THREE.Matrix4());
 
-  constructor(readonly config: CarConfig, readonly model: CarModel, color: string) {
+  constructor(readonly config: CarConfig | FittedCar, readonly model: CarModel, color: string) {
     const u = this.uniforms;
     u.uToWorld.value = this.body.matrixWorld;
     u.uHubs.value.set(model.hubs[0].y, model.hubs[0].z, model.hubs[2].z, config.body.wheelRadius);
@@ -57,6 +66,7 @@ export class PlayerCar {
       mesh.frustumCulled = false;
       mesh.renderOrder = i;
       this.body.add(mesh);
+      this.shell.push(mesh);
     });
     const spinning = (src: THREE.BufferGeometry) => {
       const im = new THREE.InstancedMesh(src, this.paint, 4);
@@ -72,7 +82,41 @@ export class PlayerCar {
     this.calipers = spinning(model.caliper);
     this.root.add(this.body);
     this.trash.push(this.paint, glass, depth, this.beams, this.beams.geometry, this.beams.material as THREE.Material);
+    if ('mech' in config) this.fitInsides(config);
     this.pose(0, 0, 0, 0, 0);
+  }
+
+  /** Give the car the mechanical parts of `car`, or swap them. */
+  fitInsides(car: FittedCar) {
+    if (this.insides) this.insides.fit(car);
+    else {
+      this.insides = new UnderSkin(this.model, this.config.body.length / 2, this.uniforms, car);
+      this.body.add(this.insides.mesh);
+      this.trash.push(this.insides);
+    }
+  }
+
+  /**
+   * In the garage: look through the bodywork at the parts of `car`, pulled apart by `explode` (0..1), with one kind of part pointed out.
+   * Null puts the bodywork back.
+   */
+  xray(car: FittedCar | null, explode = 0, lit: Slot | null = null) {
+    if (car) this.fitInsides(car);
+    const { insides } = this;
+    if (!insides) return;
+    insides.explode = explode;
+    insides.lit = lit;
+    if (this.seenThrough === !!car) return;
+    this.seenThrough = !!car;
+    for (const m of this.shell) m.visible = !car;
+    insides.xray(!!car, this.body);
+  }
+
+  /** Keep the parts in the garage turning. Call it on every frame while the car is looked through. */
+  idle(dt: number) {
+    if (!this.insides || !this.seenThrough) return;
+    this.body.updateMatrix();
+    this.insides.pose(this.body.matrix, this.hubs, 110, 1.2, dt);
   }
 
   /** Steps of the rays that show the street in paint and glass. */
@@ -105,7 +149,9 @@ export class PlayerCar {
       const lock = damage && i < 2 && damage.wheels[i].broken ? 0.3 : 1;
       // Lean and steer, then flip the right-hand wheels so the rim faces out, then spin about the axle.
       this.q.setFromEuler(this.e.set(0, (i < 2 ? -steer * lock : 0) - (hurt?.toe ?? 0), hurt?.camber ?? 0, 'YZX'));
-      this.m.compose(this.v, this.q, hurt?.gone ? ZERO : this.model.wheelScale?.[i] ?? ONE);
+      this.m.compose(this.v, this.q, ONE);
+      this.hubs[i].copy(this.m);
+      this.m.scale(hurt?.gone ? ZERO : this.model.wheelScale?.[i] ?? ONE);
       this.m.multiply(this.m2.makeRotationY(side));
       this.calipers.setMatrixAt(i, this.m);
       this.wheels.setMatrixAt(i, this.m.multiply(this.m2.makeRotationX((side ? -spin : spin) * (hurt?.broken ? 0 : 1))));
@@ -129,6 +175,10 @@ export class PlayerCar {
     this.pose(this.spin, this.steer, v.pitch + this.sag[0], v.roll + this.sag[1], v.heave - this.sag[2], damage);
     this.root.updateMatrixWorld();
     this.applyDamage(v, dt, damage, loose);
+    if (this.insides) {
+      const bared = (this.insides.mesh.visible = UnderSkin.bared(damage, !!v.free && this.d.set(0, 1, 0).applyQuaternion(v.free.quaternion).y < 0.5));
+      if (bared) this.insides.pose(this.body.matrix, this.hubs, damage.engine > 0 ? v.rpm : 0, v.forwardSpeed / this.config.body.wheelRadius, dt, damage);
+    }
 
     this.paint.envMapIntensity = 1.25 + night * 1.6;
     const lit = [damage.zones[ZONES.indexOf('headL')] < 0.5, damage.zones[ZONES.indexOf('headR')] < 0.5];
