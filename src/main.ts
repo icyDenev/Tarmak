@@ -5,7 +5,8 @@ import './ui/mods.css';
 import './ui/hud.css';
 import { registerSW } from 'virtual:pwa-register';
 import { GameAudio } from './audio/audio';
-import { CARS, CITIES, carById, cityById, QUALITY, type TimeId } from './config';
+import { graphics } from './engine/extras';
+import { CARS, CITIES, carById, cityById, type TimeId } from './config';
 import { CAMERA_NAMES } from './engine/cameraRig';
 import { cityUniforms } from './engine/cityMaterial';
 import { buildOf } from './contracts/build';
@@ -52,8 +53,7 @@ try {
   ui.append(h('div.fatal', {}, h('h2', {}, 'This browser cannot show the game'), h('p', {}, 'Tarmak needs WebGL 2. Update your browser, or turn on hardware acceleration in its settings.')));
   throw err;
 }
-pipeline.lens.wanted = settings.effects;
-pipeline.setQuality(QUALITY[settings.quality]);
+applyGraphics();
 
 // ---- settings -----------------------------------------------------------------------------------
 
@@ -68,6 +68,12 @@ async function enableTilt(): Promise<boolean> {
   return false;
 }
 
+/** Give the renderer the chosen quality, with the extras on top. */
+function applyGraphics() {
+  pipeline.lens.wanted = settings.effects || (settings.quality === 'medium' && settings.extras.blur);
+  pipeline.setQuality(graphics(settings.quality, settings.extras));
+}
+
 function applySetting(key: keyof Settings) {
   switch (key) {
     case 'steering':
@@ -80,11 +86,12 @@ function applySetting(key: keyof Settings) {
       input.tilt.filter.sensitivity = settings.sensitivity;
       break;
     case 'quality':
-      pipeline.setQuality(QUALITY[settings.quality]);
+      applyGraphics();
       game?.setQuality(settings.quality);
       break;
+    case 'extras':
     case 'effects':
-      pipeline.lens.wanted = settings.effects;
+      applyGraphics();
       break;
     case 'meter':
       hud?.setMeter(settings.meter);

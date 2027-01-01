@@ -13,6 +13,7 @@ import { makeSnowfall, overcastGrade, withWeather } from '../engine/weather';
 import type { Pipeline } from '../engine/pipeline';
 import { applyTime, EnvironmentMaker, makeSky, TIMES } from '../engine/sky';
 import { CarRays } from '../engine/rays';
+import { beginFrame } from '../engine/frameWork';
 import { NO_REFLECT } from '../engine/reflection';
 import { drivingFocus, Track } from '../engine/lens';
 import { type Hero, shadowUniforms, SunShadow } from '../engine/sunShadow';
@@ -32,6 +33,9 @@ import type { Stage } from './stage';
 import { StreetFx } from './streetFx';
 
 const PARKED_COLORS = ['#c9ccd0', '#8a9097', '#16181c', '#e9eaea', '#5b1a1c', '#1d3557', '#3f4a42', '#6e5f50'].map((c) => new THREE.Color(c));
+
+/** Metres up to which houses show in a wet street. */
+const MIRROR_REACH = 300;
 
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
@@ -85,7 +89,7 @@ export class Game implements Stage {
     const g = new Game(pipeline, cityConfig, car, q);
     progress(0.35, 'Laying the streets');
     await nextFrame();
-    g.city = new City(map, cityConfig, q, pipeline.reflection);
+    g.city = new City(map, cityConfig, q, pipeline.reflection, pipeline.renderer);
     g.scene.add(g.city.group);
     g.effects.open(g.city);
     const rng = makeRng(314);
@@ -146,13 +150,26 @@ export class Game implements Stage {
     g.carFx.prepare();
     for (const t of [pipeline.volumetrics, pipeline.lens]) t.prepare(pipeline.renderer);
     g.scene.add(g.shaders.group);
-    // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
-    warmUp([g.scene, pipeline.volumetrics.lights], () => {
-      for (let i = 0; i < 2; i++) pipeline.render(g.scene, 0, g.unmirrored);
-    });
+    g.warm();
     g.shaders.group.removeFromParent();
     g.render(0);
     return g;
+  }
+
+  /** Draw everything once, seen or not, so that no shader has to be built while driving. */
+  private warm() {
+    const { pipeline, scene, shadow } = this;
+    // At night there are no shadows, but day may come.
+    const resting = !shadow.autoUpdate;
+    shadow.autoUpdate = true;
+    if (resting) shadow.aim(pipeline.camera, this.session.player.h, cityUniforms.uSunDir.value, this.q.shadowReach || 1);
+    // The mirror and the shadow map have shaders of their own, which they only get right in their second picture.
+    warmUp([scene, pipeline.volumetrics.lights], () => {
+      for (let i = 0; i < 2; i++) pipeline.render(scene, 0, [this.city.ground, this.effects.marks.mesh]);
+    });
+    if (!resting) return;
+    shadow.autoUpdate = false;
+    shadow.invalidate();
   }
 
   setTime(id: TimeId) {
@@ -166,8 +183,11 @@ export class Game implements Stage {
     this.sun.intensity = t.sunPower;
     const { shadow, q } = this;
     const casts = q.shadow > 0 && t.night < 0.9;
-    this.sun.castShadow = casts;
-    if (casts && shadow.mapSize.x !== q.shadow) {
+    // At night the map is left alone but stays in the shaders, which would all have to be built anew without it.
+    this.sun.castShadow = q.shadow > 0;
+    shadow.autoUpdate = casts;
+    if (q.shadow && (shadow.mapSize.x !== q.shadow || shadow.cascades !== q.cascades)) {
+      shadow.divide(q.cascades);
       shadow.mapSize.set(q.shadow, q.shadow);
       shadow.map?.dispose();
       shadow.map = null;
@@ -195,6 +215,7 @@ export class Game implements Stage {
 
   /** `dt` is game time (slowed when busted); `real` is wall-clock time. */
   update(dt: number, real: number, input: DriveInput) {
+    beginFrame();
     const { session, city, car } = this;
     const v = session.player;
     if (real > 0) this.slow = dt / real;
@@ -267,8 +288,21 @@ export class Game implements Stage {
     if (real <= 0) return;
     const cam = this.pipeline.camera.position;
     const slow = this.slow;
-    const near = [...session.traffic.cars.map((c) => ({ c, id: c.model, lift: 0 })), ...session.police.units.map((u) => ({ c: u.car, id: u.model, lift: 0.3 }))]
-      .map((e) => ({ ...e, d: Math.hypot(e.c.x - cam.x, e.c.z - cam.z) })).filter((e) => e.d < 120 && Math.abs(e.c.vx) + Math.abs(e.c.vz) + Math.abs(e.c.yawRate) > 0.1).sort((a, b) => a.d - b.d);
+    const { near } = this;
+    let n = 0;
+    const consider = (c: Game['near'][number]['c'], id: keyof typeof MODEL_BODY, lift: number) => {
+      const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+      if (d >= 120 || Math.abs(c.vx) + Math.abs(c.vz) + Math.abs(c.yawRate) <= 0.1) return;
+      const e = (near[n++] ??= { c, id, lift, d });
+      e.c = c;
+      e.id = id;
+      e.lift = lift;
+      e.d = d;
+    };
+    for (const c of session.traffic.cars) consider(c, c.model, 0);
+    for (const u of session.police.units) consider(u.car, u.model, 0.3);
+    near.length = n;
+    near.sort((a, b) => a.d - b.d);
     for (const { c, id, lift } of near) {
       const b = MODEL_BODY[id];
       this.v.set(c.x, groundPose(c.x, c.z, c.yaw, b.wheelbase / 2, b.width / 2, this.quat), c.z);
@@ -279,6 +313,8 @@ export class Game implements Stage {
       this.moves(this.v, this.quat, b, lift, this.speed, this.d.set(0, c.yawRate * slow, 0));
     }
   }
+  /** Moving cars around the camera, closest first. Kept from picture to picture. */
+  private near: { c: { x: number; z: number; yaw: number; vx: number; vz: number; yawRate: number }; id: keyof typeof MODEL_BODY; lift: number; d: number }[] = [];
   private moves(pos: THREE.Vector3, quat: THREE.Quaternion, b: CarConfig['body'], lift: number, vel: THREE.Vector3, turn: THREE.Vector3) {
     // From just above the road, which is not to move with the car, to the roof.
     const top = b.height * 1.04 + lift, foot = 0.07;
@@ -293,10 +329,8 @@ export class Game implements Stage {
   /** Game time per second of real time. */
   private slow = 1;
 
-  /** Never drawn into the mirror image: the ground reads that image, and a texture cannot be read while it is drawn to. */
-  private get unmirrored() {
-    return [this.city.ground, this.effects.marks.mesh];
-  }
+  /** Not drawn into the mirror image. The ground never is: it reads that image, and a texture cannot be read while it is drawn to. */
+  private hidden: THREE.Object3D[] = [];
 
   render(dt: number) {
     this.carFx.drawTraces(dt);
@@ -310,13 +344,20 @@ export class Game implements Stage {
     // A wet street mirrors along its own slope; on dry days the only mirror is the water.
     if (wetRoad) reflection.setMirror(this.v.set(v.x, groundAt(v.x, v.z), v.z), groundNormal(v.x, v.z, this.d));
     else if (water !== null) reflection.setMirror(this.v.set(0, water, 0), this.d.set(0, 1, 0));
-    this.view.update(this.pipeline.camera, this.pipeline.mirror, this.sun.castShadow ? this.shadow.aim(this.pipeline.camera, groundAt(v.x, v.z), cityUniforms.uSunDir.value, this.q.shadowReach) : null);
+    this.view.update(this.pipeline.camera, this.pipeline.mirror, this.shadow.autoUpdate ? this.shadow.aim(this.pipeline.camera, groundAt(v.x, v.z), cityUniforms.uSunDir.value, this.q.shadowReach) : null);
     shadowUniforms.uCascadeOn.value = 1;
+    if (!this.shadow.autoUpdate) shadowUniforms.uShadowFade.value.set(-2, -1);
     this.city.cull(this.view);
     this.cars.draw();
     this.rays.render(this.pipeline.renderer, v, this.sun, this.playerCar.root.visible);
-    // On dry days only open water mirrors, and traffic is never close enough to show in it.
-    this.pipeline.render(this.scene, dt, cityUniforms.uWet.value < 0.2 ? [...this.unmirrored, this.fleet.group] : this.unmirrored);
+    const { hidden } = this;
+    hidden.length = 0;
+    hidden.push(this.city.ground, this.effects.marks.mesh);
+    // On dry days only open water mirrors, and traffic is never close enough to show in it. A wet street smears what is
+    // far away beyond recognition, but water shows the houses on the other shore.
+    if (wetRoad) for (const o of this.city.housesBeyond(cam, MIRROR_REACH)) hidden.push(o);
+    else hidden.push(this.fleet.group);
+    this.pipeline.render(this.scene, dt, hidden);
   }
 
   dispose() {

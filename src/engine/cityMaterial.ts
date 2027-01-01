@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BOUNCE_GLSL, bounceUniforms } from './bounce';
 import { GROUND_GLSL, terrainUniforms } from '../world/terrain';
-import { shadowUniforms, SUN_SHADOW_GLSL } from './sunShadow';
+import { shadowDetail, shadowUniforms, SUN_SHADOW_GLSL } from './sunShadow';
 
 /**
  * Lighting shared by every material in the city. Hundreds of street lamps are baked in one
@@ -302,7 +302,7 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <project_vertex>', `${VERT_MAIN}\n${o.project ?? ''}`);
     if (o.beginNormal) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', o.beginNormal);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define BUMPS ${surfaceDetail.bumps}\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)
+      .replace('#include <common>', `#include <common>\n#define BUMPS ${surfaceDetail.bumps}\n#define SUN_CASCADES ${shadowDetail.cascades}\n${FRAG_PARS}\n${o.fragmentPars ?? ''}`)
       .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${SUN_SHADOW_GLSL}`)
       .replace('#include <lights_fragment_begin>', LIGHTS)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}`)
@@ -329,6 +329,6 @@ export function cityMaterial<T extends THREE.MeshStandardMaterial>(mat: T, o: Pa
       .replace('#include <opaque_fragment>', `${o.output ?? ''}\n#include <opaque_fragment>`)
       .replace('#include <fog_fragment>', HAZE_AND_OPENNESS);
   };
-  mat.customProgramCacheKey = () => `${o.key}/${surfaceDetail.bumps}`;
+  mat.customProgramCacheKey = () => `${o.key}/${surfaceDetail.bumps}/${shadowDetail.cascades}`;
   return mat;
 }

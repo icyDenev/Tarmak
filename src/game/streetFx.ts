@@ -1,3 +1,4 @@
+import { claim } from '../engine/frameWork';
 import * as THREE from 'three';
 import { BUMPER } from '../contracts/propBreak';
 import { cityUniforms } from '../engine/cityMaterial';
@@ -51,14 +52,15 @@ export class StreetFx {
     city.loose.rustled.length = 0;
     scrap.update();
     leaves.update(dt, this.stage.session.player);
-    for (const p of city.lightPatches) {
+    const { lightPatches } = city;
+    while (lightPatches.length && claim(lightPatches[0].canvas.width * lightPatches[0].canvas.height * 4)) {
+      const p = lightPatches.shift()!;
       const t = new THREE.CanvasTexture(p.canvas);
       t.flipY = false;
       t.generateMipmaps = false;
       this.stage.pipeline.renderer.copyTextureToTexture(t, cityUniforms.uLampMap.value!, null, new THREE.Vector2(p.x, p.y));
       t.dispose();
     }
-    city.lightPatches.length = 0;
   }
 
   /** Leaves and twigs from a tree that was hit. */

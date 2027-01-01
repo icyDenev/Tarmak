@@ -3,8 +3,10 @@ import { BlendFunction, BloomEffect, ChromaticAberrationEffect, Effect, EffectCo
 import type { Grade, QualityConfig } from '../config';
 import { grainRepeat, grainShift, LensPass, makeGrain } from './lens';
 import { surfaceDetail } from './cityMaterial';
+import { pixelSize } from './pixelSize';
 import { OcclusionPass } from './occlusion';
 import { NO_REFLECT, PlanarReflection } from './reflection';
+import { CASCADES, shadowDetail } from './sunShadow';
 import { VolumetricPass } from './volumetrics';
 
 /** Lift / gamma / gain, contrast, saturation, vignette and film grain, applied after tone mapping. */
@@ -91,7 +93,8 @@ export class Pipeline {
   drawCalls = 0;
   private composer: EffectComposer;
   private renderPass: RenderPass;
-  private bloom!: BloomEffect;
+  private bloom: BloomEffect | null = null;
+  private bloomPower = 1;
   private aberration!: ChromaticAberrationEffect;
   private finalPass: EffectPass | null = null;
   private q!: QualityConfig;
@@ -113,6 +116,8 @@ export class Pipeline {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
+    // Asking after errors makes the page wait for every shader.
+    r.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer = r;
     this.camera.layers.enable(NO_REFLECT);
     // Some older phones can sample half-float textures but not draw to them.
@@ -133,6 +138,7 @@ export class Pipeline {
   setQuality(q: QualityConfig) {
     this.q = q;
     surfaceDetail.bumps = q.bumps;
+    shadowDetail.cascades = q.cascades || CASCADES;
     this.dynamicScale = this.scaleLimit = 1;
     this.calm = 0;
     this.lensRest = 30;
@@ -141,21 +147,22 @@ export class Pipeline {
     this.composer.multisampling = q.msaa;
     this.occlusion.setSamples(q.occlusion);
     this.volumetrics.shafts = q.shafts;
-    this.volumetrics.setScale(q.volumetric);
+    this.volumetrics.beams = q.volumetric > 0;
+    this.volumetrics.setScale(q.volumetric || 0.33);
     if (this.finalPass) {
       this.composer.removePass(this.finalPass);
       this.finalPass.dispose();
-      this.bloom.dispose();
+      this.bloom?.dispose();
       this.aberration.dispose();
     }
-    this.bloom = new BloomEffect({
-      mipmapBlur: true, intensity: 1, radius: 0.72, levels: q.bloomLevels,
+    this.bloom = q.bloomLevels === 0 ? null : new BloomEffect({
+      mipmapBlur: true, intensity: this.bloomPower, radius: 0.72, levels: q.bloomLevels,
       // Without HDR buffers nothing exceeds 1, so the threshold has to come down.
       luminanceThreshold: this.hdr ? 1.05 : 0.82, luminanceSmoothing: 0.25, blendFunction: BlendFunction.ADD,
     });
     this.aberration = new ChromaticAberrationEffect({ offset: new THREE.Vector2(0.0009, 0.0006), radialModulation: true, modulationOffset: 0.25 });
     const tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-    this.finalPass = new EffectPass(this.camera, ...(q.aberration ? [this.aberration] : []), ...(q.lens && this.hdr ? [this.lens.effect] : []), this.bloom, tone, this.grade);
+    this.finalPass = new EffectPass(this.camera, ...(q.aberration ? [this.aberration] : []), ...(q.lens && this.hdr ? [this.lens.effect] : []), ...(this.bloom ? [this.bloom] : []), tone, this.grade);
     this.composer.addPass(this.finalPass);
     this.resize();
   }
@@ -166,7 +173,8 @@ export class Pipeline {
   }
 
   setBloom(k: number) {
-    this.bloom.intensity = k;
+    this.bloomPower = k;
+    if (this.bloom) this.bloom.intensity = k;
   }
 
   /** Resizing a canvas wipes it, so that waits until there is a new picture to put there. */
@@ -185,6 +193,7 @@ export class Pipeline {
     this.composer.setSize(w, h);
     this.grade.frame(w, h);
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    pixelSize.value.set(1 / s.x, 1 / s.y);
     this.reflection.configure(this.q.reflection, s.x, s.y);
   }
 
@@ -233,6 +242,7 @@ export class Pipeline {
     this.renderPass.mainScene = scene;
     this.film += dt;
     this.grade.grain(this.lens.wanted ? GRAIN : 0, this.film);
+    this.volumetrics.enabled = this.volumetrics.beams || this.volumetrics.shafts || !!this.volumetrics.fog?.active;
     this.composer.render(dt);
     this.drawCalls = this.renderer.info.render.calls;
   }

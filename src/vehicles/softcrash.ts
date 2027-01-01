@@ -44,6 +44,8 @@ export interface CrashReport {
  */
 export class SoftCrash {
   active = false;
+  /** Set while the step is the last one before the next picture. */
+  shown = true;
   /** Seconds the car has been lying on its side or roof. */
   overturned = 0;
   /** Speed taken out of the car in the last step. */
@@ -129,9 +131,10 @@ export class SoftCrash {
     body.run.step(dt, FINE, this.touches.length, this.poles);
     body.frame();
     body.motion();
-    body.follow();
     this.jerk = before.sub(body.speed).length();
     this.report(out);
+    // The dents are looked at once a picture, and by the damage model after a blow.
+    if (this.shown || out.impact.strength > 1.2 || body.folding > 0.3) body.follow();
     this.yield(out);
     this.publish(dt);
     this.judge(dt, input);

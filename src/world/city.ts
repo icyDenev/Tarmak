@@ -5,6 +5,7 @@ import { setPasses } from '../contracts/passes';
 import { cityUniforms } from '../engine/cityMaterial';
 import type { View } from '../engine/cull';
 import { FrameWork, type Job } from '../engine/frameWork';
+import { dropShapes, sendShapes } from '../engine/upload';
 import { InstanceField, type Placement } from '../engine/instancing';
 import type { RayScene, RayWatcher, TreeKind } from '../engine/rayField';
 import { NO_REFLECT, type PlanarReflection } from '../engine/reflection';
@@ -15,7 +16,7 @@ import { LooseThings } from './loose';
 import { wallMesh } from './buildings';
 import { type CanopyArrays, canopyMaterial, canopyMesh, canopyUniforms } from './canopy';
 import { type Adopted, CollisionWorld, type PostKind } from './collision';
-import { type GroundArrays, buildWater, groundMaterials, groundMeshes, seaUniforms } from './ground';
+import { type GroundArrays, buildWater, groundMaterial, groundMeshes, seaUniforms } from './ground';
 import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
 import { HOTEL_NAME } from './places';
 import { nearReach, PROP_KINDS, propSpec } from './props/registry';
@@ -94,9 +95,6 @@ function unpackGeometry(p: PackedGeometry) {
   g.computeBoundingSphere();
   return g;
 }
-
-/** Bytes that a shape takes on its way to the graphics card. */
-const sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
 
 /** Fill areas on a canvas, each with its holes. */
 function trace(g: CanvasRenderingContext2D, areas: number[][][]) {
@@ -177,7 +175,7 @@ export class City implements Footings {
   private coneAt = new THREE.Vector2(Infinity, Infinity);
   /** Shoreline samples as x, z, water level. */
   private shores: number[][] = [];
-  private groundMats: THREE.Material[];
+  private groundMat: THREE.Material;
   private wallMat: THREE.Material;
   private canopyMat: THREE.Material | null = null;
   private propMat = makePropMaterial();
@@ -186,7 +184,7 @@ export class City implements Footings {
   private atlas: SignAtlas;
   private surfaces: SurfaceMap | null = null;
 
-  constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection) {
+  constructor(readonly map: CityMap, readonly config: CityConfig, readonly q: QualityConfig, reflection: PlanarReflection, private renderer: THREE.WebGLRenderer) {
     const { region } = map;
     this.world = new CollisionWorld(map.bounds);
     this.loose = new LooseThings(this.world);
@@ -195,9 +193,9 @@ export class City implements Footings {
     const tex = getTextures(q, config.id);
     this.facade = tex.facade;
     useTerrain(map.terrain);
-    this.groundMats = groundMaterials(config.american, tex.ground, reflection, !!region, config.dress?.walk);
+    this.groundMat = groundMaterial(config.american, tex.ground, reflection, !!region, config.dress?.walk);
     this.wallMat = buildingMaterial(tex.facade, q.interiors);
-    this.disposables.push(...this.groundMats, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
+    this.disposables.push(this.groundMat, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);
     this.disposables.push(this.coneMesh, this.coneMesh.geometry, this.coneMesh.material as THREE.Material);
@@ -280,7 +278,7 @@ export class City implements Footings {
   /** The large shapes of a patch, in the scene. */
   private place(patch: Patch, far = false): Placed {
     const placed: Placed = { patch, meshes: [], geometries: [], solids: null, props: [], parked: [], lamps: [] };
-    for (const m of groundMeshes(patch.ground, this.groundMats, far).meshes) this.mesh(placed, m, this.ground);
+    for (const m of groundMeshes(patch.ground, this.groundMat).meshes) this.mesh(placed, m, this.ground);
     for (const w of patch.walls) {
       const m = this.mesh(placed, wallMesh(w, this.wallMat));
       m.castShadow = !far;
@@ -371,7 +369,7 @@ export class City implements Footings {
     if (scene) this.mirror?.out(scene);
     this.rayScenes.delete(p);
     for (const m of p.meshes) m.removeFromParent();
-    for (const g of p.geometries) g.dispose();
+    dropShapes(this.renderer, p.geometries);
     for (const [kind, indices] of p.props) {
       const f = kind === SIGNS ? this.signFields[0].f : this.fields.get(kind)!;
       this.breakables.forget(f, indices);
@@ -473,18 +471,13 @@ export class City implements Footings {
   /** Bring a finished tile into the scene over several frames, and swap it for its other version once it is complete. */
   private *putUp(t: Tile, patch: Patch, far: boolean): Job {
     const placed = this.place(patch, far);
-    // Sent to the graphics card one by one, without being drawn.
-    const real = placed.meshes.map((m) => ({ m, cull: m.frustumCulled, parent: m.parent! }));
-    for (const { m } of real) {
-      m.removeFromParent();
-      m.frustumCulled = false;
-      m.geometry.setDrawRange(0, 0);
-    }
+    const real = placed.meshes.map((m) => ({ m, parent: m.parent! }));
+    for (const { m } of real) m.removeFromParent();
     yield;
-    for (const { m, parent } of real) {
-      parent.add(m);
-      yield sizeOf(m.geometry);
-    }
+    yield* sendShapes(this.renderer, placed.geometries);
+    // The graphics card has them now.
+    patch.ground = { position: new Float32Array(), normal: new Int8Array(), face: new Int16Array(), aG: new Float32Array(), aR: new Float32Array(), parts: [] };
+    patch.walls = [];
     if (far) t.far = placed;
     else {
       for (const _ of this.fill(placed, t.box)) yield;
@@ -493,10 +486,7 @@ export class City implements Footings {
       this.outlineVersion++;
       this.show(t.far, false);
     }
-    for (const { m, cull } of real) {
-      m.frustumCulled = cull;
-      m.geometry.setDrawRange(0, Infinity);
-    }
+    for (const { m, parent } of real) parent.add(m);
     if (far && t.near) this.show(placed, false);
     t.busy[far ? 'far' : 'near'] = false;
   }
@@ -530,7 +520,7 @@ export class City implements Footings {
   }
 
   private addWater(arrays: GroundArrays) {
-    const { meshes, geometries } = groundMeshes(arrays, this.groundMats);
+    const { meshes, geometries } = groundMeshes(arrays, this.groundMat);
     this.ground.add(...meshes);
     this.disposables.push(...geometries);
   }
@@ -744,14 +734,32 @@ export class City implements Footings {
     const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
     const [cw, ch] = [Math.min(n, Math.ceil(x + w)) - x0, Math.min(n, Math.ceil(y + h)) - y0];
     if (cw < 1 || ch < 1) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
-    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
-    this.lightPatches.push({ canvas, x: x0, y: y0 });
+    // In strips that fit in the share of a frame.
+    const strip = Math.max(1, Math.floor((64 * 1024) / (cw * 4)));
+    for (let from = 0; from < ch; from += strip) {
+      const canvas = document.createElement('canvas'), high = Math.min(strip, ch - from);
+      canvas.width = cw;
+      canvas.height = high;
+      canvas.getContext('2d', { willReadFrequently: true })!.drawImage(this.lampCanvas, x0, y0 + from, cw, high, 0, 0, cw, high);
+      this.lightPatches.push({ canvas, x: x0, y: y0 + from });
+    }
   }
 
   // ---- per frame -------------------------------------------------------------------------------
+
+  private distant: THREE.Object3D[] = [];
+  /** Houses at least this far away. The list is good until the next call. */
+  housesBeyond(at: THREE.Vector3, distance: number): THREE.Object3D[] {
+    const { distant } = this;
+    distant.length = 0;
+    for (const o of this.group.children) {
+      const m = o as THREE.Mesh;
+      if (m.material !== this.wallMat || !m.visible) continue;
+      const ball = m.geometry.boundingSphere;
+      if (ball && ball.distanceToPoint(at) > distance) distant.push(m);
+    }
+    return distant;
+  }
 
   /** Level of the closest water whose reflections could be seen from here, or null. */
   nearWater(x: number, z: number, r: number): number | null {

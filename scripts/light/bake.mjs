@@ -69,6 +69,7 @@ const load = (p) => vite.ssrLoadModule(p);
 const { CITIES } = await load('/src/config.ts');
 const { buildPatch, itemCount, unpackItems } = await load('/src/world/patch.ts');
 const { makeTile } = await load('/src/world/tileMaker.ts');
+const { byRank } = await load('/src/world/ground.ts');
 const { openRegion } = await load('/src/world/region.ts');
 const { parseCity } = await load('/src/world/osmLoader.ts');
 const { paint } = await load('/src/world/surfaces.ts');
@@ -156,7 +157,7 @@ function shapesOf(patch, config) {
   }
   // Whatever of the ground stands above the land is a bridge or a barrier; the rest is drawn flat, in the order it is stacked.
   const flat = [];
-  for (const { rank, index } of ground.parts) {
+  for (const [rank, index] of ground.parts.flatMap((p) => byRank(p.index, ground.aG).map((list, rank) => [rank, list]))) {
     const list = [];
     for (let i = 0; i < index.length; i += 3) {
       if (ground.aG[index[i] * 4 + 3] >= ROOFED) continue;

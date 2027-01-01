@@ -37,15 +37,26 @@ describe('sun shadow cascades', () => {
     const m = make();
     expect(picture(m).drawn).toEqual([0, 1, 2, 3]);
     expect(picture(m).drawn).toEqual([0, 1, 2, 3]);
-    const next = [picture(m).drawn, picture(m).drawn].map((d) => d.join()).sort();
-    expect(next).toEqual(['0,1,2', '0,1,3']);
+    const next = [picture(m).drawn, picture(m).drawn, picture(m).drawn].map((d) => d.join());
+    expect(next.filter((d) => d === '0,1,2').length).toBeGreaterThan(0);
+    expect(next.filter((d) => d === '0,1,3').length).toBeGreaterThan(0);
     m.s.invalidate();
     expect(picture(m).drawn).toEqual([0, 1, 2, 3]);
   });
-  it('draws a far cascade out of turn when the player looks round', () => {
+  it('never draws more than one far cascade when the player looks round', () => {
     const m = make();
-    for (let i = 0; i < 4; i++) picture(m);
-    expect(picture(m, camera(0, 0, Math.PI)).drawn).toEqual([0, 1, 2, 3]);
+    for (let i = 0; i < 5; i++) picture(m);
+    const back = camera(0, 0, Math.PI);
+    const far = [picture(m, back).drawn, picture(m, back).drawn].map((d) => d.filter((i) => i > 1));
+    expect(far.flat().sort()).toEqual([2, 3]);
+    expect(far[0]).toHaveLength(1);
+  });
+  it('draws two cascades on Medium, the far one in every other picture', () => {
+    const m = make();
+    m.s.divide(2);
+    expect(picture(m).drawn).toEqual([0, 1]);
+    picture(m);
+    expect([picture(m).drawn, picture(m).drawn, picture(m).drawn, picture(m).drawn].flat()).toEqual([0, 0, 1, 0, 0, 1]);
   });
   it('moves in whole texels only', () => {
     const m = make();

@@ -1,3 +1,4 @@
+import { EXTRAS } from '../engine/extras';
 import credits from '../audio/sounds/credits.json';
 import type { InputManager } from '../input/input';
 import { TILT_DEADZONE, TILT_MAX } from '../input/tiltMath';
@@ -62,14 +63,26 @@ export function settingsPanel(o: SettingsHooks) {
     enable.hidden = input.tilt.active;
     recenter.hidden = level.hidden = !input.tilt.active;
   };
+  const extras = h('div.extras');
+  /** What the chosen quality leaves out, to be switched on again by those whose phone can take it. */
+  const showExtras = () => {
+    const list = EXTRAS[s.quality];
+    extras.hidden = !list.length;
+    extras.replaceChildren(...list.flatMap(([name, label]) => [
+      h('label', {}, label),
+      segmented(label, [['off', 'Off'], ['on', 'On (slower)']] as const, s.extras[name] ? 'on' : 'off', (v) => { s.extras = { ...s.extras, [name]: v === 'on' }; o.changed('extras'); }).el,
+    ]));
+  };
+  showExtras();
   const group = (title: string, ...c: HTMLElement[]) => h('section', {}, h('h3', {}, title), ...c);
   const el = h('div.settings', {},
     group('Steering', steering.el, tiltRow),
-    group('Graphics', segmented('Graphics quality', [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] as const, s.quality, (v) => { s.quality = v; o.changed('quality'); }).el,
+    group('Graphics', segmented('Graphics quality', [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] as const, s.quality, (v) => { s.quality = v; o.changed('quality'); showExtras(); }).el,
       h('p.hint', {}, 'Resolution, reflections and light change at once. Street detail changes on the next drive.'),
+      extras,
       h('label', {}, 'Camera effects'),
       segmented('Camera effects', [['off', 'Off'], ['on', 'On']] as const, s.effects ? 'on' : 'off', (v) => { s.effects = v === 'on'; o.changed('effects'); }).el,
-      h('p.hint', {}, 'Motion blur, soft backgrounds and film grain. On Low there is only the grain. When your phone gets slow, the blur switches off first.'),
+      h('p.hint', {}, 'Film grain, and on High also motion blur and soft backgrounds. When your phone gets slow, the blur switches off first.'),
       h('label', {}, 'Speed readout'),
       segmented('Speed readout', [['off', 'Off'], ['on', 'On']] as const, s.meter ? 'on' : 'off', (v) => { s.meter = v === 'on'; o.changed('meter'); }).el,
       h('p.hint', {}, 'Shows how many pictures a second your phone draws while you drive, and what takes the time.'), modelCredits()),

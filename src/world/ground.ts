@@ -1,3 +1,4 @@
+import { pixelSize } from '../engine/pixelSize';
 import * as THREE from 'three';
 import { cityMaterial } from '../engine/cityMaterial';
 import type { PlanarReflection } from '../engine/reflection';
@@ -80,9 +81,13 @@ export interface Bank {
 type Corner = [number, number, number, number, number, number];
 const CHUNK = 500;
 
+const face = { x: 0, z: 0 };
+
 class GroundBuilder {
   pos: number[] = [];
   nor: number[] = [];
+  /** The flat face a corner belongs to; the normal is rounded over neighbouring faces. */
+  face: number[] = [];
   /** layer + 8 * rank, half width, lanes (negative when one-way), flags */
   g: number[] = [];
   /** across, along, distance past the junction at the start, same at the end */
@@ -100,7 +105,7 @@ class GroundBuilder {
   /** Cells with a road below the ground, where nothing may hang down. */
   private hollow = new Set<string>();
 
-  constructor(private grid: HeightGrid, private chunk = CHUNK, readonly edge = 0) {}
+  constructor(private grid: HeightGrid, private chunk = CHUNK, readonly edge = 0, private box?: readonly number[]) {}
   private cell(v: number, o: number) {
     return Math.floor((v - o) / this.grid.step);
   }
@@ -125,26 +130,30 @@ class GroundBuilder {
     return this.grid.at(x, z);
   }
 
-  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, g: number[], r: number[]) {
+  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, g: number[], r: number[], fx = nx, fy = ny, fz = nz) {
     this.pos.push(x, y, z);
     const l = Math.hypot(nx, ny, nz) || 1;
     this.nor.push((nx / l) * 127, (ny / l) * 127, (nz / l) * 127, 0);
+    const m = Math.hypot(fx, fy, fz) || 1;
+    this.face.push(Math.round((fx / m) * 32767), Math.round((fy / m) * 32767), Math.round((fz / m) * 32767), 0);
     this.g.push(...g);
     this.r.push(...r);
     return this.pos.length / 3 - 1;
   }
-  private draped(c: Corner, g: number[]) {
-    const key = `${Math.round(c[0] * 200)},${Math.round(c[1] * 200)},${Math.round(c[2] * 50)},${Math.round(c[3] * 20)}`;
+  private draped(c: Corner, g: number[], fx: number, fz: number) {
+    const key = `${Math.round(fx * 16000)},${Math.round(fz * 16000)},${Math.round(c[0] * 200)},${Math.round(c[1] * 200)},${Math.round(c[2] * 50)},${Math.round(c[3] * 20)}`;
     let id = this.seen.get(key);
     if (id === undefined) {
       this.grid.slope(c[0], c[1], this.slope);
-      id = this.vert(c[0], this.y(c[0], c[1]), c[1], -this.slope.x, 1, -this.slope.z, g, [c[2], c[3], c[4], c[5]]);
+      id = this.vert(c[0], this.y(c[0], c[1]), c[1], -this.slope.x, 1, -this.slope.z, g, [c[2], c[3], c[4], c[5]], -fx, 1, -fz);
       this.seen.set(key, id);
     }
     return id;
   }
   bucket(x: number, z: number) {
-    const k = `${Math.floor(x / this.chunk)},${Math.floor(z / this.chunk)}`;
+    // What sticks out over the edge of a tile stays with the square beside it, or it would be a mesh of its own.
+    const part = (v: number, from: number, to: number) => Math.min(Math.max(0, Math.floor((v - from) / this.chunk)), Math.max(0, Math.ceil((to - from) / this.chunk) - 1));
+    const b = this.box, k = b ? `${part(x, b[0], b[2])},${part(z, b[1], b[3])}` : `${Math.floor(x / this.chunk)},${Math.floor(z / this.chunk)}`;
     let list = this.chunks.get(k);
     if (!list) this.chunks.set(k, (list = []));
     return list;
@@ -166,7 +175,10 @@ class GroundBuilder {
     for (const p of slice(flip ? [a, c, b] : [a, b, c], u))
       for (const q of slice(p, w))
         for (const whole of slice(q, (v) => u(v) - w(v))) for (const s of this.spare(whole)) {
-          const ids = s.map((v) => this.draped(v, g));
+          // Only stacked surfaces need to know their face exactly; the land at the bottom keeps its corners shared.
+          if (g[0] >= 8) this.grid.facet(s.reduce((n, v) => n + v[0], 0) / s.length, s.reduce((n, v) => n + v[1], 0) / s.length, face);
+          else face.x = face.z = 0;
+          const ids = s.map((v) => this.draped(v, g, face.x, face.z));
           const out = this.bucket(s[0][0], s[0][1]);
           for (let i = 1; i < ids.length - 1; i++) if (ids[0] !== ids[i] && ids[i] !== ids[i + 1] && ids[i + 1] !== ids[0]) out.push(ids[0], ids[i], ids[i + 1]);
         }
@@ -412,10 +424,11 @@ class GroundBuilder {
   }
   arrays(): GroundArrays {
     const parts: GroundPart[] = [];
-    const add = (idx: number[], always: boolean) => byRank(idx, this.g).forEach((list, rank) => list.length && parts.push({ rank, always, index: new Uint32Array(list), box: this.boxOf(list) }));
+    // Top surfaces first, so that what they hide is never shaded.
+    const add = (idx: number[], always: boolean) => parts.push({ always, index: new Uint32Array(byRank(idx, this.g).reverse().flat()), box: this.boxOf(idx) });
     for (const idx of this.chunks.values()) add(idx, false);
     if (this.always.length) add(this.always, true);
-    return { position: new Float32Array(this.pos), normal: new Int8Array(this.nor), aG: new Float32Array(this.g), aR: new Float32Array(this.r), parts };
+    return { position: new Float32Array(this.pos), normal: new Int8Array(this.nor), face: new Int16Array(this.face), aG: new Float32Array(this.g), aR: new Float32Array(this.r), parts };
   }
 }
 
@@ -478,12 +491,13 @@ export interface Bottom {
 export interface GroundArrays {
   position: Float32Array;
   normal: Int8Array;
+  /** Normal of the flat face, which settles how far each surface is pulled forward. */
+  face: Int16Array;
   aG: Float32Array;
   aR: Float32Array;
   parts: GroundPart[];
 }
 interface GroundPart {
-  rank: number;
   /** Reaches past the horizon. */
   always: boolean;
   index: Uint32Array;
@@ -541,7 +555,8 @@ export const seaUniforms = {
 };
 
 /** Sort triangles by the rank of their surface. */
-function byRank(idx: number[], g: number[]): number[][] {
+/** Triangles by the surface they belong to, bottom first. */
+export function byRank(idx: ArrayLike<number>, g: ArrayLike<number>): number[][] {
   const out: number[][] = Object.values(RANK).map(() => []);
   for (let i = 0; i < idx.length; i += 3) out[Math.floor(g[idx[i] * 4] / 8)].push(idx[i], idx[i + 1], idx[i + 2]);
   return out;
@@ -582,7 +597,7 @@ export interface TileGround {
 export function buildGround(map: CityMap, american: boolean, banks: Bank[], paving?: Paving, tile?: TileGround, dress: StreetDress = {}): GroundArrays {
   const { graph, terrain } = map;
   const far = tile?.far ?? false;
-  const b = new GroundBuilder(far ? terrain.half! : terrain.grid, tile ? (far ? 512 : 256) : CHUNK, far ? -1 : 0);
+  const b = new GroundBuilder(far ? terrain.half! : terrain.grid, tile ? (far ? 512 : 512 / 3) : CHUNK, far ? -1 : 0, tile && map.box);
   const groundAt = (x: number, z: number) => b.y(x, z);
   if (tile) {
     // From afar a cutting looks like a road on the ground, and a tunnel like nothing.
@@ -747,21 +762,32 @@ export function buildWater(map: CityMap): GroundArrays {
 
 /** One material per rank: they differ only in how far they are pulled forward, so they share one shader program. */
 /** `worn` gives the sun-bleached, much repaired streets of Varna: pale asphalt, small paving stones, dry grass. */
-export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: PlanarReflection, worn = false, walk: readonly number[] = [1, 1, 1]): THREE.MeshStandardMaterial[] {
-
-  const surface = (rank: number) => cityMaterial(new THREE.MeshStandardMaterial({ polygonOffset: rank > 0, polygonOffsetFactor: -PIXEL_LIFT * rank }), {
+export function groundMaterial(american: boolean, tex: SurfaceSet, reflection: PlanarReflection, worn = false, walk: readonly number[] = [1, 1, 1]): THREE.MeshStandardMaterial {
+  return cityMaterial(new THREE.MeshStandardMaterial(), {
     key: `ground-${american}-${worn}`,
     uniforms: {
       ...reflection.uniforms, ...traceUniforms,
       uGA: { value: tex.albedo }, uGD: { value: tex.detail },
       uSea: seaUniforms.uSea, uSeaAt: seaUniforms.uSeaAt, uMapEdge: seaUniforms.uMapEdge,
+      uPixel: pixelSize,
       uCenterLine: { value: new THREE.Color(american ? '#e8a800' : '#e9e9e4') },
       uSkyRef: { value: new THREE.Color() },
       uWalk: { value: new THREE.Vector3(...(walk as [number, number, number])) },
     },
-    vertexPars: 'attribute vec4 aG; attribute vec4 aR; flat varying vec4 vG; flat varying float vRank; varying vec4 vR; varying vec3 vUp;',
+    vertexPars: 'attribute vec4 aG; attribute vec4 aR; attribute vec4 aFace; uniform vec2 uPixel; flat varying vec4 vG; flat varying float vRank; varying vec4 vR; varying vec3 vUp;',
     vertexMain: 'vRank = floor(aG.x / 8.0); vG = vec4(aG.x - vRank * 8.0, aG.yzw); vR = aR; vUp = normal;',
-    project: `mvPosition.xyz *= 1.0 - ${LIFT} * vRank; gl_Position = projectionMatrix * mvPosition;`,
+    // What polygonOffset does, but with an amount for every surface, so that all of them fit in one mesh. Depth changes evenly
+    // across the screen on a flat face, by an amount that follows from its normal and its distance to the camera.
+    project: /* glsl */ `
+      mvPosition.xyz *= 1.0 - ${LIFT} * vRank;
+      gl_Position = projectionMatrix * mvPosition;
+      if (vRank > 0.5) {
+        vec3 faceN = normalMatrix * aFace.xyz;
+        float away = min(dot(faceN, mvPosition.xyz), -0.05);
+        vec2 slope = vec2(projectionMatrix[0][2] + projectionMatrix[3][2] * faceN.x / away, projectionMatrix[1][2] + projectionMatrix[3][2] * faceN.y / away) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+        slope = abs(slope) * 2.0 * uPixel;
+        gl_Position.z -= ${PIXEL_LIFT} * vRank * max(slope.x, slope.y) * gl_Position.w;
+      }`,
     fragmentPars: /* glsl */ `
       precision highp sampler2DArray;
       flat varying vec4 vG;
@@ -1240,44 +1266,31 @@ export function groundMaterials(american: boolean, tex: SurfaceSet, reflection: 
         outgoingLight = outgoingLight * (1.0 - k * 0.75) + min(refl, vec3(12.0)) * k;
       }`,
   });
-  return Object.values(RANK).map(surface);
 }
 
-/** Put ground on the graphics card. Far ground needs only two meshes: the land, and all that lies on it. */
-export function groundMeshes(a: GroundArrays, mats: THREE.Material[], merge = false): { meshes: THREE.Mesh[]; geometries: THREE.BufferGeometry[] } {
-  const position = new THREE.BufferAttribute(a.position, 3);
-  const normal = new THREE.BufferAttribute(a.normal, 4, true);
-  const aG = new THREE.BufferAttribute(a.aG, 4);
-  const aR = new THREE.BufferAttribute(a.aR, 4);
-  let { parts } = a;
-  if (merge) {
-    const top = parts.filter((p) => p.rank > 0);
-    const index = new Uint32Array(top.reduce((n, p) => n + p.index.length, 0));
-    let at = 0;
-    // Upper surfaces last: they are pulled forward by less than the GPU can tell apart at times, and then the last one wins.
-    for (const p of top.sort((p, q) => p.rank - q.rank)) {
-      index.set(p.index, at);
-      at += p.index.length;
-    }
-    parts = [...parts.filter((p) => p.rank === 0), ...(at ? [{ rank: mats.length - 1, always: false, index, box: top.reduce((b, p) => b.map((v, i) => (i < 3 ? Math.min : Math.max)(v, p.box[i])), top[0].box) }] : [])];
-  }
+/** Put ground on the graphics card, one mesh for each square of it. */
+export function groundMeshes(a: GroundArrays, mat: THREE.Material): { meshes: THREE.Mesh[]; geometries: THREE.BufferGeometry[] } {
+  const attributes = {
+    position: new THREE.BufferAttribute(a.position, 3),
+    normal: new THREE.BufferAttribute(a.normal, 4, true),
+    aFace: new THREE.BufferAttribute(a.face, 4, true),
+    aG: new THREE.BufferAttribute(a.aG, 4),
+    aR: new THREE.BufferAttribute(a.aR, 4),
+  };
   const geometries: THREE.BufferGeometry[] = [];
-  const meshes = parts.map(({ rank, always, index, box: b }) => {
+  const meshes = a.parts.map(({ always, index, box: b }) => {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', position);
-    geo.setAttribute('normal', normal);
-    geo.setAttribute('aG', aG);
-    geo.setAttribute('aR', aR);
+    for (const [name, attribute] of Object.entries(attributes)) geo.setAttribute(name, attribute);
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     const box = new THREE.Box3(new THREE.Vector3(...b.slice(0, 3)), new THREE.Vector3(...b.slice(3)));
     geo.boundingBox = box;
     geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-    const mesh = new THREE.Mesh(geo, mats[rank]);
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.frustumCulled = !always;
-    // After buildings and cars, so that hidden road is never shaded. Top surfaces first, for the same reason.
-    mesh.renderOrder = 1 + (mats.length - rank) * 0.01;
+    // After buildings and cars, so that hidden road is never shaded.
+    mesh.renderOrder = 1;
     geometries.push(geo);
     return mesh;
   });

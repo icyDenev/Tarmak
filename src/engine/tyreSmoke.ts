@@ -305,7 +305,7 @@ export class TyreSmoke {
     u.uHasOuter.value = !!outer;
     if (outer) this.read(m, 'uOuter', outer.smoke.now, outer.grids.smoke, outer.x, outer.z);
     // The shadows of houses, as drawn for the last picture. Without them the smoke is lit as if it stood in the open.
-    const map = sun.castShadow ? sun.shadow.map?.depthTexture : null;
+    const map = sun.castShadow && sun.shadow.autoUpdate ? sun.shadow.map?.depthTexture : null;
     u.uShaded.value = !!map?.compareFunction;
     u.uShadow.value = map?.compareFunction ? map : null;
     if (map) u.uShadowAt.value.copy(sun.shadow.matrix);
