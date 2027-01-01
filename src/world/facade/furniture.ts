@@ -26,10 +26,15 @@ const rail = (w: number, d: number, h: number, gap: number, color: string, t = 0
   for (const s of [-1, 1]) out.push(part(box(0.05, 0.05, d, (s * w) / 2, h, d / 2), color, 0, 0.7));
   return out;
 };
+/** A scrolled stone bracket under a balcony, its back against the wall. */
+const bracket = (out: number, down: number) => {
+  const s = new THREE.Shape().moveTo(0, 0).lineTo(out, 0).lineTo(out, -0.09).quadraticCurveTo(out * 0.45, -0.1, out * 0.36, -down * 0.55).quadraticCurveTo(out * 0.3, -down, 0, -down);
+  return new THREE.ExtrudeGeometry(s, { depth: 0.13, bevelEnabled: false, curveSegments: 3 }).rotateY(-Math.PI / 2).translate(0.065, 0, 0);
+};
 const slab = (w: number, d: number) => part(box(w + 0.1, 0.16, d + 0.05, 0, -0.08, d / 2), SLAB);
 
 export const fixtureGeometry: Record<FixtureKind | PavementKind, () => THREE.BufferGeometry> = {
-  balconyIron: () => mergeGeometries([slab(2.1, 0.75), ...rail(2.1, 0.75, 0.95, 0.12, '#25282a'), ...[-0.85, 0.85].map((x) => part(new THREE.CylinderGeometry(0.02, 0.13, 0.5, 6).rotateX(-0.6).translate(x, -0.36, 0.2), SLAB))]),
+  balconyIron: () => mergeGeometries([slab(2.1, 0.75), ...rail(2.1, 0.75, 0.95, 0.12, '#25282a'), ...[-0.85, 0.85].map((x) => part(bracket(0.6, 0.42).translate(x, -0.16, 0), SLAB))]),
   balconySolid: () => mergeGeometries([slab(2.9, 1.05), part(box(3, 0.95, 0.12, 0, 0.47, 1.02), '#ffffff'), ...[-1, 1].map((s) => part(box(0.12, 0.95, 1, s * 1.44, 0.47, 0.5), '#ffffff')), part(box(3.06, 0.05, 0.18, 0, 0.97, 1.02), SLAB)]),
   balconyBars: () => mergeGeometries([slab(2.9, 1.05), ...rail(2.9, 1.05, 0.98, 0.14, '#707b7f'), part(box(1.9, 0.02, 0.02, 0, 0.8, 0.9), '#d9d9d6'),
     ...[[-0.7, '#c9d3dc'], [-0.25, '#8a3f3a'], [0.2, '#e7e4da'], [0.62, '#4a6079']].map(([x, c]) => part(new THREE.BoxGeometry(0.34, 0.5, 0.01).translate(x as number, 0.55, 0.9), c as string))]),
