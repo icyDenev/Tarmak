@@ -4,11 +4,11 @@ import bulwarkUrl from './models/bulwark.glb?url';
 import massifUrl from './models/massif.glb?url';
 import nordaUrl from './models/norda.glb?url';
 import pipUrl from './models/pip.glb?url';
-import trafficUrl from './models/traffic.glb?url';
 import ventoUrl from './models/vento.glb?url';
 import { PARTS, SURF, ZONES, type PartId, type ZoneId } from './surfaces';
 
 export { PARTS, ZONES, type PartId, type ZoneId };
+export { getStreetModels, type StreetModels } from './streetFormat';
 
 export interface PartBox {
   center: THREE.Vector3;
@@ -179,23 +179,4 @@ export function getCarModel(cfg: CarConfig): Promise<CarModel> {
     cache.set(cfg.id, m);
   }
   return m;
-}
-
-/** Light versions of the modelled cars, for other drivers and the police: solid body with glass, and one wheel. */
-export interface StreetModel {
-  body: THREE.BufferGeometry;
-  wheel: THREE.BufferGeometry;
-  hubs: THREE.Vector3[];
-}
-export type StreetModels = Record<'norda' | 'bulwark' | 'pip' | 'massif' | 'classic' | 'camper', StreetModel>;
-let street: Promise<StreetModels> | null = null;
-
-export function getStreetModels(): Promise<StreetModels> {
-  street ??= openGlb(trafficUrl).then((scene) => {
-    const { geo, hubs } = reader(scene);
-    const one = (id: keyof StreetModels): StreetModel => ({ body: geo(id), wheel: geo(`${id}-wheel`), hubs: (hubs[id] as number[][]).map((h) => new THREE.Vector3(...h)) });
-    return { norda: one('norda'), bulwark: one('bulwark'), pip: one('pip'), massif: one('massif'), classic: one('classic'), camper: one('camper') };
-  });
-  street.catch(() => (street = null));
-  return street;
 }
