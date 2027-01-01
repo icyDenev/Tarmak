@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, clamp01, damp } from '../util';
 import { PARTS, ZONES, type CarModel, type PartBox, type PartId, type ZoneId } from '../vehicles/carFormat';
-import { type BodyZone, type Condition, healthColor, healthWord, PANES, readCondition, SYSTEMS, type SystemId } from '../vehicles/condition';
+import { type BodyZone, type Condition, healthColor, healthWord, PANES, SYSTEMS, type SystemId } from '../vehicles/condition';
 import type { Crumple } from '../vehicles/crumple';
 import type { CarDamage } from '../vehicles/damage';
 import { h } from './dom';
@@ -76,7 +76,7 @@ export function planOf(model: CarModel, crumple: Crumple) {
   return { body, panes, lamps };
 }
 
-/** Small plan of the player's car with the state of its parts, tyres and engine. A tap opens the list of what works. */
+/** Plan of the player's car with the state of every part, for those who want to see it all. Closed until asked for; a tap closes it. */
 export class ConditionView {
   readonly el: HTMLButtonElement;
   private canvas = h('canvas');
@@ -88,23 +88,18 @@ export class ConditionView {
   private plan: ReturnType<typeof planOf>;
   /** Shown health of everything that is coloured, on its way to the real one. */
   private shown = new Map<string, number>();
-  private wait = 0;
   private drawn = '';
   private spoken = '';
   private p = new THREE.Vector3();
 
-  constructor(private damage: CarDamage, open: boolean, onToggle: (open: boolean) => void) {
+  constructor(private damage: CarDamage, open: boolean, private onToggle: (open: boolean) => void) {
     this.plan = planOf(damage.model, damage.crumple);
     const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
     this.canvas.width = W * ratio;
     this.canvas.height = H * ratio;
     this.canvas.getContext('2d')!.scale(ratio, ratio);
     const gauge = (name: string, value: HTMLElement, bar: HTMLElement) => h('span.gauge', {}, h('small', {}, name), value, h('u', {}, bar));
-    this.el = h('button.condition', { type: 'button', onclick: () => {
-      const on = this.el.classList.toggle('open');
-      this.el.setAttribute('aria-expanded', String(on));
-      onToggle(on);
-    } },
+    this.el = h('button.condition', { type: 'button', hidden: !open, onclick: () => this.toggle() },
       h('span.parts', {}, ...SYSTEMS.map((id) => {
         const word = h('em'), bar = h('i');
         this.rows[id] = { word, bar };
@@ -112,24 +107,22 @@ export class ConditionView {
       })),
       h('span.gauges', {}, gauge('Temp', this.temp, this.tempBar), gauge('Coolant', this.level, this.levelBar)),
       this.canvas);
-    this.el.classList.toggle('open', open);
-    this.el.setAttribute('aria-expanded', String(open));
   }
 
-  /** Redraws at most ten times a second, and only when something has changed. */
-  update(dt: number, units: 'kmh' | 'mph') {
-    this.wait += dt;
-    if (this.wait < 0.1) return;
-    const step = this.wait;
-    this.wait = 0;
-    const c = readCondition(this.damage);
+  toggle() {
+    this.el.hidden = !this.el.hidden;
+    this.onToggle(!this.el.hidden);
+  }
+
+  /** `step` is the time since the last call. Redraws only when something has changed. */
+  update(step: number, c: Condition, imperial: boolean) {
+    if (this.el.hidden) return;
     const ease = (key: string, to: number) => {
       const was = this.shown.get(key) ?? to;
       const now = Math.abs(was - to) < 0.01 ? to : damp(was, to, GLIDE, step);
       this.shown.set(key, now);
       return now;
     };
-    const imperial = units === 'mph';
     const bars = c.tyres.map((t) => (t.gone ? '–' : imperial ? String(Math.round(t.bar * 14.504)) : t.bar.toFixed(1)));
     const temp = imperial ? `${Math.round(c.heat * 1.8 + 32)} °F` : `${Math.round(c.heat)} °C`;
     const level = `${Math.ceil(c.coolant * 100)}%`;

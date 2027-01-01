@@ -7,6 +7,7 @@ import { toast } from './dom';
 import { GarageUI } from './garage';
 import { GarageScene } from './garage3d';
 import type { SettingsHooks } from './settingsPanel';
+import { followWindow } from './viewport';
 
 /** The launch screen: the car in the studio, and the garage's pages in front of it. */
 export class Menu {
@@ -17,8 +18,11 @@ export class Menu {
   constructor(private o: SettingsHooks & { pipeline: Pipeline; canvas: HTMLCanvasElement; onDrive: () => void }) {
     const { settings } = o;
     this.studio = new GarageScene(o.pipeline.renderer, o.pipeline.reflection);
+    followWindow();
     this.ui = new GarageUI({
       ...o,
+      // Pages from other files go in this list. They stand before the settings.
+      pages: [],
       onCar: () => {
         this.showCar();
         saveSettings(settings);
@@ -33,16 +37,19 @@ export class Menu {
       e.preventDefault();
       if (type === 'drop' && this.open && e.dataTransfer?.files.length) this.ui.drop([...e.dataTransfer.files]);
     });
-    let dragX: number | null = null;
+    let dragX: number | null = null, moved = 0;
     o.canvas.addEventListener('pointerdown', (e) => {
-      if (this.open) dragX = e.clientX;
+      if (this.open) [dragX, moved] = [e.clientX, 0];
     });
     window.addEventListener('pointermove', (e) => {
       if (dragX === null) return;
       this.studio.drag(e.clientX - dragX);
+      moved += Math.abs(e.clientX - dragX);
       dragX = e.clientX;
     });
     window.addEventListener('pointerup', () => {
+      // A tap on the car puts the open page away.
+      if (dragX !== null && moved < 6) this.ui.close();
       dragX = null;
       this.studio.release();
     });
@@ -58,6 +65,8 @@ export class Menu {
     pipeline.setBloom(0.55);
     pipeline.volumetrics.shaftColor.setRGB(0, 0, 0);
     this.showCar();
+    // Coming back from a drive, the car stands alone again.
+    this.ui.close();
     this.ui.refresh();
   }
   leave() {
@@ -68,8 +77,7 @@ export class Menu {
   frame(real: number) {
     const { studio, o: { pipeline } } = this;
     cityUniforms.uTime.value += real;
-    const portrait = window.innerWidth < window.innerHeight;
-    studio.update(real, pipeline.camera, portrait ? 0 : 0.09, portrait ? 0.07 : 0.1);
+    studio.update(real, pipeline.camera, this.ui.free());
     studio.focus(pipeline.lens, pipeline.camera, real);
     pipeline.render(studio.scene, real, [studio.floor]);
     this.ui.tick();

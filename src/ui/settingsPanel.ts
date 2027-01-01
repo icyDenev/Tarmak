@@ -1,10 +1,9 @@
 import { EXTRAS } from '../engine/extras';
-import credits from '../audio/sounds/credits.json';
 import type { InputManager } from '../input/input';
 import { TILT_DEADZONE, TILT_MAX } from '../input/tiltMath';
 import type { Settings } from '../settings';
-import carCredits from '../vehicles/models/credits.json';
 import { clamp } from '../util';
+import { aboutScreen } from './about';
 import { h, segmented } from './dom';
 
 export interface SettingsHooks {
@@ -13,23 +12,6 @@ export interface SettingsHooks {
   /** Called from the tap itself, so iOS can show its permission prompt. */
   enableTilt: () => Promise<boolean>;
   changed: (key: keyof Settings) => void;
-}
-
-const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
-
-/** Who recorded the sounds, as their licences ask. */
-function soundCredits() {
-  const licence = (url: string) => (url.includes('/zero/') ? 'CC0' : `CC BY ${url.match(/by\/([\d.]+)/)?.[1]}`);
-  return h('details.credits', {}, h('summary', {}, 'Sound credits'),
-    h('p.hint', {}, 'Recordings from Freesound, cut, filtered, looped and pitched for the game.'),
-    h('ul', {}, ...credits.map((c) => h('li', {}, link(c.url, c.title), ` by ${c.author}, `, link(c.licence, licence(c.licence))))));
-}
-
-/** Whose models the cars were made from. Real names appear only here, as titles of those works. */
-function modelCredits() {
-  return h('details.credits', {}, h('summary', {}, 'Car credits'),
-    h('p.hint', {}, 'Each car was redesigned and rebuilt for the game from the work named here. The game is not connected with any car maker.'),
-    h('ul', {}, ...carCredits.map((c) => h('li', {}, `${c.car}: based on `, link(c.url, c.title), ` by ${c.author}, `, link(c.licence, c.licence.includes('/by-sa/') ? 'CC BY-SA 4.0' : 'CC BY 4.0'), ', modified'))));
 }
 
 /** Steering, calibration, graphics and sound. Used in the garage and on the pause screen. */
@@ -85,11 +67,13 @@ export function settingsPanel(o: SettingsHooks) {
       h('p.hint', {}, 'Film grain, and on High also motion blur and soft backgrounds. When your phone gets slow, the blur switches off first.'),
       h('label', {}, 'Speed readout'),
       segmented('Speed readout', [['off', 'Off'], ['on', 'On']] as const, s.meter ? 'on' : 'off', (v) => { s.meter = v === 'on'; o.changed('meter'); }).el,
-      h('p.hint', {}, 'Shows how many pictures a second your phone draws while you drive, and what takes the time.'), modelCredits()),
+      h('p.hint', {}, 'Shows how many pictures a second are drawn while you drive, and what takes the time.')),
     group('Speed units', segmented('Speed units', [['kmh', 'km/h'], ['mph', 'mph']] as const, s.units, (v) => { s.units = v; o.changed('units'); }).el),
-    group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); }), soundCredits()),
+    group('Sound', range('Volume', 0, 1, 0.05, s.volume, (v) => `${Math.round(v * 100)}%`, (v) => { s.volume = v; o.changed('volume'); })),
     group('Looking around', h('p.hint', {}, 'Drag any free part of the screen to turn the view, all the way round and up or down. Pinch or scroll to move the camera closer or further. Tap twice to look ahead again. Once you drive, the view returns by itself.')),
-    group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['Q E', 'look around'], ['C', 'camera'], ['T', 'time of day'], ['V', 'car condition'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
+    // A phone has no keys to press.
+    !matchMedia('(pointer: coarse)').matches && group('Keyboard', h('p.keys', {}, ...([['W A S D', 'drive'], ['Space', 'handbrake'], ['Q E', 'look around'], ['C', 'camera'], ['T', 'time of day'], ['V', 'car condition'], ['R', 'back to road'], ['Esc', 'pause']] as const).flatMap(([k, t]) => [h('kbd', {}, k), h('span', {}, t)]))),
+    group('About', h('button.small', { type: 'button', onclick: () => el.closest('.modal, .garage')?.append(aboutScreen()) }, 'About and credits')),
   );
   refresh();
   /** Move the live tilt indicator. */
