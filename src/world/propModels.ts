@@ -7,8 +7,8 @@ import { BAND_GLSL, DISSOLVE_GLSL, REACH_GLSL } from '../engine/instancing';
 import { movedDepth } from '../engine/sunShadow';
 import { makeRng } from '../util';
 
-/** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it, `stone` cut limestone, `gilt` a golden dome. */
-export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6, flood: 7, room: 8, stone: 9, gilt: 10 } as const;
+/** Glow codes stored per vertex. `flood` is stone lit from below at night, `room` a window with people behind it, `stone` cut limestone, `gilt` a golden dome, `bronze` a weathered statue, and `water` a fountain's: still where it is level, falling where it is steep. */
+export const GLOW = { none: 0, lamp: 1, red: 2, amber: 3, green: 4, hazard: 5, neon: 6, flood: 7, room: 8, stone: 9, gilt: 10, bronze: 11, water: 12 } as const;
 
 /** Give a primitive the attributes every prop shares, so primitives can be merged. */
 export function part(g: THREE.BufferGeometry, color: string, glow: number = 0, metal = 0): THREE.BufferGeometry {
@@ -39,15 +39,35 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
   return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), {
     key: `prop-${onWall}`,
     uniforms: onWall ? breachUniforms : undefined,
-    vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; varying vec3 vGlow; varying float vShine; ${REACH_GLSL}`,
-    // Distant lamps and signals brighten where they stand; everything else grows out of the ground.
-    vertexMain: 'vGlow = vec3(aGlow, iState); vShine = 1.0; if (iReach < 0.0) vShine = reachFade(); else transformed *= reachFade();',
-    fragmentPars: `varying vec3 vGlow; varying float vShine; float pRust; vec3 pTilt = vec3(0.0); ${onWall ? BREACH_GLSL : ''}`,
+    vertexPars: `attribute vec2 aGlow; attribute float iState, iReach; attribute float iFrom; varying vec3 vGlow; varying float vShine; varying vec2 vBand; ${REACH_GLSL} ${BAND_GLSL}`,
+    // Distant lamps and signals brighten where they stand; everything else dissolves. A lamp that is out has lost its glass.
+    vertexMain: `vGlow = vec3(aGlow, iState); vShine = iReach < 0.0 ? reachFade() : 1.0; vBand = reachBand();
+      if (vBand.x >= vBand.y || (iState > 2.5 && abs(aGlow.x - 1.0) < 0.1)) transformed *= 0.0;`,
+    fragmentPars: `varying vec3 vGlow; varying float vShine; varying vec2 vBand; ${DISSOLVE_GLSL} float pFall = 0.0; float pRust; vec3 pTilt = vec3(0.0); ${onWall ? BREACH_GLSL : ''}`,
     // Weathered paint: streaks and scuffs everywhere, rust on bare metal, splashed dirt near the ground.
     color: /* glsl */ `
       ${onWall ? 'if (uHoles > 0 && breached(vCityPos)) discard;' : ''}
+      if ((vBand.x > 0.0 || vBand.y < 1.0) && dissolved(vBand)) discard;
       pRust = 0.0;
-      if ((vGlow.x < 0.5 || abs(vGlow.x - 7.0) < 0.5) && vGlow.y < 1.5) {
+      if (vGlow.x > 10.5) {
+        vec3 face = normalize(cross(dFdx(vCityPos), dFdy(vCityPos)));
+        if (vGlow.x < 11.5) {
+          // Bronze: dark where hands and rain polish it, green where water lies and runs.
+          vec2 around = vec2(dot(vCityPos.xz, vec2(1.9, 1.3)), vCityPos.y);
+          float run = texture2D(uNoise, around * vec2(1.3, 0.16)).g, spot = texture2D(uNoise, around * 0.8).b;
+          pRust = clamp(smoothstep(0.34, 0.86, run * 0.65 + spot * 0.3 + max(face.y, 0.0) * 0.28), 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb * (0.6 + 0.6 * spot), vec3(0.13, 0.22, 0.17) * (0.7 + 0.6 * run), pRust * 0.75);
+        } else {
+          pFall = smoothstep(0.75, 0.45, abs(face.y));
+          float bed = texture2D(uNoise, vCityPos.xz * 0.9).g;
+          // Falling water breaks up into strands that run down the curtain; standing water shows the tiles below it.
+          vec3 out_ = inverseTransformDirection(normalize(vNormal), viewMatrix);
+          float turn = atan(out_.z, out_.x) * 0.3183;
+          float strand = texture2D(uNoise, vec2(turn * 3.0, vCityPos.y * 0.22 + uTime * 0.55)).g * 0.6 + texture2D(uNoise, vec2(turn * 8.0, vCityPos.y * 0.5 + uTime * 0.9)).b * 0.5;
+          if (pFall > 0.5 && strand < 0.56) discard;
+          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.30, 0.42, 0.42) * (0.7 + 0.5 * bed), diffuseColor.rgb * vec3(0.62, 0.74, 0.78) * (0.1 + 1.1 * strand), pFall);
+        }
+      } else       if ((vGlow.x < 0.5 || abs(vGlow.x - 7.0) < 0.5) && vGlow.y < 1.5) {
         vec2 around = vec2(dot(vCityPos.xz, vec2(1.9, 1.3)), vCityPos.y);
         vec4 streak = texture2D(uNoise, around * vec2(0.9, 0.13)), spot = texture2D(uNoise, around * 1.1);
         float low = smoothstep(1.1, 0.0, vCityAGL);
@@ -73,6 +93,11 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
       }`,
     // Uneven paint, cast stone and rust; laid on from whichever side the surface faces most.
     normal: /* glsl */ `
+      if (vGlow.x > 11.5 && pFall < 0.5) {
+        // Rings run outwards from where the water lands.
+        vec2 a = texture2D(uNoise, vCityPos.xz * 1.1 + vec2(uTime * 0.13, -uTime * 0.09)).rg, b = texture2D(uNoise, vCityPos.zx * 2.3 - vec2(uTime * 0.17, uTime * 0.21)).gb;
+        normal = normalize(normal + (viewMatrix * vec4((a.x + b.x - 1.0) * 0.55, 0.0, (a.y + b.y - 1.0) * 0.55, 0.0)).xyz);
+      }
       if (vGlow.x > 8.5 && vGlow.x < 9.5) normal = normalize(normal + (viewMatrix * vec4(pTilt, 0.0)).xyz);
       #if BUMPS > 0
       if (vGlow.x < 0.5 && vGlow.y < 1.5) {
@@ -85,10 +110,13 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
       }
       #endif`,
     // A metal value of 2 stands for glass.
-    roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); if (vGlow.x > 8.5) roughnessFactor = vGlow.x > 9.5 ? 0.36 : 0.9; roughnessFactor *= 1.0 - 0.35 * uWet;',
-    metalness: 'metalnessFactor = vGlow.x > 9.5 ? 0.88 : vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
+    roughness: 'roughnessFactor = mix(mix(roughnessFactor, 0.35, vGlow.y), 0.9, pRust); if (vGlow.x > 8.5) roughnessFactor = vGlow.x > 11.5 ? mix(0.06, 0.3, pFall) : vGlow.x > 10.5 ? mix(0.38, 0.85, pRust) : vGlow.x > 9.5 ? 0.36 : 0.9; roughnessFactor *= 1.0 - 0.35 * uWet;',
+    metalness: 'metalnessFactor = vGlow.x > 11.5 ? 0.0 : vGlow.x > 10.5 ? 0.75 * (1.0 - 0.9 * pRust) : vGlow.x > 9.5 ? 0.88 : vGlow.y > 1.5 ? 0.35 : vGlow.y * 0.8 * (1.0 - pRust);',
     emissive: /* glsl */ `
-      if (vGlow.x > 0.5) {
+      if (vGlow.x > 10.5) {
+        // A lamp in the basin and one at the foot of the plinth.
+        totalEmissiveRadiance += diffuseColor.rgb * uNight * (vGlow.x > 11.5 ? vec3(0.34, 0.42, 0.40) : vec3(0.5, 0.38, 0.22)) + (vGlow.x > 11.5 ? diffuseColor.rgb * pFall * 0.25 * (1.0 - uNight) : vec3(0.0));
+      } else if (vGlow.x > 0.5) {
         if (vGlow.x < 1.5) totalEmissiveRadiance += uLampColor * 7.0 * uNight * step(vGlow.z, 2.5);
         else if (vGlow.x < 4.5) {
           float on = step(abs(vGlow.x - 2.0 - vGlow.z), 0.1);
@@ -108,44 +136,6 @@ export function makePropMaterial(onWall = false): THREE.MeshStandardMaterial {
 
 /** Height of the light source above the road, and its distance from the pole towards the road (+x). */
 export const LAMP_HEAD = { american: { y: 8.1, reach: 2.2 }, european: { y: 6.4, reach: 0.9 }, mast: { y: 9.15, reach: 2 } };
-
-export function lampGeometry(american: boolean): THREE.BufferGeometry {
-  if (american) {
-    const arm = new THREE.CylinderGeometry(0.045, 0.06, 2.3, 6).rotateZ(-Math.PI / 2 + 0.12).translate(1.12, 8.12, 0);
-    return mergeGeometries([
-      part(cyl(0.2, 0.17, 0.5, 0, 0, 0), '#4b4f52', 0, 1), part(cyl(0.1, 0.065, 8, 0, 0.4, 0), '#6b7074', 0, 1), part(arm, '#6b7074', 0, 1),
-      part(box(0.8, 0.13, 0.3, 2.3, 8.22, 0), '#5c6166', 0, 1), part(box(0.55, 0.05, 0.22, 2.32, 8.13, 0), '#fff2dc', GLOW.lamp),
-    ]);
-  }
-  const parts = [part(cyl(0.27, 0.25, 0.07, 0, 0, 0, 12), '#4a4d4e', 0, 1), part(cyl(0.155, 0.12, 0.05, 0, 0.9, 0, 10), '#2d3335', 0, 1), part(cyl(0.085, 0.085, 0.05, 0, 3.4, 0, 10), '#2d3335', 0, 1),
-    // Door to the wiring, and what people stick to a lamp post.
-    part(box(0.13, 0.34, 0.03, 0, 0.5, 0.155), '#31383a', 0, 1), part(cyl(0.077, 0.075, 0.28, 0, 1.45, 0, 10), '#d9d5c8'), part(cyl(0.078, 0.077, 0.16, 0, 1.78, 0, 10), '#c9b13e'), part(cyl(0.073, 0.073, 0.2, 0, 2.05, 0, 10), '#e6e4dd'),
-    part(cyl(0.2, 0.13, 0.9, 0, 0, 0, 10), '#23282a', 0, 1), part(cyl(0.075, 0.055, 5.6, 0, 0.9, 0), '#262b2e', 0, 1), part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 6.6, 0), '#262b2e', 0, 1)];
-  for (const s of [1, -1]) {
-    parts.push(part(new THREE.CylinderGeometry(0.028, 0.035, 0.95, 5).rotateZ((-Math.PI / 2) * s * 0.86).translate(0.45 * s, 6.42, 0), '#262b2e', 0, 1));
-    parts.push(part(new THREE.CylinderGeometry(0.06, 0.2, 0.13, 10).translate(0.9 * s, 6.72, 0), '#1f2426', 0, 1));
-    parts.push(part(new THREE.SphereGeometry(0.17, 10, 8).scale(1, 1.15, 1).translate(0.9 * s, 6.5, 0), '#fff0d8', GLOW.lamp));
-  }
-  return mergeGeometries(parts);
-}
-
-function signalHead(x: number, y: number, z: number): THREE.BufferGeometry[] {
-  const out = [part(box(0.34, 1.0, 0.26, x, y, z), '#1a1b1c'), part(box(0.5, 1.16, 0.03, x, y, z + 0.1), '#111112')];
-  [GLOW.red, GLOW.amber, GLOW.green].forEach((g, i) => {
-    out.push(part(new THREE.CircleGeometry(0.115, 12).rotateY(Math.PI).translate(x, y + 0.31 - i * 0.31, z - 0.135), '#201c18', g));
-    out.push(part(box(0.27, 0.02, 0.2, x, y + 0.44 - i * 0.31, z - 0.22), '#111112'));
-  });
-  return out;
-}
-/** Traffic signal at the right-hand kerb. Heads face local -z, towards arriving cars; the arm reaches over the road along +x. */
-export function signalGeometry(american: boolean): THREE.BufferGeometry {
-  if (american)
-    return mergeGeometries([
-      part(cyl(0.13, 0.09, 6.2, 0, 0, 0), '#b08a1c', 0, 0.4), part(new THREE.CylinderGeometry(0.05, 0.07, 5.4, 6).rotateZ(Math.PI / 2).translate(2.7, 5.9, 0), '#b08a1c', 0, 0.4),
-      ...signalHead(5.0, 5.3, 0), ...signalHead(2.6, 5.3, 0), ...signalHead(0.35, 3.0, 0),
-    ]);
-  return mergeGeometries([part(cyl(0.09, 0.07, 3.4, 0, 0, 0), '#3b4043', 0, 1), ...signalHead(0, 2.9, -0.2)]);
-}
 
 /** Where the pictures lie in the foliage texture: leaves, bark, needles. Shares of its width. */
 const LEAF_U = [0, 0.5], BARK_U = [0.5, 0.75], NEEDLE_U = [0.75, 1];
@@ -493,20 +483,3 @@ function bushGeometry(rng: () => number): THREE.BufferGeometry {
   return g;
 }
 const upright = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
-
-export const smallProps = {
-  /** Folding bistro chair. */
-  chair: () => mergeGeometries([part(box(0.42, 0.04, 0.4, 0, 0.45, 0), '#2f6b45'), part(box(0.42, 0.2, 0.03, 0, 0.8, -0.2), '#2f6b45'), ...[-0.19, 0.19].flatMap((x) => [part(box(0.03, 0.92, 0.03, x, 0.46, -0.2), '#27583a', 0, 0.6), part(box(0.03, 0.45, 0.03, x, 0.22, 0.18), '#27583a', 0, 0.6)])]),
-  /** Bowl fountain with falling water. */
-  fountain: () => mergeGeometries([part(cyl(0.9, 0.6, 0.5, 0, 0, 0, 12), '#a08f86'), part(cyl(0.35, 0.25, 1.6, 0, 0.4, 0, 10), '#a08f86'), part(cyl(0.5, 1.7, 0.45, 0, 1.8, 0, 16), '#b09f95'), part(cyl(1.5, 1.5, 0.03, 0, 2.24, 0, 16), '#cfe4ea'), part(cyl(0.05, 0.14, 1.5, 0, 2.2, 0, 7), '#e6f2f5'), ...Array.from({ length: 10 }, (_, i) => part(new THREE.CylinderGeometry(0.05, 0.09, 1.9, 4).translate(Math.cos(i * 0.6283) * 1.72, 1.25, Math.sin(i * 0.6283) * 1.72), '#dbeaee'))]),
-  /** A standing figure on a plinth. Deliberately nobody in particular. */
-  statue: () => mergeGeometries([part(box(1.3, 0.3, 1.3, 0, 0.15, 0), '#8d8880'), part(box(0.95, 1.7, 0.95, 0, 1.1, 0), '#a39d93'), part(box(1.15, 0.16, 1.15, 0, 2.0, 0), '#8d8880'), part(cyl(0.3, 0.2, 0.95, 0, 2.05, 0, 8), '#3f4a3d', 0, 0.6), part(cyl(0.22, 0.27, 0.6, 0, 2.95, 0, 8), '#465243', 0, 0.6), part(new THREE.SphereGeometry(0.15, 8, 6).translate(0, 3.72, 0), '#465243', 0, 0.6), part(new THREE.CylinderGeometry(0.07, 0.06, 0.7, 6).rotateZ(0.5).translate(0.38, 3.2, 0), '#3f4a3d', 0, 0.6), part(new THREE.CylinderGeometry(0.07, 0.06, 0.7, 6).rotateZ(-0.25).translate(-0.33, 3.15, 0.05), '#3f4a3d', 0, 0.6)]),
-  bollard: () => mergeGeometries([part(cyl(0.09, 0.08, 0.85, 0, 0, 0, 8), '#33383b', 0, 0.8), part(new THREE.SphereGeometry(0.095, 8, 6).translate(0, 0.87, 0), '#33383b', 0, 0.8), part(cyl(0.085, 0.085, 0.09, 0, 0.66, 0, 8), '#e9e6da')]),
-  bin: () => mergeGeometries([part(cyl(0.24, 0.29, 0.86, 0, 0.06, 0, 10), '#2f4a3c'), part(cyl(0.31, 0.27, 0.1, 0, 0.92, 0, 10), '#1e2a24'), part(cyl(0.31, 0.31, 0.05, 0, 0.5, 0, 10), '#a9b0a8', 0, 1)]),
-  hydrant: () => mergeGeometries([part(cyl(0.16, 0.14, 0.62, 0, 0, 0, 8), '#b3271e'), part(new THREE.SphereGeometry(0.15, 8, 5).translate(0, 0.64, 0), '#c9c4b8', 0, 0.8), part(new THREE.CylinderGeometry(0.06, 0.06, 0.46, 6).rotateZ(Math.PI / 2).translate(0, 0.44, 0), '#c9c4b8', 0, 0.8)]),
-  bench: () => mergeGeometries([...[-0.16, 0, 0.16].map((z) => part(box(1.7, 0.05, 0.13, 0, 0.45, z), '#7d5636')), ...[0.62, 0.8].map((y) => part(box(1.7, 0.12, 0.045, 0, y, 0.27), '#7d5636')), part(box(0.07, 0.86, 0.5, 0.7, 0.43, 0.04), '#24282a', 0, 1), part(box(0.07, 0.86, 0.5, -0.7, 0.43, 0.04), '#24282a', 0, 1)]),
-  barrier: () => mergeGeometries([part(box(3.2, 0.36, 0.62, 0, 0.18, 0), '#b9b6ae'), part(box(3.2, 0.62, 0.26, 0, 0.62, 0), '#c7c4bc'), ...[-1.2, -0.4, 0.4, 1.2].map((x) => part(box(0.38, 0.26, 0.28, x, 0.66, 0), '#d8571c')), part(box(0.18, 0.2, 0.18, -1.3, 1.04, 0), '#ffab3d', GLOW.hazard), part(box(0.18, 0.2, 0.18, 1.3, 1.04, 0), '#ffab3d', GLOW.hazard)]),
-  railing: () => mergeGeometries([part(box(3.04, 0.2, 0.34, 0, 0.1, 0), '#a5a196'), part(box(3.04, 0.07, 0.08, 0, 1.02, 0), '#8f979b', 0, 1), part(box(3.04, 0.05, 0.05, 0, 0.62, 0), '#8f979b', 0, 1), ...[-1.5, 0].map((x) => part(box(0.07, 0.85, 0.07, x, 0.6, 0), '#8f979b', 0, 1))]),
-  aircon: () => mergeGeometries([part(box(2.4, 1.3, 1.6, 0, 0.75, 0), '#a7aaab', 0, 0.3), part(cyl(0.55, 0.55, 0.12, -0.55, 1.4, 0, 12), '#3d4042'), part(cyl(0.55, 0.55, 0.12, 0.6, 1.4, 0, 12), '#3d4042'), part(box(0.5, 0.5, 3.0, 1.6, 0.35, 0.6), '#8f9293', 0, 0.3)]),
-  tank: () => mergeGeometries([part(cyl(1.55, 1.5, 3.1, 0, 2.6, 0, 14), '#5d4433'), part(new THREE.ConeGeometry(1.75, 1.2, 14).translate(0, 6.3, 0), '#3f3730'), ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, z]) => part(box(0.16, 2.7, 0.16, x, 1.35, z), '#3a3632', 0, 0.4))]),
-};

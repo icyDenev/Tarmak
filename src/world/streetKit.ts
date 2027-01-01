@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { chamfered, turned } from './props/shapes';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DECK, type DeckShape } from './ground';
 import { cyl, GLOW, part } from './propModels';
@@ -59,7 +60,9 @@ const ZINC = '#a3a9ab', BLUE = '#4a7f9f';
 
 /** Tall tapered steel mast with one arm over the road (+x). The lamp hangs at LAMP_HEAD.mast. */
 export const mastGeometry = () => mergeGeometries([
-  part(cyl(0.2, 0.2, 0.05, 0, 0, 0, 10), '#7e8486', 0, 1), part(cyl(0.11, 0.055, 9, 0, 0, 0, 10), '#959b9d', 0, 1),
+  // A flange on a concrete footing, a tapered pole with a collar where its two lengths meet.
+  part(chamfered(0.56, 0.06, 0.56, 0.02), '#a7a298'), part(turned([[0.22, 0.06], [0.22, 0.09], [0.14, 0.11], [0.11, 0.3], [0.088, 4.2], [0.1, 4.22], [0.1, 4.34], [0.08, 4.36], [0.055, 9.02], [0, 9.06]], 9), '#959b9d', 0, 1),
+  ...[0.8, 2.36, 3.93, 5.5].map((a) => part(cyl(0.02, 0.018, 0.04, Math.cos(a) * 0.185, 0.09, Math.sin(a) * 0.185, 5), '#6d7376', 0, 1)),
   part(new THREE.CylinderGeometry(0.035, 0.05, 1.7, 6).rotateZ(-Math.PI / 2 + 0.16).translate(0.82, 9.08, 0), '#959b9d', 0, 1),
   part(new THREE.BoxGeometry(0.72, 0.1, 0.25).rotateZ(0.1).translate(1.95, 9.24, 0), '#6d7376', 0, 1), part(new THREE.BoxGeometry(0.46, 0.03, 0.19).rotateZ(0.1).translate(2, 9.18, 0), '#fff2dc', GLOW.lamp),
   // The door to the wiring, and a band of old posters.

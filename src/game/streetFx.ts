@@ -17,8 +17,20 @@ export class StreetFx {
   constructor(private stage: Stage, private burstPipe: (x: number, z: number) => void) {}
 
   impact(e: Extract<GameEvent, { type: 'impact' }>) {
-    const { city, car, effects: { scars, shards, particles } } = this.stage;
-    if (e.kind === 'post' && e.post >= 0) this.rustle(city.breakables.shake({ post: e.post, impulse: car.mass * e.strength, speed: e.strength, nx: -e.nx, nz: -e.nz, height: BUMPER }), e.strength);
+    const { city, car, effects: { scars, shards, particles, scrap } } = this.stage;
+    if (e.kind === 'post' && e.post >= 0) {
+      const s = city.breakables.shake({ post: e.post, impulse: car.mass * e.strength, speed: e.strength, nx: -e.nx, nz: -e.nz, height: BUMPER });
+      this.rustle(s, e.strength);
+      const y = floorAt(e.x, e.z) + BUMPER, [ox, oz] = [e.nx * e.strength * 0.25, e.nz * e.strength * 0.25];
+      // Stone chips, metal throws sparks and keeps its bend. A post that nobody knows is a fountain, a statue or a column.
+      if (!s || s.how === 'chip') {
+        if (e.strength > 2.5) {
+          shards.burst(e.x, y, e.z, ox, oz, Math.min(26, e.strength * 2), 'rubble');
+          particles.dust(e.x, e.z, e.strength * 0.6);
+        }
+        if (e.strength > 8) scrap.spray('masonry', 2, e.x, y, e.z, ox, oz, 1.5, 1, 0.25, 0.5);
+      } else if (s.kind !== 'tree' && s.kind !== 'bench' && e.strength > 3) particles.sparks(e.x, e.z, Math.min(12, Math.round(e.strength * 1.2)));
+    }
     if (!e.wall || e.strength <= 5) return;
     const { nx, nz, shop } = e.wall;
     scars.add(e.x, floorAt(e.x, e.z), e.z, e.wall, e.strength);
@@ -41,6 +53,13 @@ export class StreetFx {
       else if (s.kind === 'lamp' || s.kind === 'signal') {
         particles.sparks(s.x, s.z, 10);
         shards.burst(s.x, s.item.y + 0.6, s.z, s.vx * 0.5, s.vz * 0.5, 8, 'plastic');
+        // The jolt runs up the pole and bursts the globes.
+        if (s.kind === 'lamp') shards.burst(s.x, s.item.y + 6, s.z, s.vx * 0.3, s.vz * 0.3, 26, 'glass');
+      } else if (s.kind === 'bench') scrap.spray('splinter', 8, s.x, s.item.y + 0.5, s.z, s.vx * 0.5, s.vz * 0.5, 3, 2.5, 0.3, 0.8);
+      else if (s.kind === 'bollard' && s.stone) {
+        shards.burst(s.x, s.item.y + 0.2, s.z, s.vx * 0.3, s.vz * 0.3, 24, 'rubble');
+        scrap.spray('masonry', 3, s.x, s.item.y + 0.15, s.z, s.vx * 0.3, s.vz * 0.3, 2, 1.5, 0.3, 0.6);
+        particles.dust(s.x, s.z, 6);
       }
     }
     // Crowns shed leaves when they land or are driven through.

@@ -4,6 +4,7 @@ import { cityMaterial } from '../../engine/cityMaterial';
 import { GOODS_H, GOODS_W } from './goods';
 import { BAY, FLOOR, layerOf, SHOP_FLOOR } from './modules';
 import { MICRO, MICRO_SIZE } from '../micro';
+import { MOTIF } from './motifs';
 import type { FacadeSet } from './textures';
 
 /** Roof codes share the layer attribute with the facade modules, and stay clear of their numbers. */
@@ -11,17 +12,29 @@ export const ROOF_FLAT = 1000;
 export const ROOF_TILE = 1001;
 export const ROOF_METAL = 1002;
 
+/** Added to the seed in `aFac.y`: parts that only show from close by, and the plain ground floors that stand in for them from afar. */
+export const DETAIL = 4096;
+export const PLAINER = 8192;
+/** `aFac.z` is stored as a whole number of these. */
+export const SHARE = 500;
+/** How close is close by, in metres, for the size of the facade pictures. */
+const REACH: Record<number, number> = { 128: 70, 256: 150, 512: 260 };
+
 /**
- * Walls and roofs. `aUv` counts bays and storeys. `aFac` holds the module, a seed, and then
+ * Walls and roofs. `aUv` counts bays and storeys. `aFac` holds the module (or a row of them, see `motifs.ts`), a seed, and then
  *   for walls: the share of lit windows, and -1 where flats are insulated one by one;
  *   for shops: the width in bays, and 1 + the trade.
  */
 export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.MeshStandardMaterial {
-  return cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true }), {
+  const full = REACH[tex.albedo.image.width] ?? REACH[256];
+  const reach = { value: full, full };
+  const base = new THREE.MeshStandardMaterial({ vertexColors: true });
+  base.userData.reach = reach;
+  return cityMaterial(base, {
     key: `building-${interiors}`,
-    uniforms: { uFA: { value: tex.albedo }, uFD: { value: tex.detail }, uFM: { value: tex.meta }, uGoods: { value: tex.goods }, ...breachUniforms },
-    vertexPars: 'attribute vec2 aUv; attribute vec4 aFac; varying vec2 vFUv; flat varying vec4 vFac;',
-    vertexMain: 'vFUv = aUv; vFac = aFac;',
+    uniforms: { uFA: { value: tex.albedo }, uFD: { value: tex.detail }, uFM: { value: tex.meta }, uGoods: { value: tex.goods }, uWallReach: reach, ...breachUniforms },
+    vertexPars: 'attribute vec2 aUv; attribute vec4 aFac; varying vec2 vFUv; flat varying vec4 vFac; flat varying float vClose;',
+    vertexMain: `vFUv = aUv; vFac = aFac; vClose = floor(aFac.y / ${DETAIL}.0); vFac.y -= vClose * ${DETAIL}.0; vFac.z /= ${SHARE}.0;`,
     fragmentPars: /* glsl */ `
       precision highp sampler2DArray;
       ${BREACH_GLSL}
@@ -29,6 +42,10 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
       uniform highp sampler2D uFM;
       varying vec2 vFUv;
       flat varying vec4 vFac;
+      /** 1 a part that only shows from close by, 2 what stands in for it from afar. */
+      flat varying float vClose;
+      uniform float uWallReach;
+      int fLayer;
       vec4 fDetail;
       vec2 fGrain; // slope of the plaster
       float fTone;
@@ -61,10 +78,35 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
     color: /* glsl */ `
       if (uHoles > 0 && breached(vCityPos)) discard;
       fGlow = vec3(0.0); fMask = fOffice = 0.0; fGrain = vec2(0.0); fTone = 0.5;
+      if (vClose > 0.5) {
+        // One takes over from the other pixel by pixel.
+        float part = 1.0 - smoothstep(uWallReach * 0.84, uWallReach, distance(vCityPos.xz, cameraPosition.xz));
+        float at = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+        if (vClose < 1.5 ? at >= part : at < part) discard;
+      }
+      fLayer = -1;
       float near = smoothstep(45.0, 12.0, length(vCityPos - cameraPosition));
-      if (vFac.x > 999.0) {
+      if (vFac.x > 999.0 && vFac.x < 1999.0) {
         vec3 rn = texture2D(uNoise, vCityPos.xz / 23.0).rgb;
-        if (vFac.x > 1001.5) {
+        if (vFac.x > 1002.5) {
+          // Mouldings: render or stone, a row of dentils, or painted sheet metal.
+          fDetail = vec4(0.5, 0.5, abs(vFac.x - 1005.0) < 0.5 ? 0.42 : 0.84, 0.0);
+          diffuseColor.rgb *= (0.82 + 0.3 * rn.g) * (0.66 + 0.34 * smoothstep(0.0, 1.4, vCityAGL + rn.r * 0.6));
+          if (vFac.x > 1003.5 && vFac.x < 1004.5) {
+            float w = fwidth(vFUv.x) / 0.26, s = abs(fract(vFUv.x / 0.26) - 0.5);
+            float gap = mix(smoothstep(0.30 - w, 0.30 + w, s), 0.4, clamp(w * 1.6 - 0.3, 0.0, 1.0)) * step(vFUv.y, 0.86);
+            diffuseColor.rgb *= 1.0 - 0.62 * gap;
+          }
+          if (vFac.x > 1005.5) {
+            // Corner stones: every second one is a little narrower and darker.
+            float w = fwidth(vFUv.y) / 0.46, row = vFUv.y / 0.46, s = abs(fract(row) - 0.5);
+            diffuseColor.rgb *= (1.0 - 0.4 * smoothstep(0.47 - w, 0.47 + w * 0.5, s) * clamp(1.2 - w * 3.0, 0.0, 1.0)) * (0.93 + 0.1 * h12(vec2(floor(row), vFac.y)));
+          }
+          #if BUMPS > 0
+          if (abs(vFac.x - 1005.0) > 0.5) fGrain = micro(vec2(vCityPos.x + vCityPos.z, vCityPos.y), ${MICRO.plaster}.0, ${MICRO_SIZE.plaster.toFixed(2)}).xy * near * 0.7;
+          #endif
+        }
+        else if (vFac.x > 1001.5) {
           // Sheets joined by standing seams, a little dented and dulled.
           float w = fwidth(vFUv.x) + 0.0001, s = fract(vFUv.x / 0.55) * 0.55 - 0.275;
           float seam = smoothstep(0.018 + w, 0.018, abs(s)) * clamp(0.036 / w, 0.0, 1.0);
@@ -90,6 +132,15 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         vec2 id = cell + vec2(vFac.y * 91.0, 0.0);
         vec2 home = vec2(floor(cell.x * 0.5) + vFac.y * 57.0, cell.y);
         int layer = int(vFac.x + 0.5);
+        if (layer >= ${MOTIF}) {
+          // A wall that repeats a row of modules, mirrored about its middle.
+          int code = layer - ${MOTIF}, row = code / 64, n = code - row * 64, c = clamp(int(cell.x), 0, n - 1);
+          c = min(c, n - 1 - c);
+          vec4 m = texelFetch(uFM, ivec2(2, row), 0);
+          c -= (c / int(m.x)) * int(m.x);
+          layer = int(c < 3 ? m[c + 1] : texelFetch(uFM, ivec2(3, row), 0)[c - 3]);
+        }
+        fLayer = layer;
         float alts = texelFetch(uFM, ivec2(1, layer), 0).y;
         if (alts > 1.5) layer += int(h12(home + 3.7) * alts * 0.999);
         vec4 hole = texelFetch(uFM, ivec2(0, layer), 0);
@@ -156,17 +207,27 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
             cloth.a *= fMask;
             diffuseColor.rgb = mix(diffuseColor.rgb, cloth.rgb * 0.62, cloth.a);
             float lit = step(1.0 - vFac.z, r) * uNight;
+            float room = 1.0;
+            ${interiors ? /* glsl */ `
+            // A box-shaped room behind the glass, traced once per pixel: pale ceiling, boards, a picture and a cupboard on the back wall.
+            vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / rd.x, ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / rd.y, 4.2 / rd.z);
+            float t = min(lim.x, min(lim.y, lim.z));
+            vec3 hit = vec3(st * vec2(${BAY}, ${FLOOR}), 0.0) + rd * t;
+            vec3 paint = mix(vec3(0.62, 0.58, 0.50), h12(home + 5.3) < 0.5 ? vec3(0.50, 0.58, 0.56) : vec3(0.66, 0.50, 0.40), h12(home + 8.9) * 0.8);
+            if (t == lim.y) paint = rd.y > 0.0 ? vec3(0.80) : vec3(0.34, 0.23, 0.15) * (0.85 + 0.15 * step(0.12, fract(hit.x / 0.2)));
+            else if (t == lim.z) {
+              vec2 w_ = hit.xy - vec2(0.5 + 1.6 * r2, 0.0);
+              if (w_.x > 0.0 && w_.x < 1.0 && hit.y < 2.1) paint = vec3(0.30, 0.20, 0.13) * (0.8 + 0.4 * r) * (0.8 + 0.2 * step(0.03, abs(w_.x - 0.5)));
+              else if (abs(hit.x - 0.45 - 2.2 * (1.0 - r2)) < 0.3 && abs(hit.y - 1.75) < 0.24) paint = mix(vec3(0.2, 0.32, 0.42), vec3(0.62, 0.42, 0.2), r);
+            } else paint *= 0.72;
+            // Daylight dies away towards the back; the lamp at night hangs in the middle.
+            fGlow = paint * (0.012 + 0.2 * exp(-hit.z * 0.75)) * (1.0 - uNight) * (1.0 - cloth.a) * fMask * dim;
+            diffuseColor.rgb *= 1.0 - 0.7 * fMask * (1.0 - cloth.a);
+            room = dot(paint, vec3(0.8)) * (1.15 - 0.16 * abs(hit.z - 1.8)) + 0.06;` : ''}
             if (lit > 0.0) {
               vec3 warm = mix(vec3(1.0, 0.50, 0.20), vec3(1.0, 0.78, 0.52), r2);
               if (r2 > 0.88) warm = vec3(0.42, 0.68, 1.0);
-              float room = 1.0;
-              ${interiors ? /* glsl */ `
-              // A box-shaped room behind the glass, traced once per pixel.
-              vec3 lim = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - st.x) * ${BAY} / rd.x, ((rd.y > 0.0 ? 1.0 : 0.0) - st.y) * ${FLOOR} / rd.y, 4.5 / rd.z);
-              float t = min(lim.x, min(lim.y, lim.z));
-              room = t == lim.y ? (rd.y > 0.0 ? 1.5 : 0.35) : t == lim.x ? 0.62 : 0.85;
-              room *= 1.15 - 0.6 * t * rd.z / 4.5;` : ''}
-              fGlow = warm * (0.24 + 0.9 * r2 * r2) * mix(vec3(room), cloth.rgb * 1.5, cloth.a) * fMask * dim;
+              fGlow += warm * (0.24 + 0.9 * r2 * r2) * mix(vec3(room), cloth.rgb * 1.5, cloth.a) * fMask * dim;
             }
           }
         }
@@ -192,8 +253,14 @@ export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.Mesh
         vec3 gr = reflect(gv, gn);
         float up = gr.y + (texture2D(uNoise, gr.xz * 0.35 + gr.y * 0.2).r - 0.5) * 0.5;
         vec3 sky = mix(uHaze * 0.35, uHaze * vec3(0.86, 0.95, 1.05), smoothstep(-0.12, 0.22, up));
+        // The houses across the street stand in the lower part of the reflection.
+        float turn = atan(gr.x, gr.z) * 7.0, block = floor(turn);
+        float roof_ = 0.10 + 0.20 * h12(vec2(block, 3.0)) + 0.04 * step(0.5, h12(vec2(floor(turn * 3.0), 9.0)));
+        vec2 win = fract(vec2(turn * 5.0, gr.y * 24.0));
+        vec3 front = uHaze * mix(vec3(0.34, 0.31, 0.28), vec3(0.24, 0.25, 0.27), h12(vec2(block, 1.0))) * (1.0 - 0.35 * step(0.3, win.x) * step(win.x, 0.7) * step(0.3, win.y) * step(win.y, 0.8));
+        sky = mix(sky, front, (1.0 - smoothstep(roof_ - 0.015, roof_ + 0.015, gr.y)) * 0.8);
         float fres = 0.10 + 0.9 * pow(1.0 - max(dot(-gv, gn), 0.0), 4.0);
-        outgoingLight += sky * (fOffice > 0.5 || abs(vFac.x - ${layerOf('glass')}.0) < 0.5 ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
+        outgoingLight += sky * (fOffice > 0.5 || fLayer == ${layerOf('glass')} ? 0.22 + 0.6 * fres : 0.6 * fres) * (1.0 - uNight);
       }`,
   });
 }
