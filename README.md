@@ -28,7 +28,7 @@ Tilt steering and installing need HTTPS, so on a phone use a deployed copy. Over
 | Mouse wheel | Camera closer or further |
 | `C` | Camera: chase, hood, bumper |
 | `T` | Time of day |
-| `V` | Car condition: open or close the list of parts |
+| `V` | Car condition: open or close the full list of parts |
 | `R` | Back to the road, repaired |
 | `Esc` | Pause |
 
@@ -50,11 +50,11 @@ The smoke is a gas that the graphics chip moves through cells of air. Around the
 
 ### Your own car models
 
-**Add your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
+**Your own** in the garage opens a GLB, glTF, FBX or OBJ model, or a ZIP with the model and its pictures. The game finds the wheels, glass, lamps and panels, cuts the detail down to what a phone can draw, and stores the result in this browser only (IndexedDB). Nothing is uploaded. The code is in `src/own/`; the names it looks for are in `src/vehicles/surfaces.ts`.
 
 ### Car condition
 
-The panel at the top right shows the engine temperature, the coolant, the pressure in each tyre and the car from above, dented where the real one is. Tap it for the engine, radiator, gearbox, battery, steering and suspension. `src/vehicles/condition.ts` turns the damage model into what is shown and holds the colour scale; `src/ui/conditionView.ts` draws it.
+While the car is sound, nothing is shown. When something fails, the button with the car at the top right counts the problems and the worst of them appear under it, with their value (`src/ui/telemetry.ts`). Tap the button for everything: the engine temperature, the coolant, the pressure in each tyre, the car from above, dented where the real one is, and the engine, radiator, gearbox, battery, steering and suspension. `src/vehicles/condition.ts` turns the damage model into what is shown and holds the colour scale; `src/ui/conditionView.ts` draws it.
 
 ## Put it online
 
@@ -113,7 +113,7 @@ After changing a map, the buildings, the trees, the lamps or the position of the
 
 ## Weather
 
-Dry, rain or snow, chosen in the garage. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
+Dry, rain or snow, chosen under Conditions. Rain fills puddles that splash when a wheel really is in one, snow whitens everything that faces up and turns to slush in the wheel tracks, and both cost grip. Cars get wet, dirty and snowed on as they are driven (`src/vehicles/weathering.ts`). The settings for each kind of weather are in `WEATHER` in `src/config.ts`.
 
 ## Camera effects
 
@@ -165,13 +165,13 @@ How much of this is worked out depends on `bumps` in the quality settings, and i
 
 ## Credits
 
-The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one in the garage, if you publish the game.
+The Vento is adapted from [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © 2024 Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is based on a public domain model by Unity Fan. Changes: logos and tyre textures removed, panels split, mesh reduced, crash structure added. Keep this credit, and the one under Settings, About and credits, if you publish the game.
 
 The Bulwark is adapted from [Chevrolet Corvette (C7)](https://sketchfab.com/3d-models/chevrolet-corvette-c7-2b509d1bce104224b147c81757f6f43a) by [Martin Trafas](https://sketchfab.com/Bexxie), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Norda is adapted from [(FREE) Porsche 911 Carrera 4S](https://sketchfab.com/3d-models/free-porsche-911-carrera-4s-d01b254483794de3819786d93e0e1ebf) by [Karol Miklas](https://sketchfab.com/karolmiklas), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), with the Bulwark's cabin, so `norda.glb` and `traffic.glb` stay under CC BY-SA 4.0. The Pip is adapted from [(FREE) 1995 Fiat Punto GT](https://sketchfab.com/3d-models/free-1995-fiat-punto-gt-48db6facb4b64e99b60f36b8c01185e1) by [Karol Miklas](https://sketchfab.com/karolmiklas), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Massif is adapted from [Volkswagen Tiguan 2020](https://sketchfab.com/3d-models/volkswagen-tiguan-2020-fc46a721e21440a2a641750007942a13) by [ItsDiyor](https://sketchfab.com/ItsDiyor), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). In traffic there are also cars adapted from [(FREE) 1972 Datsun 240k GT](https://sketchfab.com/3d-models/free-1972-datsun-240k-gt-b2303a552b444e5b8637fdf5169b41cb), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and [FREE GMC Motorhome reimagined low poly](https://sketchfab.com/3d-models/free-gmc-motorhome-reimagined-low-poly-6hiH0iyDqXqtdD9wbqSbyLLhKmz), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), both by [Karol Miklas](https://sketchfab.com/karolmiklas). Changes to all: lamps, grilles, vents, side windows, tails and wheels redesigned, badges, lettering and plates removed, panels split, meshes reduced, crash structure added. Details are in `src/vehicles/models/README.md`. The game is not connected with any car maker.
 
 To rebuild the models, run `scripts/cars/convert_concept.py` (Vento) or `scripts/cars/convert_street.py` (the others), both of which need `pip install bpy`, then `scripts/cars/compress.mjs`; `scripts/cars/lighter.mjs` adds the lighter versions of the player's cars, and `scripts/cars/traffic.mjs` makes the cars of other drivers. Each file explains its own use.
 
-The sounds are recordings from [Freesound](https://freesound.org), all CC0 or CC BY, cut, filtered, looped and pitched. `src/audio/sounds/credits.json` lists every recording, author and licence, and the game shows the same list under Settings, Sound credits. Keep that list if you publish the game.
+The sounds are recordings from [Freesound](https://freesound.org), all CC0 or CC BY, cut, filtered, looped and pitched. `src/audio/sounds/credits.json` lists every recording, author and licence, and the game shows the same list under Settings, About and credits. Keep that list if you publish the game.
 
 To rebuild `src/audio/sounds/`, run `node scripts/sounds/fetch.mjs` and then `python3 scripts/sounds/bake.py` (needs ffmpeg, numpy and scipy).
 
@@ -186,4 +186,4 @@ To rebuild `src/audio/sounds/`, run `node scripts/sounds/fetch.mjs` and then `py
 | `src/gameplay` | Modes, heat levels, busted meter |
 | `src/input` | Tilt, touch and keyboard, merged into one input |
 | `src/audio` | Recorded engines, tyres, crashes, horns and sirens, and the code that blends them |
-| `src/ui` | Garage, HUD, settings |
+| `src/ui` | Start screen and its pages, driving screen, settings, credits |

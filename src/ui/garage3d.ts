@@ -9,8 +9,18 @@ import type { CityMap } from '../world/osmLoader';
 import { getCarModel } from '../vehicles/carFormat';
 import { PlayerCar } from '../vehicles/playerCar';
 import { drawCityMap } from './mapDrawing';
+import { clamp } from '../util';
 import { makeNoiseTexture } from '../world/textures';
 
+/** Middle and size of a part of the window, each as a share of it. */
+export interface FreeSpace {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+/** What the turning car needs on the screen, in metres. */
+const ROOM = { long: 5.2, high: 2.3 };
 const FLOOR_SIZE = 19;
 const STILL = new THREE.Vector3();
 
@@ -18,7 +28,7 @@ const STILL = new THREE.Vector3();
 export class GarageScene {
   readonly scene = new THREE.Scene();
   readonly floor: THREE.Mesh;
-  private car: PlayerCar | null = null;
+  private shown: PlayerCar | null = null;
   private turn = 0.6;
   private spin = 0;
   private dragging = false;
@@ -127,6 +137,11 @@ export class GarageScene {
     lens.aim({ near: d - 2.6, far: d + 2.6, blur: 0.007 }, dt, true);
   }
 
+  /** The car that stands here now, or null while the first one is on its way. */
+  get car() {
+    return this.shown;
+  }
+
   private wanted = '';
 
   /** Shows the car as soon as its model is ready; a later choice wins. */
@@ -138,11 +153,11 @@ export class GarageScene {
     }
     const model = await getCarModel(cfg);
     if (this.wanted !== cfg.id + color) return;
-    this.car?.dispose();
-    this.car = new PlayerCar(cfg, model, color);
-    this.car.pose(0.4, 0.38, 0, 0, 0);
-    this.car.setLights(1, false);
-    this.scene.add(this.car.root);
+    this.shown?.dispose();
+    this.shown = new PlayerCar(cfg, model, color);
+    this.shown.pose(0.4, 0.38, 0, 0, 0);
+    this.shown.setLights(1, false);
+    this.scene.add(this.shown.root);
   }
 
   setCity(map: CityMap, accent: string) {
@@ -164,21 +179,32 @@ export class GarageScene {
     this.dragging = false;
   }
 
-  /** `shift` moves the car sideways on screen (fraction of the width) to make room for panels. */
-  update(dt: number, cam: THREE.PerspectiveCamera, shiftX: number, shiftY: number) {
+  private shiftX = 0;
+  private shiftY = 0;
+  private distance = 0;
+
+  /** `free` is the part of the window that no panel covers, as shares of its width and height. The car goes to its middle, as large as fits. */
+  update(dt: number, cam: THREE.PerspectiveCamera, free: FreeSpace) {
     this.mapFade.value = Math.min(1, this.mapFade.value + dt * 0.9);
     this.spin += ((this.dragging ? 0 : 0.16) - this.spin) * Math.min(1, dt * 3);
     this.turn += this.spin * dt;
     if (this.car) this.car.root.rotation.y = this.turn;
     const portrait = cam.aspect < 1;
-    const r = portrait ? 11.4 : 7.4;
-    cam.position.set(0, portrait ? 2.5 : 1.75, r);
-    cam.lookAt(0, 0.62, 0);
     cam.fov = portrait ? 44 : 36;
+    const tall = 2 * Math.tan((cam.fov * Math.PI) / 360);
+    const fit = clamp(Math.max(ROOM.long / (tall * cam.aspect * Math.max(0.2, free.w)), ROOM.high / (tall * Math.max(0.2, free.h))), 6.6, 14);
+    // The first picture starts where it belongs; later the car glides.
+    const k = this.distance ? 1 - Math.exp(-9 * dt) : 1;
+    this.distance += (fit - this.distance) * k;
+    this.shiftX += (free.x - 0.5 - this.shiftX) * k;
+    this.shiftY += (0.5 - free.y - this.shiftY) * k;
+    const r = this.distance;
+    cam.position.set(0, r * 0.225, r);
+    cam.lookAt(0, 0.62, 0);
     cam.updateProjectionMatrix();
     // Shear the projection so the car sits in the free part of the screen.
-    cam.projectionMatrix.elements[8] = -shiftX * 2;
-    cam.projectionMatrix.elements[9] = -shiftY * 2;
+    cam.projectionMatrix.elements[8] = -this.shiftX * 2;
+    cam.projectionMatrix.elements[9] = -this.shiftY * 2;
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   }
 }

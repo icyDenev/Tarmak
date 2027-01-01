@@ -3,6 +3,7 @@ import type { Session } from '../gameplay/session';
 import type { InputManager } from '../input/input';
 import { CAMERA_NAMES } from '../engine/cameraRig';
 import { isTouch } from '../settings';
+import { readCondition } from '../vehicles/condition';
 import { clamp } from '../util';
 import type { HudCue } from '../contracts/hudCue';
 import type { CarDamage, Fault } from '../vehicles/damage';
@@ -12,6 +13,7 @@ import type { CityMap } from '../world/osmLoader';
 import { ConditionView } from './conditionView';
 import { h, icon } from './dom';
 import { drawCityMap, drawing, type MapView } from './mapDrawing';
+import { Telemetry } from './telemetry';
 
 export interface HudHooks {
   input: InputManager;
@@ -27,12 +29,14 @@ const FAULTS: Record<Fault, string> = {
   radiator: 'Radiator leaking', overheating: 'Engine overheating', engine: 'Engine dead', suspension: 'Suspension broken', leak: 'Tyre losing air', tyre: 'Tyre burst',
   wheel: 'Lost a wheel', steering: 'Steering bent', gearbox: 'Gearbox damaged', battery: 'Battery dead', overturned: 'Car overturned',
 };
+/** What to say, or nothing where the screen shows it already. */
 function wording(c: HudCue): string {
   switch (c.kind) {
     case 'fault': return FAULTS[c.part];
     case 'heat': return `Heat ${c.level}`;
     case 'busted': return 'BUSTED';
-    case 'start': return c.wanted ? 'Heat 1: get moving' : isTouch() ? 'Drag the screen to look around' : 'W A S D to drive, drag to look around';
+    // How to drive and look around stands on the loading screen.
+    case 'start': return c.wanted ? 'Police behind you: get moving' : '';
     case 'camera': return `${CAMERA_NAMES[c.index]} camera`;
     case 'time': return TIME_NAMES[c.time];
   }
@@ -45,7 +49,7 @@ const write = (el: HTMLElement, text: string) => {
 
 const SHEET = { land: '#15181b', water: '#17456b', park: '#1d3324', building: '#22262a', casing: '#0c0e10', road: '#a9aaa3', walk: '#5d5a68', minWidth: 3 };
 
-/** In-game overlay: speed, map, street name, heat, busted bar and touch controls. */
+/** In-game overlay: speed, map, street name, heat, busted bar and touch controls. Everything keeps to the edges; the road stays free. */
 export class Hud {
   readonly el: HTMLElement;
   private speed = h('b', {}, '0');
@@ -60,10 +64,15 @@ export class Hud {
   private busted: HTMLElement;
   private bustedFill = h('i');
   private tow: HTMLElement;
+  private reason = h('small');
+  /** The one place for news, at the top. It shows one thing at a time. */
+  private slot: HTMLElement;
   private pads: HTMLElement;
   private left: HTMLElement;
   private wheel: HTMLElement;
   private condition: ConditionView;
+  private telemetry: Telemetry;
+  private wait = 0;
   private sheet: HTMLCanvasElement;
   private meter = h('p.meter', { hidden: true });
   private lastStreet = '';
@@ -71,8 +80,13 @@ export class Hud {
   private noteTimer = 0;
   private wheelTurn = 0;
 
-  constructor(private map2: CityMap, private outlines: Pick<City, 'outlines' | 'outlineVersion'>, city: CityConfig, private o: HudHooks, wanted: boolean, damage: CarDamage, open: boolean) {
-    this.condition = new ConditionView(damage, open, o.onCondition);
+  constructor(private map2: CityMap, private outlines: Pick<City, 'outlines' | 'outlineVersion'>, city: CityConfig, private o: HudHooks, private wanted: boolean, private damage: CarDamage, open: boolean) {
+    this.condition = new ConditionView(damage, open, (on) => {
+      this.telemetry.button.setAttribute('aria-expanded', String(on));
+      o.onCondition(on);
+    });
+    this.telemetry = new Telemetry(() => this.condition.toggle());
+    this.telemetry.button.setAttribute('aria-expanded', String(open));
     if (map2.region) {
       this.sheet = document.createElement('canvas');
       this.spare = document.createElement('canvas');
@@ -98,6 +112,8 @@ export class Hud {
         e.preventDefault();
         b.setPointerCapture(e.pointerId);
         set(true);
+        // A short tick under the thumb, where the phone can do that.
+        navigator.vibrate?.(8);
       });
       for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(ev, () => set(false));
       return b;
@@ -107,15 +123,23 @@ export class Hud {
     this.pads = h('div.touch', { hidden: !isTouch() }, this.left, this.wheel,
       h('div.pedals', {}, hold('hand', 'Handbrake', 'handbrake', 'Drift'), hold('brake', 'Brake and reverse', 'brake', 'Brake'), hold('gas', 'Throttle', 'throttle', 'Gas')));
     const btn = (label: string, i: Parameters<typeof icon>[0], fn: () => void) => h('button.round', { type: 'button', ariaLabel: label, title: label, onclick: fn }, icon(i));
-    this.tow = h('button.tow', { type: 'button', hidden: true, onclick: o.onTow }, 'Repair and continue');
+    this.tow = h('button.tow', { type: 'button', hidden: true, onclick: o.onTow }, this.reason, 'Repair and continue');
+    this.slot = h('div.slot', {}, this.heat, this.note, this.tow, this.busted);
     this.el = h('div.hud', {},
       h('div.corner', {}, this.map, this.street, this.meter),
-      this.heat,
-      h('div.tools', {}, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
-      this.condition.el, this.note, this.tow,
+      h('div.tools', {}, this.telemetry.button, btn('Time of day', 'sun', o.onTime), btn('Camera', 'camera', o.onCamera), btn('Pause', 'pause', o.onPause)),
+      this.telemetry.list, this.condition.el,
       h('button.speed', { type: 'button', ariaLabel: 'Switch speed units', onclick: o.onUnits }, this.speed, h('div', {}, this.unit, this.gear)),
-      this.pads, this.busted);
+      this.pads, this.slot);
+    this.fill();
   }
+
+  /** Decide what the slot at the top shows: what ends the drive comes first. */
+  private fill() {
+    const what = this.bustedNow ? 'busted' : !this.tow.hidden ? 'tow' : this.noteTimer > 0 ? 'note' : this.wanted ? 'heat' : '';
+    if (this.slot.dataset.show !== what) this.slot.dataset.show = what;
+  }
+  private bustedNow = false;
 
   private makeWheel() {
     const w = h('div.wheel', { role: 'slider', ariaLabel: 'Steering wheel', 'aria-valuemin': -100, 'aria-valuemax': 100 }, h('i'), h('b'));
@@ -163,19 +187,35 @@ export class Hud {
   }
   /** Tell the player something. A new cue takes the place of the one before it. */
   cue(c: HudCue) {
-    this.note.textContent = wording(c);
-    this.note.className = `note on${c.severity === 'critical' ? ' alert' : ''}`;
+    const text = wording(c);
+    if (c.severity !== 'info') this.glow(c.severity === 'critical');
+    if (c.kind === 'fault') this.reason.textContent = text;
+    if (!text) return;
+    this.note.textContent = text;
+    this.note.className = `note on ${c.severity}`;
     this.noteTimer = c.seconds ?? 1.8;
+    this.fill();
+  }
+
+  /** The corners of the screen light up once: seen without looking away from the road. */
+  private glow(strong: boolean) {
+    const { classList } = this.el;
+    classList.remove('hit', 'hard');
+    // Reading the size makes the browser notice that the class was gone, so the animation starts again.
+    void this.el.offsetWidth;
+    classList.add('hit');
+    classList.toggle('hard', strong);
   }
 
   /** Open or close the list of the car's parts. */
   toggleCondition() {
-    this.condition.el.click();
+    this.condition.toggle();
   }
 
   /** Shown once the car can no longer drive. */
   offerTow(on: boolean) {
     this.tow.hidden = !on;
+    this.fill();
   }
 
   update(dt: number, s: Session, units: 'kmh' | 'mph') {
@@ -214,12 +254,21 @@ export class Hud {
     }
     const p = s.busted.progress;
     this.busted.classList.toggle('on', p > 0);
+    this.bustedNow = p > 0 && !this.el.classList.contains('over');
     this.busted.classList.toggle('urgent', p > 0.65);
     this.bustedFill.style.transform = `scaleX(${p})`;
     this.busted.setAttribute('aria-valuenow', String(Math.round(p * 100)));
     // The pulse quickens as the bar fills.
     this.busted.style.setProperty('--beat', `${(0.62 - clamp((p - 0.65) / 0.35, 0, 1) * 0.4).toFixed(2)}s`);
-    this.condition.update(dt, units);
+    this.fill();
+    // Ten times a second is plenty for what changes slowly.
+    this.wait += dt;
+    if (this.wait >= 0.1) {
+      const c = readCondition(this.damage), imperial = units === 'mph';
+      this.telemetry.update(c, imperial);
+      this.condition.update(this.wait, c, imperial);
+      this.wait = 0;
+    }
     this.drawMap(s);
   }
 
