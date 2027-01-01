@@ -3,13 +3,12 @@ import { cityMaterial } from '../engine/cityMaterial';
 import { cascadeOf, CASTS, limitCasters, sendFirst, type View } from '../engine/cull';
 import { CASCADES, movedDepth } from '../engine/sunShadow';
 import { groundAt, groundPose } from '../world/terrain';
-import { GROUND_LIFT, GROUND_OFFSET } from '../world/ground';
 import { type CarBody, carById } from '../config';
 import type { StreetModels } from './carFormat';
 import { fleetGeometry, SURF } from './carBuilder';
-import { type Bruises, unhurt } from './bruises';
+import type { StreetCar } from '../contracts/streetCar';
+import type { ContactPatches } from '../engine/contactPatches';
 
-const NONE = unhurt();
 export type ModelId = 'hatch' | 'classic' | 'coupe' | 'muscle' | 'suv' | 'camper' | 'taxi' | 'police' | 'policeSuv';
 const [norda, bulwark, pip, massif] = ['norda', 'bulwark', 'pip', 'massif'].map((id) => carById(id).body);
 export const MODEL_BODY: Record<ModelId, CarBody> = {
@@ -50,7 +49,6 @@ export class Fleet {
   /** How many cars of each kind, at the front of the list, each shadow cascade draws. */
   private casters = {} as Record<ModelId, number[]>;
   private view: View | null = null;
-  private shadow: THREE.InstancedMesh;
   private material: THREE.MeshStandardMaterial;
   private depth = movedDepth({ key: 'fleet', pars: `attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; ${FOLD_PARS}`, main: `bool isWheel = aSurf.x > 99.0; ${FOLD}` });
   private m = new THREE.Matrix4();
@@ -60,7 +58,7 @@ export class Fleet {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
 
-  constructor(models: StreetModels) {
+  constructor(models: StreetModels, private patches: ContactPatches) {
     this.material = cityMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1 }), {
       key: 'fleet',
       vertexPars: 'attribute vec3 aSurf; attribute vec4 iCar; attribute vec4 iHurt; attribute vec2 aEnds; varying float vDent; flat varying vec2 vLampOut; flat varying float vSurf; varying vec4 vCar; varying vec3 vBody;',
@@ -138,16 +136,7 @@ export class Fleet {
       this.meshes[id] = mesh;
       this.group.add(mesh);
     }
-    // Soft contact shadow under every car, for the times when no sun casts one.
-    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    this.shadow = new THREE.InstancedMesh(geo, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: GROUND_OFFSET * 1.3, polygonOffsetUnits: -8,
-      vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; vec4 v = viewMatrix * instanceMatrix * vec4(position, 1.0); v.xyz *= ${GROUND_LIFT}; gl_Position = projectionMatrix * v; }`,
-      fragmentShader: 'varying vec2 vUv; void main() { vec2 a = smoothstep(vec2(1.0), vec2(0.45), abs(vUv)); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.82 * a.x * a.y); }',
-    }), 170);
-    this.shadow.frustumCulled = false;
-    this.shadow.renderOrder = -5;
-    this.group.add(this.shadow);
+    this.group.add(patches.mesh);
     this.begin(null);
   }
 
@@ -158,19 +147,11 @@ export class Fleet {
       this.meshes[id].count = 0;
       this.casters[id] = new Array(CASCADES).fill(0);
     }
-    this.shadow.count = 0;
+    this.patches.begin();
   }
 
-  /** `h` is the height it was last seen at, which tells a bridge from what lies below. */
-  addShadow(x: number, z: number, yaw: number, length: number, width: number, h: number) {
-    const i = this.shadow.count;
-    if (i >= this.shadow.instanceMatrix.count) return;
-    this.shadow.count++;
-    this.m.compose(this.p.set(x, groundPose(x, z, yaw, length * 0.3, width * 0.5, this.q, h) + 0.025, z), this.q, this.s.set(width * 1.35, 1, length * 1.16));
-    this.shadow.setMatrixAt(i, this.m);
-  }
-
-  add(id: ModelId, x: number, z: number, yaw: number, color: THREE.Color, brake: number, lights: 0 | 1 | 2, spin: number, phase: number, pitch = 0, roll = 0, hurt: Bruises = NONE, size = 1, h = -1e4) {
+  add(car: StreetCar) {
+    const { model: id, x, z, h, yaw, size } = car;
     const mesh = this.meshes[id];
     let i = mesh.count;
     if (i >= CAPACITY[id]) return;
@@ -188,12 +169,12 @@ export class Fleet {
       }
     }
     const y = groundPose(x, z, yaw, b.wheelbase / 2, b.width / 2, this.q, h);
-    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(pitch, 0, roll, 'YXZ'))), this.s.setScalar(size));
+    this.m.compose(this.p.set(x, y, z), this.q.multiply(this.tip.setFromEuler(this.e.set(car.pitch, 0, car.roll, 'YXZ'))), this.s.setScalar(size));
     mesh.setMatrixAt(i, this.m);
-    mesh.setColorAt(i, color);
-    this.info[id].setXYZW(i, brake, lights, spin, phase);
-    this.hurt[id].setXYZW(i, ...hurt);
-    this.addShadow(x, z, yaw, b.length * size, b.width * size, h);
+    mesh.setColorAt(i, car.paint);
+    this.info[id].setXYZW(i, car.brake, car.lamps, car.spin, car.phase);
+    this.hurt[id].setXYZW(i, ...car.dents);
+    this.patches.add(x, z, yaw, b.length * size, b.width * size, h);
   }
 
   end() {
@@ -203,7 +184,7 @@ export class Fleet {
       if (!m.count) continue;
       for (const a of [m.instanceMatrix, m.instanceColor!, this.info[id], this.hurt[id]]) sendFirst(a, m.count);
     }
-    sendFirst(this.shadow.instanceMatrix, this.shadow.count);
+    this.patches.end();
   }
 
   dispose() {
@@ -211,9 +192,7 @@ export class Fleet {
       this.meshes[id].geometry.dispose();
       this.meshes[id].dispose();
     }
-    this.shadow.geometry.dispose();
-    (this.shadow.material as THREE.Material).dispose();
-    this.shadow.dispose();
+    this.patches.dispose();
     this.material.dispose();
     this.depth.dispose();
     this.group.removeFromParent();

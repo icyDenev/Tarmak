@@ -31,6 +31,8 @@ export const STEPS = 6;
 export const CHURN = 64;
 /** Growth below this share can be chance: the same code differs by up to 3 %, mostly because traffic is somewhere else. */
 export const NOISE = 0.05;
+/** The same for the triangles of other cars: how many are close by is down to the traffic, and the same code has differed by 16 %. */
+export const TRAFFIC_NOISE = 0.2;
 
 /**
  * One line of the report. `max` is null for a number without a limit. `noise` is the share by which an over-budget number

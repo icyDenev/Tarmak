@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { oneShape } from '../src/contracts/lodSet';
 import { InstanceField, type Placement } from '../src/engine/instancing';
 import { Vehicle } from '../src/vehicles/physics';
 import { Breakables, POST_RULES } from '../src/world/breakables';
@@ -30,7 +31,7 @@ function crash(kind: PostKind, speed: number, seconds = 8, trunk = 0.2) {
   const item: Placement = { x: 0.2, y: 0, z: 10, yaw: 0, sx: 1, sy: 1, state: kind === 'tree' ? 1 : undefined, post: world.addPost(0.2, 10, rule.radius, rule) };
   const geo = treeModel();
   geo.setAttribute('iState', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
-  const field = new InstanceField(geo, new THREE.MeshBasicMaterial(), [item], 100, 4);
+  const field = new InstanceField(oneShape(geo, 4), new THREE.MeshBasicMaterial(), [item], 100);
   field.update(0, 0);
   const loose = new LooseThings(world);
   const things = new Breakables(world, loose, true);

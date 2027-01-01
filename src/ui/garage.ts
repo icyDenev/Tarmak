@@ -1,4 +1,5 @@
 import { CARS, CITIES, OWN_CARS, carById, cityById, type CityId, type ModeId, type TimeId, type WeatherId } from '../config';
+import type { MenuTab } from '../contracts/menuTab';
 import { hasCity, loadCity } from '../world/osmLoader';
 import { h, icon } from './dom';
 import { drawCityMap } from './mapDrawing';
@@ -10,6 +11,8 @@ export interface GarageHooks extends SettingsHooks, Pick<WorkshopHooks, 'onPrevi
   onCar: () => void;
   onCity: () => void;
   onDrive: () => void;
+  /** Pages that others add. They stand before the settings. */
+  pages?: MenuTab[];
 }
 
 const TIME_OPTIONS: [TimeId, string, string][] = [
@@ -26,23 +29,24 @@ const MODE_OPTIONS: [ModeId, string, string][] = [
   ['drive', 'Normal Drive', 'Free roam with traffic. No police, no timer.'],
   ['wanted', 'Wanted', 'Outrun the police from heat 1 to 5. Pinned within 5 ft at ≤ 10 km/h / 5 mph for 5 seconds and you are busted.'],
 ];
-type Tab = 'car' | 'city' | 'time' | 'weather' | 'mode' | 'controls';
 
 /** Launch screen overlay. The car itself is drawn by GarageScene behind it. */
 export class GarageUI {
   readonly el: HTMLElement;
   private info: HTMLElement;
   private body: HTMLElement;
-  private tabs = new Map<Tab, HTMLButtonElement>();
-  private values = new Map<Tab, HTMLElement>();
-  private tab: Tab = 'car';
+  private tabs = new Map<string, HTMLButtonElement>();
+  private values = new Map<string, HTMLElement>();
+  private tab = 'car';
   private thumbs = new Map<CityId, HTMLCanvasElement>();
-  private panel: ReturnType<typeof settingsPanel>;
+  /** Pages that look after themselves; the others are lists of cards. */
+  private pages: MenuTab[];
   private offline: HTMLElement;
   private bench: ReturnType<typeof workshop>;
 
   constructor(private o: GarageHooks) {
-    this.panel = settingsPanel({ ...o, changed: (k) => { o.changed(k); this.refreshValues(); } });
+    const panel = settingsPanel({ ...o, changed: (k) => { o.changed(k); this.refreshValues(); } });
+    this.pages = [...(o.pages ?? []), { id: 'controls', label: 'Settings', value: () => ({ tilt: 'Tilt', buttons: 'Buttons', wheel: 'Wheel' })[o.settings.steering], ...panel }];
     this.offline = h('p.offline', { hidden: true }, icon('check'), 'Ready for Offline Play');
     this.bench = workshop({
       onPreview: o.onPreview,
@@ -59,7 +63,7 @@ export class GarageUI {
     });
     this.info = h('section.carinfo');
     this.body = h('div.options');
-    const tab = (id: Tab, label: string) => {
+    const tab = (id: string, label: string) => {
       const value = h('span');
       const b = h('button', { type: 'button', role: 'tab', onclick: () => this.show(id) }, h('small', {}, label), value);
       this.tabs.set(id, b);
@@ -71,7 +75,7 @@ export class GarageUI {
       this.info,
       this.bench.el,
       h('div.sheet', {},
-        h('nav.tabs', { role: 'tablist' }, tab('car', 'Car'), tab('city', 'City'), tab('time', 'Time'), tab('weather', 'Weather'), tab('mode', 'Mode'), tab('controls', 'Settings')),
+        h('nav.tabs', { role: 'tablist' }, tab('car', 'Car'), tab('city', 'City'), tab('time', 'Time'), tab('weather', 'Weather'), tab('mode', 'Mode'), ...this.pages.map((p) => tab(p.id, p.label))),
         this.body,
         h('button.drive', { type: 'button', onclick: o.onDrive }, h('span', {}, 'Drive')),
       ),
@@ -120,18 +124,19 @@ export class GarageUI {
     this.values.get('time')!.textContent = TIME_OPTIONS.find((t) => t[0] === s.time)![1];
     this.values.get('weather')!.textContent = WEATHER_OPTIONS.find((t) => t[0] === s.weather)![1];
     this.values.get('mode')!.textContent = MODE_OPTIONS.find((t) => t[0] === s.mode)![1];
-    this.values.get('controls')!.textContent = { tilt: 'Tilt', buttons: 'Buttons', wheel: 'Wheel' }[s.steering];
+    for (const p of this.pages) this.values.get(p.id)!.textContent = p.value();
   }
   /** Re-read settings that changed elsewhere, such as a fallback from tilt to buttons. */
   refresh() {
     this.refreshValues();
-    this.panel.refresh();
+    for (const p of this.pages) p.refresh?.();
   }
   tick() {
-    this.panel.tick();
+    for (const p of this.pages) p.tick?.();
   }
 
-  private show(tab: Tab) {
+  /** Turn to a page. */
+  show(tab: string) {
     this.tab = tab;
     for (const [id, b] of this.tabs) b.setAttribute('aria-selected', String(id === tab));
     const s = this.o.settings;
@@ -156,9 +161,11 @@ export class GarageUI {
       case 'mode':
         this.body.replaceChildren(...MODE_OPTIONS.map(([id, name, note]) => card(s.mode === id, () => { s.mode = id; this.o.changed('mode'); }, h('strong', {}, name), h('small', {}, note))));
         break;
-      case 'controls':
-        this.panel.refresh();
-        this.body.replaceChildren(this.panel.el);
+      default: {
+        const page = this.pages.find((p) => p.id === tab)!;
+        page.refresh?.();
+        this.body.replaceChildren(page.el);
+      }
     }
     this.body.scrollLeft = scroll;
     this.refreshValues();

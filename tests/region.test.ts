@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { cityById } from '../src/config';
+import { oneShape } from '../src/contracts/lodSet';
 import { InstanceField } from '../src/engine/instancing';
 import { CollisionWorld } from '../src/world/collision';
 import { Decks } from '../src/world/decks';
@@ -108,7 +109,7 @@ describe('tiles that come and go', () => {
     expect(unpackItems(packed, 0, 9, (i) => i + 100)).toEqual([{ ...items[0], post: 104 }, items[1]]);
   });
   it('reuse the places of props that are gone', () => {
-    const f = new InstanceField(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), [], 50, 10, false, { coloured: false });
+    const f = new InstanceField(oneShape(new THREE.BoxGeometry(), 10), new THREE.MeshBasicMaterial(), [], 50, false, { coloured: false });
     const at = (x: number) => ({ x, y: 0, z: 0, yaw: 0, sx: 1, sy: 1 });
     const a = f.add([at(0), at(10)]);
     f.update(0, 0);
