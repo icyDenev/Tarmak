@@ -7,7 +7,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(spec: K | `${K}.${strin
   if (cls.length) el.className = cls.join(' ');
   for (const [k, v] of Object.entries(props)) {
     if (k === 'style') Object.assign(el.style, v);
-    else if (k.startsWith('aria') || k === 'role' || k.startsWith('data-') || k === 'for') el.setAttribute(k, String(v));
+    // ariaLabel is written as aria-label, the only spelling that browsers read.
+    else if (k.startsWith('aria')) el.setAttribute(k.includes('-') ? k : `aria-${k.slice(4).toLowerCase()}`, String(v));
+    else if (k === 'role' || k.startsWith('data-') || k === 'for') el.setAttribute(k, String(v));
     else (el as unknown as Record<string, unknown>)[k] = v;
   }
   for (const c of children) if (c) el.append(c);
@@ -23,6 +25,9 @@ const PATHS = {
   right: 'M8.5 4 17 12l-8.5 8-2-2.2 6.2-5.8-6.2-5.8z',
   close: 'M5.6 4 12 10.4 18.4 4 20 5.6 13.6 12l6.4 6.4-1.6 1.6L12 13.6 5.6 20 4 18.4 10.4 12 4 5.6z',
   plus: 'M10.7 4h2.6v6.7H20v2.6h-6.7V20h-2.6v-6.7H4v-2.6h6.7z',
+  car: 'M6.3 5h11.4a1.6 1.6 0 0 1 1.5 1.1L20.6 10A2.4 2.4 0 0 1 22 12.2V18a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1v-1.2H5.6V18a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5.8A2.4 2.4 0 0 1 3.4 10l1.4-3.9A1.6 1.6 0 0 1 6.3 5Zm.6 2L5.8 10h12.4l-1.1-3ZM5.5 12a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Zm13 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6Z',
+  map: 'M12 2a7.4 7.4 0 0 1 7.4 7.4c0 5-7.4 12.6-7.4 12.6S4.600 14.400 4.600 9.400A7.400 7.400 0 0 1 12 2Zm0 4.700a2.700 2.700 0 1 0 0 5.400 2.700 2.700 0 0 0 0-5.400Z',
+  parts: 'M14.800 2.600a6 6 0 0 1 2.100.3l-3.300 3.300.4 3.400 3.400.4 3.300-3.300a6 6 0 0 1-7.700 7.700L6.600 20.800a2.400 2.400 0 0 1-3.400-3.400L9.600 11a6 6 0 0 1 5.200-8.400Z',
   check: 'm9.4 18.4-6-6 2-2 4 4 9-9 2 2z',
 };
 export function icon(name: keyof typeof PATHS): SVGSVGElement {
