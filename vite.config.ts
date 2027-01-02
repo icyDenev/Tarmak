@@ -7,7 +7,8 @@ export default defineConfig({
   assetsInclude: ['**/*.geojson', '**/*.region', '**/*.glb', '**/*.light.bin'],
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new version waits until the game is back in the menu: see src/updates.ts.
+      registerType: 'prompt',
       injectRegister: null,
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -38,7 +39,6 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
-        skipWaiting: true,
       },
     }),
   ],
