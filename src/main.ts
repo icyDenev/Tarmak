@@ -3,7 +3,6 @@ import './ui/tokens.css';
 import './ui/menu.css';
 import './ui/mods.css';
 import './ui/hud.css';
-import { registerSW } from 'virtual:pwa-register';
 import { GameAudio } from './audio/audio';
 import { graphics } from './engine/extras';
 import { CARS, CITIES, carById, cityById, type TimeId } from './config';
@@ -23,6 +22,7 @@ import { Menu } from './ui/menu';
 import { loadingScreen, pauseScreen, summaryScreen } from './ui/screens';
 import { settingsPanel } from './ui/settingsPanel';
 import { loadOwnCars } from './own/ownCars';
+import { Updates } from './updates';
 import { hasCity, loadCity } from './world/osmLoader';
 import * as THREE from 'three';
 
@@ -107,6 +107,7 @@ const hooks = { settings, input, enableTilt, changed: applySetting };
 
 // ---- garage -------------------------------------------------------------------------------------
 
+const updates = new Updates();
 const menu = new Menu({ ...hooks, pipeline, canvas, onDrive: () => void drive() });
 
 function enterGarage() {
@@ -284,6 +285,8 @@ const auto = !new URLSearchParams(location.search).has('fixed');
 function frame(real: number) {
   if (state === 'garage') {
     menu.frame(real);
+    // Not while the player is choosing something on a page.
+    if (!menu.ui.busy) updates.take();
     return;
   }
   if (!game || !hud || state === 'loading') return;
@@ -371,7 +374,6 @@ enterGarage();
 void menu.showCity().then(() => menu.ui.loadThumbs());
 requestAnimationFrame(loop);
 
-registerSW({ immediate: true });
 // "Active" means every map, font and script is in the cache, because precaching is part of installing.
 navigator.serviceWorker?.ready.then(() => menu.ui.setOffline()).catch(() => {});
 

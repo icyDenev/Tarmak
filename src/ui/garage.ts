@@ -159,6 +159,10 @@ export class GarageUI {
     this.body.scrollTop = 0;
     this.update();
   }
+  /** Whether the player is choosing something. */
+  get busy() {
+    return !!this.open || this.el.classList.contains('fitting');
+  }
   /** Put the open page away, so that only the car and Drive are left. */
   close() {
     this.open = null;
