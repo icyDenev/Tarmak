@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../util';
+import { clamp, span } from '../util';
 import { type Body, type CollisionWorld, crushForce, type Hole } from '../world/collision';
 import { floorAt } from '../world/floor';
 import { groundPose } from '../world/terrain';
@@ -108,9 +108,9 @@ export class SoftCrash {
     const dv = Math.abs(car.vx - wrote.vx) + Math.abs(car.vz - wrote.vz);
     close.length = 0;
     let fastest = 0;
-    for (const o of others) if (o !== car && Math.hypot(o.x - car.x, o.z - car.z) < 9 && close.length < MAX_OTHERS) {
+    for (const o of others) if (o !== car && span(o.x - car.x, o.z - car.z) < 9 && close.length < MAX_OTHERS) {
       close.push(o);
-      fastest = Math.max(fastest, Math.hypot(o.vx, o.vz));
+      fastest = Math.max(fastest, span(o.vx, o.vz));
     }
     if (this.asleep) {
       car.pedals(input, dt);
@@ -236,7 +236,7 @@ export class SoftCrash {
     this.touches.length = this.poles = 0;
     const speed = body.speed.length();
     const margin = 0.06 + speed * dt * 1.5;
-    const reach = Math.hypot(car.hl, car.hw) + 0.5 + speed * dt;
+    const reach = span(car.hl, car.hw) + 0.5 + speed * dt;
     scene.near(origin.x, origin.z, reach, this.walls, this.posts);
     for (const n of skin) body.ground[n] = floorAt(base.x + px[n], base.z + pz[n]) - base.y;
     const floor = floorAt(origin.x, origin.z);
@@ -248,7 +248,7 @@ export class SoftCrash {
         continue;
       }
       const [x0, z0, x1, z1] = this.seg;
-      const ex = x1 - x0, ez = z1 - z0, len = Math.hypot(ex, ez);
+      const ex = x1 - x0, ez = z1 - z0, len = span(ex, ez);
       if (len < 1e-3) continue;
       let nx = -ez / len, nz = ex / len;
       if ((origin.x - x0) * nx + (origin.z - z0) * nz < 0) [nx, nz] = [-nx, -nz];
@@ -291,7 +291,7 @@ export class SoftCrash {
         this.face(n, nx, 0, nz, off, 0, hold * across, i, null);
       }
       if (tag <= 0) for (const [x, z] of [[x0, z0], [x1, z1]])
-        if (Math.hypot(x - origin.x, z - origin.z) < reach) this.pole(x, z, 0.03, 0, 0, Infinity, Infinity, -1, i, -1);
+        if (span(x - origin.x, z - origin.z) < reach) this.pole(x, z, 0.03, 0, 0, Infinity, Infinity, -1, i, -1);
     }
     // Rubble, a counter or the next room stop whatever has gone through a wall.
     for (const h of scene.holes) {
@@ -307,7 +307,7 @@ export class SoftCrash {
     }
     for (const id of this.posts) {
       const q = scene.post(id);
-      const far = Math.hypot(origin.x - q.x, origin.z - q.z);
+      const far = span(origin.x - q.x, origin.z - q.z);
       if (far > reach + q.r) continue;
       if (far > 0.01) this.arrest((origin.x - q.x) / far, (origin.z - q.z) / far, far - q.r, dt);
       this.pole(q.x, q.z, q.r, 0, 0, q.rule?.height ? floorAt(q.x, q.z) + q.rule.height : Infinity, q.rule?.strength ?? Infinity, id, -1, -1);
@@ -330,7 +330,7 @@ export class SoftCrash {
   private gatherCar(o: Other, index: number, margin: number) {
     const { body } = this;
     const { px, py, pz, vx: ux, vy: uy, vz: uz, base, skin } = body;
-    if (Math.hypot(o.x - body.origin.x, o.z - body.origin.z) > Math.hypot(o.hl, o.hw) + 3.4) return;
+    if (span(o.x - body.origin.x, o.z - body.origin.z) > span(o.hl, o.hw) + 3.4) return;
     const s = Math.sin(o.yaw), c = Math.cos(o.yaw);
     const b = o.bruises, y0 = floorAt(o.x, o.z), roof = o.top ?? 1.42;
     const reach = [o.hl - b[0] * 0.55, o.hl - b[1] * 0.55, o.hw - b[2] * 0.3, o.hw - b[3] * 0.3];
@@ -453,7 +453,7 @@ export class SoftCrash {
     car.z = origin.z;
     this.scene.keepIn(car);
     // Standing on its nose the car has no heading of its own.
-    if (Math.hypot(ahead.x, ahead.z) > 0.3) {
+    if (span(ahead.x, ahead.z) > 0.3) {
       const yaw = Math.atan2(ahead.x, ahead.z);
       car.yaw += Math.atan2(Math.sin(yaw - car.yaw), Math.cos(yaw - car.yaw));
     }
@@ -486,7 +486,7 @@ export class SoftCrash {
       if (this.load[i] > 150) down++;
     }
     const standing = down >= Math.min(hurt ? 2 : 3, 4 - hurt);
-    const tilt = Math.hypot(spin.x, spin.z);
+    const tilt = span(spin.x, spin.z);
     // Metal that is squeezed against something keeps trembling, but a car that goes nowhere is not being crushed.
     const folding = body.folding >= 0.35 && (speed.length() > 0.5 || spin.length() > 0.5);
     this.calm = standing && up.y > 0.94 && tilt < 0.7 && Math.abs(speed.y) < 0.6 && !folding ? this.calm + dt : 0;

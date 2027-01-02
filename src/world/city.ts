@@ -3,6 +3,7 @@ import type { CityConfig, CityId, QualityConfig } from '../config';
 import { oneShape } from '../contracts/lodSet';
 import { setPasses } from '../contracts/passes';
 import { cityUniforms } from '../engine/cityMaterial';
+import type { Rest } from '../engine/contactPatches';
 import type { View } from '../engine/cull';
 import { FrameWork, type Job } from '../engine/frameWork';
 import { dropShapes, sendShapes } from '../engine/upload';
@@ -17,6 +18,7 @@ import { wallMesh } from './buildings';
 import { type CanopyArrays, canopyMaterial, canopyMesh, canopyUniforms } from './canopy';
 import { type Adopted, CollisionWorld, type PostKind } from './collision';
 import { type GroundArrays, buildWater, groundMaterial, groundMeshes, seaUniforms } from './ground';
+import { pickRuns } from '../engine/runs';
 import { buildPatch, itemCount, type PackedGeometry, type Patch, signalGroup, unpackItems } from './patch';
 import { HOTEL_NAME } from './places';
 import { nearReach, PROP_KINDS, propSpec } from './props/registry';
@@ -43,6 +45,8 @@ export interface ParkedCar {
   color?: THREE.Color;
   /** Hit and now part of the traffic. */
   gone?: boolean;
+  /** How it stands. */
+  rest?: Rest;
 }
 
 interface SharedTextures {
@@ -132,6 +136,20 @@ interface Tile {
   lit: Set<Tile>;
 }
 
+/** Mirrors show buildings up to this share of the view distance. */
+const MIRRORED = 0.3;
+/** Draw a mesh only while the camera is nearer than `reach` to a point, or only while it is not. */
+function showFrom(m: THREE.Mesh, [x, z]: [number, number], reach: number, close: boolean) {
+  const g = m.geometry, all = g.getAttribute('position').count;
+  const pick = (camera: THREE.Camera) => {
+    const e = camera.matrixWorld.elements, dx = x - e[12], dz = z - e[14];
+    // Nothing to draw is a negative count: three then leaves the draw call out.
+    g.drawRange.count = dx * dx + dz * dz < reach * reach === close ? all : -1;
+  };
+  m.onBeforeRender = (_r, _s, camera) => pick(camera);
+  m.onBeforeShadow = (_r, _o, camera) => pick(camera);
+}
+
 /** A tile that was built in full is let go this much further out than `nearReach`. */
 const LET_GO = 100;
 /** Side of the ground that the light map of a whole city covers, in tiles. It repeats from there. */
@@ -147,6 +165,8 @@ export class City implements Footings {
   readonly facade: FacadeSet;
   readonly ground = new THREE.Group();
   readonly parked: ParkedCar[] = [];
+  /** Goes up whenever `parked` gets new cars. */
+  parkedVersion = 0;
   /** Picks a model and colour for each car that is parked somewhere. */
   dressParked: ((car: ParkedCar) => void) | null = null;
   readonly coneMesh: THREE.InstancedMesh;
@@ -194,7 +214,7 @@ export class City implements Footings {
     this.facade = tex.facade;
     useTerrain(map.terrain);
     this.groundMat = groundMaterial(config.american, tex.ground, reflection, !!region, config.dress?.walk);
-    this.wallMat = buildingMaterial(tex.facade, q.interiors);
+    this.wallMat = buildingMaterial(tex.facade, q.interiors, q.viewDistance * MIRRORED);
     this.disposables.push(this.groundMat, this.wallMat, this.propMat, this.fixtureMat, this.leafMat, this.leafMat.map!);
     // Cones of light under the lamps.
     this.coneMesh = makeConeMesh(110, 0.05);
@@ -218,7 +238,7 @@ export class City implements Footings {
       let atlas: SignAtlas | null = null;
       const names = () => (atlas ??= new SignAtlas(map.details.shops.map((s) => s.name)));
       this.startLampMap(map.half);
-      const patch = buildPatch(map, config, { aspect: (n) => names().aspect(n), spare: null });
+      const patch = buildPatch(map, config, { aspect: (n) => names().aspect(n), spare: null, lite: q.propScale <= 0.5 });
       this.atlas = names();
       const placed = this.place(patch);
       this.addSignField(patch.signs);
@@ -290,9 +310,20 @@ export class City implements Footings {
     }
     if (patch.canopy) this.mesh(placed, canopyMesh(patch.canopy as CanopyArrays, this.canopyMat!)).layers.set(NO_REFLECT);
     for (const g of patch.fixed) {
-      const m = this.mesh(placed, new THREE.Mesh(unpackGeometry(g), this.propMat));
+      const m = this.mesh(placed, new THREE.Mesh(unpackGeometry(g.shape), this.propMat));
       m.castShadow = m.receiveShadow = true;
       m.matrixAutoUpdate = false;
+      const { runs, tiny, swap } = g, reach = nearReach(this.q) * 0.75;
+      if (runs) {
+        m.onBeforeRender = (_r, _s, camera) => pickRuns(m.geometry, runs, camera, tiny ? reach : Infinity);
+        m.onBeforeShadow = (_r, _o, _c, light) => pickRuns(m.geometry, runs, light);
+      } else if (swap) showFrom(m, swap.at, reach, swap.close);
+      else if (!this.map.region) {
+        // Squares of a district further off than this hide behind nearer ones in a wet road.
+        const ball = m.geometry.boundingSphere ?? (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere!), all = m.geometry.getAttribute('position').count, most = ball.radius + this.q.viewDistance * MIRRORED;
+        m.onBeforeRender = (_r, _s, camera) => void (m.geometry.drawRange.count = camera.layers.isEnabled(NO_REFLECT) || ball.center.distanceTo(camera.position) < most ? all : -1);
+        m.onBeforeShadow = () => void (m.geometry.drawRange.count = all);
+      }
     }
     return placed;
   }
@@ -305,6 +336,7 @@ export class City implements Footings {
     const slots = patch.parked.map((p) => {
       const slot = this.freeSlots.pop() ?? this.parked.length;
       this.parked[slot] = { ...p };
+      this.parkedVersion++;
       this.dressParked?.(this.parked[slot]);
       parked.push(slot);
       return slot;
@@ -496,6 +528,9 @@ export class City implements Footings {
       this.askedAt.set(x, z);
       this.request(x, z);
     }
+  }
+  /** Get on with the squares that have been asked for. Call this at the end of a frame. */
+  build() {
     this.work.run();
   }
 

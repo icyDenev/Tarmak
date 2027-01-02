@@ -26,3 +26,7 @@ export function makeRng(seed: number): Rng {
   };
 }
 export const pick = <T>(rng: Rng, list: readonly T[]): T => list[Math.floor(rng() * list.length)];
+
+/** Length of a flat vector. `Math.hypot` leaves a little garbage behind at every call, which adds up in what runs in every frame. */
+export const span = (x: number, z: number) => Math.sqrt(x * x + z * z);
+export const span3 = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * z);

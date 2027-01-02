@@ -84,5 +84,5 @@ export function propSpec(kind: string, { config, propScale: k, treeReach, wooded
   const fixture = kind as FixtureKind | PavementKind;
   const [radius, cap] = FIXTURE_REACH[fixture];
   const street = ON_PAVEMENT.has(fixture);
-  return { shapes: oneShape(fixtureGeometry[fixture](), Math.round(cap * k)), material: street ? materials.prop : materials.fixture, radius: radius * k, passes: shadowIf(fixture === 'balconySolid' || fixture === 'balconyClosed' || fixture === 'awning'), post: street ? 'bin' : undefined };
+  return { shapes: oneShape(fixtureGeometry[fixture](), Math.round(cap * k)), material: street ? materials.prop : materials.fixture, radius: radius * k, passes: shadowIf(fixture === 'balconySolid' || fixture === 'balconyClosed' || fixture === 'awning'), post: street ? 'bin' : undefined, coloured: fixture.startsWith('balcony') };
 }

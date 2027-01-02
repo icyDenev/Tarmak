@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { StreetCar } from '../contracts/streetCar';
 import { cityUniforms, POLICE_LIGHTS } from '../engine/cityMaterial';
-import { ContactPatches } from '../engine/contactPatches';
+import { ContactPatches, Rest } from '../engine/contactPatches';
 import { makeConeMesh, setCone } from '../engine/volumetrics';
-import { clamp01 } from '../util';
+import { clamp01, span } from '../util';
 import { unhurt } from '../vehicles/bruises';
 import { Fleet, type FleetDetail, MODEL_BODY } from '../vehicles/fleet';
 import type { StreetModels } from '../vehicles/streetFormat';
 import { streetPano } from '../vehicles/streetMaterial';
+import type { City, ParkedCar } from '../world/city';
 import { makePropMaterial, part } from '../world/propModels';
 import { groundAt } from '../world/terrain';
 import type { Stage } from './stage';
@@ -20,6 +21,8 @@ const WHITE = new THREE.Color(1, 1, 1);
 const POLICE_PAINT = new THREE.Color(0.3, 0.3, 0.32);
 const SPOT = new THREE.Color(0.85, 0.93, 1);
 const NO_DENTS = unhurt();
+/** Metres that the camera moves before parked cars are looked through again. */
+const MARGIN = 20;
 /** Over how many metres parked cars come into view, pixel by pixel. */
 const PARKED_FADE = 20;
 /** What each quality spends on other cars, by the number of shadow cascades that goes with it, and how far away parked ones are drawn. */
@@ -70,7 +73,7 @@ export class FleetView {
 
   private updatePoliceLights(time: number) {
     const { x, z } = this.stage.session.player;
-    const near = this.stage.session.police.units.map((u) => ({ u, d: Math.hypot(u.car.x - x, u.car.z - z) })).sort((a, b) => a.d - b.d);
+    const near = this.stage.session.police.units.map((u) => ({ u, d: span(u.car.x - x, u.car.z - z) })).sort((a, b) => a.d - b.d);
     const mesh = this.policeCones;
     let n = 0;
     for (let i = 0; i < POLICE_LIGHTS; i++) {
@@ -122,6 +125,18 @@ export class FleetView {
     this.spotCone.instanceColor!.needsUpdate = true;
   }
 
+  private nearby: ParkedCar[] = [];
+  private gathered = { x: Infinity, z: Infinity, reach: 0, version: -1 };
+  /** Parked cars within `reach`, and some beyond it. Most of a city's are far away, so they are looked through only now and then. */
+  private parkedNear(city: City, { x, z }: THREE.Vector3, reach: number) {
+    const { nearby, gathered: g } = this;
+    if (g.version === city.parkedVersion && g.reach === reach && span(x - g.x, z - g.z) < MARGIN) return nearby;
+    Object.assign(g, { x, z, reach, version: city.parkedVersion });
+    nearby.length = 0;
+    for (const p of city.parked) if (!p.gone && span(p.x - x, p.z - z) < reach + MARGIN) nearby.push(p);
+    return nearby;
+  }
+
   /** List the cars that can be seen. */
   draw() {
     const { session, city, car, rays, view, playerCar, pipeline } = this.stage;
@@ -133,11 +148,12 @@ export class FleetView {
     const reach = DETAIL[this.stage.q.cascades].parked;
     if (playerCar.root.visible) this.patches.add(v.x, v.z, v.yaw, car.body.length, car.body.width, v.h);
     Object.assign(one, { h: -1e4, pitch: 0, roll: 0, brake: 0, lamps: 0, spin: 0, phase: 0, dents: NO_DENTS });
-    for (const p of city.parked) {
+    for (const p of this.parkedNear(city, cam.position, reach)) {
       if (p.gone) continue;
       if (Math.abs(p.x - v.x) + Math.abs(p.z - v.z) < 60) rays.add(p.x, p.z, p.yaw, MODEL_BODY[p.model!], p.color!, false);
-      const d = Math.hypot(p.x - cam.position.x, p.z - cam.position.z);
-      if (d >= reach) continue;
+      const dx = p.x - cam.position.x, dz = p.z - cam.position.z;
+      if (dx * dx + dz * dz >= reach * reach) continue;
+      const d = span(dx, dz);
       one.model = p.model!;
       one.x = p.x;
       one.z = p.z;
@@ -146,7 +162,7 @@ export class FleetView {
       // No two parked cars need look alike in dirt, rims and seats.
       one.phase = (((p.x * 0.377 + p.z * 0.618) % 1) + 1) % 1;
       one.size = clamp01((reach - d) / PARKED_FADE);
-      fleet.add(one);
+      fleet.add(one, (p.rest ??= new Rest()));
     }
     one.size = 1;
     for (const t of session.traffic.cars) rays.add(t.x, t.z, t.yaw, MODEL_BODY[t.model], t.color, true, t.h);

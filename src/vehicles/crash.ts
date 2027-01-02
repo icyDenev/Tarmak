@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../util';
+import { clamp, span } from '../util';
 import { type Body, CRUSH_A, CRUSH_B, CRUSH_MAX, crushForce, type CollisionWorld, type Hole, NARROW, type Obb, type WallHit } from '../world/collision';
 import type { Bruises } from './bruises';
 import { type Crumple, OUTLINE } from './crumple';
@@ -90,9 +90,9 @@ export class CrashSolver {
       this.fold(dt, others, input);
       return;
     }
-    const reach = Math.hypot(car.hl, car.hw) + 0.1;
+    const reach = span(car.hl, car.hw) + 0.1;
     scene.near(car.x, car.z, reach, this.walls, this.posts);
-    const close = others.filter((o) => o !== car && Math.hypot(o.x - car.x, o.z - car.z) < reach + Math.hypot(o.hl, o.hw));
+    const close = others.filter((o) => o !== car && span(o.x - car.x, o.z - car.z) < reach + span(o.hl, o.hw));
     if (!this.walls.length && !this.posts.length && !close.length) {
       if (this.give.size) this.give.clear();
       return;
@@ -145,7 +145,7 @@ export class CrashSolver {
     const tag = scene.segment(i, seg);
     const [x0, z0, x1, z1] = [seg[0] - car.x, seg[1] - car.z, seg[2] - car.x, seg[3] - car.z];
     const ex = x1 - x0, ez = z1 - z0;
-    const len = Math.hypot(ex, ez);
+    const len = span(ex, ez);
     if (len < 1e-3) return;
     // Facing the car's middle.
     let nx = -ez / len, nz = ex / len;
@@ -154,7 +154,7 @@ export class CrashSolver {
       // A parked car: once touched with any force it becomes a car like the others.
       for (let k = 0; k < OUTLINE; k++) {
         const u = ((world[k * 2] - x0) * ex + (world[k * 2 + 1] - z0) * ez) / (len * len);
-        if (u > 0 && u < 1 && (world[k * 2] - x0) * nx + (world[k * 2 + 1] - z0) * nz < 0 && Math.hypot(car.vx, car.vz) > 0.8) {
+        if (u > 0 && u < 1 && (world[k * 2] - x0) * nx + (world[k * 2 + 1] - z0) * nz < 0 && span(car.vx, car.vz) > 0.8) {
           scene.wake(tag - 1);
           return;
         }
@@ -213,7 +213,7 @@ export class CrashSolver {
   private meetDisc(px: number, pz: number, r: number, extra: Partial<Contact>) {
     const { car, world } = this;
     const x = px - car.x, z = pz - car.z;
-    const speed = Math.hypot(car.vx, car.vz) || 1;
+    const speed = span(car.vx, car.vz) || 1;
     let best = Infinity, least = Infinity, bx = 0, bz = 0, bk = 0;
     let inside = true;
     for (let k = 0; k < OUTLINE; k++) {
@@ -225,7 +225,7 @@ export class CrashSolver {
       const d = (x - qx) ** 2 + (z - qz) ** 2;
       if (ex * (z - az) - ez * (x - ax) > 0) inside = false;
       // A deep post came in against the motion, even where another side of the car is closer by now.
-      const l = Math.hypot(ex, ez) || 1;
+      const l = span(ex, ez) || 1;
       const against = Math.max(0, (car.vx * ez - car.vz * ex) / (l * speed)) * Math.min(speed, 25) * 0.035;
       const cost = Math.sqrt(d) - against;
       if (cost < least) {
@@ -250,7 +250,7 @@ export class CrashSolver {
     const depth = inside ? r + d : r - d;
     if (depth <= 0) return;
     let nx = inside ? x - bx : bx - x, nz = inside ? z - bz : bz - z;
-    const l = Math.hypot(nx, nz);
+    const l = span(nx, nz);
     // Right on the outline the direction is lost: push against the motion.
     if (l < 0.02) [nx, nz] = [-car.vx / speed, -car.vz / speed];
     else [nx, nz] = [nx / l, nz / l];
@@ -406,7 +406,7 @@ export class CrashSolver {
       }
     }
     if (folded) {
-      const l = Math.hypot(fx, fz) || 1;
+      const l = span(fx, fz) || 1;
       crumple.settle(fx / l, 0, fz / l);
     }
     // While metal is still folding the car is on its way in, not out.
@@ -415,7 +415,7 @@ export class CrashSolver {
       car.z += shiftZ;
     }
     if (impact.strength > 0 && this.worst!.wall >= 0 && this.worst!.kind === 'wall') impact.wall = scene.wallAt(this.worst!.wall, impact.x, impact.z, impact.nx, impact.nz);
-    this.jerk = Math.hypot(car.vx - v0x, car.vz - v0z);
+    this.jerk = span(car.vx - v0x, car.vz - v0z);
     scene.keepIn(car);
   }
   private worst: Contact | null = null;

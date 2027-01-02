@@ -1,6 +1,6 @@
 import { Color } from 'three';
 import type { CarConfig, CityConfig, ModeId, QualityConfig } from '../config';
-import { clamp } from '../util';
+import { clamp, span } from '../util';
 import { Police } from '../vehicles/police';
 import type { CarModel } from '../vehicles/carFormat';
 import { CrashSolver, type HitKind, type Impact } from '../vehicles/crash';
@@ -147,10 +147,18 @@ export class Session {
     }
   }
 
+  /** Cars on the same level as the player, and things near the player. Used again in every step. */
+  private level: (Vehicle | TrafficCar)[] = [];
+  private near: Mover[] = [];
+
   private collide(dt: number, cops: Vehicle[], input: DriveInput) {
     const { player, city, soft } = this;
     const cars = this.traffic.cars;
-    this.crash.step(dt, [...cops, ...cars].filter((c) => sameFloor(player, c)), input);
+    const { level } = this;
+    level.length = 0;
+    for (const c of cops) if (sameFloor(player, c)) level.push(c);
+    for (const c of cars) if (sameFloor(player, c)) level.push(c);
+    this.crash.step(dt, level, input);
     const { impact, jerk, breaches, struck } = this.crash;
     if (impact.strength > 1.2) {
       this.report(impact);
@@ -214,8 +222,10 @@ export class Session {
   /** Loose things meet the cars around the player, and hurt them in proportion to their weight. */
   private meetLoose(dt: number, cops: Vehicle[]) {
     const { player } = this;
-    const near: Mover[] = [player];
-    for (const c of [...cops, ...this.traffic.cars]) if (Math.abs(c.x - player.x) + Math.abs(c.z - player.z) < 70 && sameFloor(player, c)) near.push(c);
+    const { near } = this;
+    near.length = 0;
+    near.push(player);
+    for (const list of [cops, this.traffic.cars]) for (const c of list) if (Math.abs(c.x - player.x) + Math.abs(c.z - player.z) < 70 && sameFloor(player, c)) near.push(c);
     this.city.loose.step(dt, near, (c) => (c === player ? this.hurtPlayer : undefined));
   }
   private readonly hurtPlayer: Struck = (x, _y, z, nx, ny, nz, speed, mass) => {
@@ -257,7 +267,7 @@ export function startOn(g: RoadGraph): { x: number; z: number; yaw: number } | n
     if (!e.drivable || e.ys || e.len < 45 || e.road.width < 7) continue;
     g.at(e, e.len * 0.4, at);
     const main = e.road.kind === 'p' ? 90 : e.road.kind === 's' ? 70 : e.road.kind === 't' ? 25 : 0;
-    const s = main - (e.road.parking ? 50 : 0) + Math.min(e.road.width, 16) * 6 + Math.min(e.len, 160) * 0.7 - Math.hypot(at.x, at.z) * 0.45;
+    const s = main - (e.road.parking ? 50 : 0) + Math.min(e.road.width, 16) * 6 + Math.min(e.len, 160) * 0.7 - span(at.x, at.z) * 0.45;
     if (s <= score) continue;
     const r = e.road;
     const o = r.oneway ? 0.01 : Math.min(r.width / 4, 3.4);

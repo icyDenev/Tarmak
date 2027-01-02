@@ -156,7 +156,7 @@ async function drive() {
   ui.replaceChildren(loading.el);
   await new Promise((r) => setTimeout(r, 30));
   try {
-    const map = await loadCity(settings.city);
+    const map = await loadCity(settings.city, settings.quality);
     loading.show(0.2);
     const car = carById(settings.car);
     game = await Game.create(pipeline, map, cfg, fit(car, buildOf(settings.builds, car.id)), settings.colors[car.id] ?? car.colors[0] ?? '#ffffff', settings.mode, settings.time, settings.weather, settings.quality, loading.show);

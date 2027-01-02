@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CityConfig } from '../config';
 import { Horn, threatens } from '../gameplay/horn';
-import { clamp, damp, makeRng, pick, wrapAngle } from '../util';
+import { clamp, damp, makeRng, pick, span, wrapAngle } from '../util';
 import { SIGNAL_AMBER, signalGroup, signalState, type City } from '../world/city';
 import { type Body, type Obb, sameFloor } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
@@ -16,6 +16,9 @@ interface Turn {
   len: number;
   s: number;
 }
+
+/** Near enough to be in the way; see `behind`. */
+const close = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.abs(b.x - a.x) < 50 && Math.abs(b.z - a.z) < 50;
 
 export class TrafficCar implements Body {
   x = 0;
@@ -66,7 +69,7 @@ const limitOf = (e: GraphEdge) => LIMIT[e.road.kind] * (e.rural && e.road.kind =
 
 /** Whether something at (dx, dz) from the player lies towards where they are heading or looking. `min` is the cosine of the widest angle. */
 export function inSight(dx: number, dz: number, yaw: number, view: number, min: number) {
-  const d = Math.hypot(dx, dz) || 1;
+  const d = span(dx, dz) || 1;
   return Math.max(dx * Math.sin(yaw) + dz * Math.cos(yaw), dx * Math.sin(view) + dz * Math.cos(view)) / d > min;
 }
 
@@ -79,6 +82,8 @@ export class Traffic {
   private rng = makeRng(Date.now() & 0xffff);
   private at = { x: 0, z: 0, dx: 0, dz: 0 };
   private spawnTimer = 0;
+  /** Where the cars are, x and z in turn. Reading it makes no garbage, and every car looks at all others. */
+  private spots = new Float64Array(128);
   /** Streets around the player, and where they were looked up. */
   private drivable: GraphEdge[] = [];
   private lookedAt = { x: Infinity, z: Infinity };
@@ -93,7 +98,7 @@ export class Traffic {
   }
 
   private trySpawn(px: number, pz: number, sight: { yaw: number; view: number } | null, minDist: number) {
-    if (Math.hypot(px - this.lookedAt.x, pz - this.lookedAt.z) > 60) {
+    if (span(px - this.lookedAt.x, pz - this.lookedAt.z) > 60) {
       this.lookedAt = { x: px, z: pz };
       this.drivable = [];
       this.graph.forNearby(px, pz, 340, (e) => {
@@ -105,11 +110,11 @@ export class Traffic {
     const s = 8 + this.rng() * (e.len - 16);
     this.graph.at(e, s, this.at);
     const dx = this.at.x - px, dz = this.at.z - pz;
-    const d = Math.hypot(dx, dz);
+    const d = span(dx, dz);
     if (d < minDist || d > 280) return;
     // Never pop up in front of the player.
     if (sight && d < 170 && inSight(dx, dz, sight.yaw, sight.view, 0.2)) return;
-    if (this.cars.some((c) => Math.hypot(c.x - this.at.x, c.z - this.at.z) < 14)) return;
+    if (this.cars.some((c) => span(c.x - this.at.x, c.z - this.at.z) < 14)) return;
     const taxi = this.rng() < this.config.taxiShare;
     const r = this.rng();
     const model: ModelId = taxi ? 'taxi' : randomModel(r);
@@ -176,18 +181,23 @@ export class Traffic {
     const { cars } = this;
     for (let i = cars.length - 1; i >= 0; i--) {
       const c = cars[i];
-      const d = Math.hypot(c.x - player.x, c.z - player.z);
+      const d = span(c.x - player.x, c.z - player.z);
       // Cars are cleared away where the player is neither heading nor looking.
       const ahead = d < 170 && inSight(c.x - player.x, c.z - player.z, player.yaw, view, 0.2);
       if (d > 320 || (!ahead && ((c.crashed > 9 && d > 60) || (c.waiting > 25 && d > 90)))) {
         cars.splice(i, 1);
-        continue;
       }
+    }
+    if (this.spots.length < cars.length * 2) this.spots = new Float64Array(cars.length * 4);
+    for (let i = 0; i < cars.length; i++) this.spot(i);
+    for (let i = cars.length - 1; i >= 0; i--) {
+      const c = cars[i];
       if (c.crashed >= 0) this.slideWreck(c, dt);
       else {
-        this.drive(c, dt, time, player, others, sirens);
+        this.drive(c, i, dt, time, player, others, sirens);
         if (threatens(player, c)) c.horn.alarm(0.12 + c.phase * 0.3);
       }
+      this.spot(i);
       c.h = groundAt(c.x, c.z, c.h);
       const honk = c.horn.update(dt);
       if (honk) this.honks.push({ car: c, long: honk === 'long' });
@@ -199,10 +209,16 @@ export class Traffic {
     }
   }
 
+  private spot(i: number) {
+    const c = this.cars[i];
+    this.spots[i * 2] = c.x;
+    this.spots[i * 2 + 1] = c.z;
+  }
+
   /** A car that has been hit slides to a stop under tyre friction. */
   private slideWreck(c: TrafficCar, dt: number) {
     c.crashed += dt;
-    const v = Math.hypot(c.vx, c.vz);
+    const v = span(c.vx, c.vz);
     const drop = Math.min(v, 7.5 * dt);
     if (v > 0) {
       c.vx -= (c.vx / v) * drop;
@@ -212,12 +228,24 @@ export class Traffic {
     c.yaw += c.yawRate * dt;
     c.x += c.vx * dt;
     c.z += c.vz * dt;
-    c.speed = Math.hypot(c.vx, c.vz);
+    c.speed = span(c.vx, c.vz);
     c.braking = 1;
     this.city.world.resolve(c);
   }
 
-  private drive(c: TrafficCar, dt: number, time: number, player: Obb, others: readonly Obb[], sirens: readonly { x: number; z: number }[]) {
+  /** The speed at which a car heading along (fx, fz) can still stop behind `o`; infinite when it is not in the way. */
+  private behind(c: TrafficCar, o: Obb, fx: number, fz: number) {
+    const dx = o.x - c.x, dz = o.z - c.z;
+    const along = dx * fx + dz * fz;
+    if (along < 0 || along > 40 || o === (c as Obb) || !sameFloor(o, c)) return Infinity;
+    const side = Math.abs(dx * fz - dz * fx);
+    const width = c.hw + (Math.abs(Math.cos(o.yaw - c.yaw)) > 0.7 ? o.hw : o.hl * 0.8) + 0.25;
+    if (side > width) return Infinity;
+    const gap = along - c.hl - o.hl - 2;
+    return gap <= 0 ? 0 : Math.sqrt(2 * 3.5 * gap) * 0.8;
+  }
+
+  private drive(c: TrafficCar, index: number, dt: number, time: number, player: Obb, others: readonly Obb[], sirens: readonly { x: number; z: number }[]) {
     const e = c.edge;
     const node = c.dir > 0 ? e.b : e.a;
     const end = e.len - this.cut(e, node);
@@ -227,20 +255,19 @@ export class Traffic {
     if (!c.turn) {
       const left = end - c.s;
       const n = this.graph.nodes[node];
-      const stopFor = (gap: number) => (target = Math.min(target, Math.sqrt(Math.max(0, 2 * 3.2 * (gap - 1)))));
       if (n.signal && left > 0) {
         const axis = this.city.axes.get(node);
         if (axis) {
           this.graph.at(e, c.dir > 0 ? e.len - 1 : 1, this.at);
           const st = signalState(node, signalGroup(this.at.dx * c.dir, this.at.dz * c.dir, axis[0], axis[1]), time);
-          if (st === 0 || (st === 1 && left > c.speed * SIGNAL_AMBER * 0.6)) stopFor(left - c.hl - 3.5);
+          if (st === 0 || (st === 1 && left > c.speed * SIGNAL_AMBER * 0.6)) target = Math.min(target, Math.sqrt(Math.max(0, 2 * 3.2 * (left - c.hl - 4.5))));
         }
       }
       if (left < 45) {
         c.next ??= this.chooseNext(c);
         if (c.next) {
           this.graph.at(e, c.dir > 0 ? e.len : 0, this.at);
-          const [ax, az] = [this.at.dx * c.dir, this.at.dz * c.dir];
+          const ax = this.at.dx * c.dir, az = this.at.dz * c.dir;
           this.graph.at(c.next.edge, c.next.dir > 0 ? 0 : c.next.edge.len, this.at);
           const cos = ax * this.at.dx * c.next.dir + az * this.at.dz * c.next.dir;
           if (cos < 0.85) target = Math.min(target, Math.sqrt(5 ** 2 + 2 * 3 * Math.max(0, left)));
@@ -250,20 +277,11 @@ export class Traffic {
 
     // Keep a gap to anything ahead in the lane.
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
-    const watch = (o: Obb) => {
-      if (o === (c as Obb) || !sameFloor(o, c)) return;
-      const dx = o.x - c.x, dz = o.z - c.z;
-      const along = dx * fx + dz * fz;
-      if (along < 0 || along > 40) return;
-      const side = Math.abs(dx * fz - dz * fx);
-      const width = c.hw + (Math.abs(Math.cos(o.yaw - c.yaw)) > 0.7 ? o.hw : o.hl * 0.8) + 0.25;
-      if (side > width) return;
-      const gap = along - c.hl - o.hl - 2;
-      target = Math.min(target, gap <= 0 ? 0 : Math.sqrt(2 * 3.5 * gap) * 0.8);
-    };
-    watch(player);
-    for (const o of others) watch(o);
-    for (const o of this.cars) watch(o);
+    if (close(c, player)) target = Math.min(target, this.behind(c, player, fx, fz));
+    for (const o of others) if (close(c, o)) target = Math.min(target, this.behind(c, o, fx, fz));
+    const { spots, cars } = this, x = spots[index * 2], z = spots[index * 2 + 1];
+    for (let i = 0; i < cars.length; i++)
+      if (Math.abs(spots[i * 2] - x) < 50 && Math.abs(spots[i * 2 + 1] - z) < 50) target = Math.min(target, this.behind(c, cars[i], fx, fz));
 
     // Pull over for sirens coming up from behind.
     const siren = sirens.some((p) => {
@@ -291,7 +309,7 @@ export class Traffic {
       c.x = i * i * x0 + 2 * i * k * x1 + k * k * x2;
       c.z = i * i * z0 + 2 * i * k * z1 + k * k * z2;
       const tx = i * (x1 - x0) + k * (x2 - x1), tz = i * (z1 - z0) + k * (z2 - z1);
-      if (Math.hypot(tx, tz) > 0.01) c.yaw += wrapAngle(Math.atan2(tx, tz) - c.yaw) * Math.min(1, dt * 12);
+      if (span(tx, tz) > 0.01) c.yaw += wrapAngle(Math.atan2(tx, tz) - c.yaw) * Math.min(1, dt * 12);
       if (k >= 1) c.turn = null;
     } else {
       c.s += move;
@@ -326,7 +344,7 @@ export class Traffic {
     const yaw2 = this.pose(c);
     const [x2, z2] = [c.x, c.z];
     [c.x, c.z] = [x0, z0];
-    const len = Math.hypot(x2 - x0, z2 - z0);
+    const len = span(x2 - x0, z2 - z0);
     // Control point where the two headings cross; halfway when they are nearly parallel.
     const [ax, az, bx, bz] = [Math.sin(yaw), Math.cos(yaw), Math.sin(yaw2), Math.cos(yaw2)];
     const det = ax * bz - az * bx;

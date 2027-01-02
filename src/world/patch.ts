@@ -1,3 +1,4 @@
+import { runsOf } from '../engine/runs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CityConfig } from '../config';
@@ -42,7 +43,7 @@ export interface Patch {
   backdrop: WallArrays | null;
   canopy: CanopyArrays | null;
   /** Well-known places, masts and sign gantries. */
-  fixed: PackedGeometry[];
+  fixed: Fixed[];
   /** Things that are drawn as many copies, by kind; see `packItems`. Posts are numbered within `solids`. */
   props: Record<string, Float32Array>;
   solids: Solids | null;
@@ -65,11 +66,23 @@ export interface Patch {
   /** What the wheels stand on, one byte per square metre; only for tiles. */
   surface: Uint8Array | null;
 }
+/** Landmarks and other things that stay put, as one mesh. */
+export interface Fixed {
+  shape: PackedGeometry;
+  /** Which parts are where, so that only those in view are drawn; see engine/runs.ts. */
+  runs?: Float32Array;
+  /** Small parts, drawn only from close by. */
+  tiny?: boolean;
+  /** One of two versions of something at a point: the full one for close by, or the plain one for further off. */
+  swap?: { at: [number, number]; close: boolean };
+}
 export interface PatchOptions {
   aspect(name: string): number;
   spare: Shop[] | null;
   /** Only what is seen from afar. */
   far?: boolean;
+  /** Fewer triangles for weak phones, where it shows least. */
+  lite?: boolean;
   /** 0 in the country, 1 in town; only for tiles. */
   built?(x: number, z: number): number;
   /** Beyond the edge of the map: true over the sea. */
@@ -114,9 +127,9 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   if (far) {
     const decks = map.edges.filter((e) => e.ys).map((e) => deckShape(map, e));
     const ground = buildGround(map, config.american, [], config.paving, { built, sea: o.sea ?? null, decks, far });
-    const b = buildBuildings(map, config, world, o.aspect, o.spare, true);
+    const b = buildBuildings(map, config, world, o.aspect, o.spare, true, o.lite);
     return {
-      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: [packParts([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)])].filter((g) => !!g), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
+      ground, walls: b.walls, backdrop: null, canopy: buildCanopy(map, 16), fixed: fixed([...map.scenery!.masts.flatMap(mastParts), ...farPlaces(id, map)]), props: {}, solids: null, parked: [], signalInfo: [], axes: [],
       signs: [], show: null, shore: [], footprints: [], greens: [], mirrored: [], soft: [], surface: null,
     };
   }
@@ -126,7 +139,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
   const decks = p.decks();
   const rails = map.scenery ? p.guardRails() : [];
   const ground = buildGround(map, config.american, banks, config.paving, map.scenery && { built, sea: null, decks, far }, { ...config.dress, cycle: cycleTrack(id) });
-  const b = buildBuildings(map, config, world, o.aspect, o.spare);
+  const b = buildBuildings(map, config, world, o.aspect, o.spare, false, o.lite);
   world.hi = Infinity;
   world.tag = 0;
   // The houses next door are only in the way.
@@ -199,7 +212,7 @@ export function buildPatch(map: CityMap, config: CityConfig, o: PatchOptions): P
     }
   }
   return {
-    ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: map.scenery ? [packParts(parts)].filter((g) => !!g) : bySquare(parts).map((g) => packParts(g)!), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
+    ground, walls: b.walls, backdrop: b.backdrop, canopy: map.scenery ? buildCanopy(map, 8) : null, fixed: map.scenery ? [...bySpot(parts.filter((g) => !tiny(g))), ...bySpot(parts.filter(tiny), true), ...places.swaps.flatMap(({ at, full, plain }) => [...fixed(full, { swap: { at, close: true } }), ...fixed(plain, { swap: { at, close: false } })])] : bySquare(parts).flatMap((g) => fixed(g)), props: Object.fromEntries(Object.entries(props).filter(([, v]) => v.length).map(([k, v]) => [k, packItems(v)])), solids: world.pack(), parked: p.parked, signalInfo: p.signalInfo, axes: [...p.axes],
     signs: b.signs, show, shore: p.shorePoints, footprints: [...map.buildings.filter((q) => q.base <= 3).map((q) => q.rings), ...places.houses.map((q) => q.rings)], mirrored: [...map.buildings.filter((q) => !q.guest), ...places.houses].map(mirrored), soft: [...map.parks, ...map.beaches, ...map.water, ...(map.scenery?.woods ?? [])].map((q) => q.rings), greens: [...map.parks, ...(map.scenery?.woods ?? [])].map((q) => q.rings), surface: map.scenery ? drawTileSurfaces(map, built) : null,
   };
 }
@@ -219,6 +232,30 @@ function roofShade(map: CityMap, e: GraphEdge): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.computeVertexNormals();
   return part(g, '#555555');
+}
+
+const fixed = (parts: THREE.BufferGeometry[], more: Partial<Fixed> = {}): Fixed[] => {
+  const shape = packParts(parts);
+  return shape ? [{ shape, ...more }] : [];
+};
+/** Too small to make out from a few hundred metres. */
+function tiny(g: THREE.BufferGeometry) {
+  g.computeBoundingSphere();
+  return g.boundingSphere!.radius < 1.3;
+}
+/** Parts as one mesh, those within a few steps of each other as one run. */
+function bySpot(parts: THREE.BufferGeometry[], tiny = false): Fixed[] {
+  if (!parts.length) return [];
+  const spots = new Map<string, THREE.BufferGeometry[]>();
+  for (const g of parts) {
+    const { x, z } = g.boundingSphere!.center, k = `${Math.floor(x / 24)},${Math.floor(z / 24)}`;
+    spots.set(k, [...(spots.get(k) ?? []), g]);
+  }
+  const sizes = [...spots.values()].map((l) => l.reduce((n, g) => n + g.getAttribute('position').count, 0));
+  let n = 0;
+  const starts = sizes.map((s) => (n += s) - s);
+  const shape = packParts([...spots.values()].flat())!;
+  return [{ shape, runs: runsOf(shape.position.array, starts), tiny }];
 }
 
 /** Fixed things by square of the city, so that what is out of view is skipped. */

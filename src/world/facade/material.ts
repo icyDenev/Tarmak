@@ -18,16 +18,16 @@ export const PLAINER = 8192;
 /** `aFac.z` is stored as a whole number of these. */
 export const SHARE = 500;
 /** How close is close by, in metres, for the size of the facade pictures. */
-const REACH: Record<number, number> = { 128: 70, 256: 150, 512: 260 };
+const REACH: Record<number, number> = { 128: 60, 256: 150, 512: 260 };
 
 /**
- * Walls and roofs. `aUv` counts bays and storeys. `aFac` holds the module (or a row of them, see `motifs.ts`), a seed, and then
+ * Walls and roofs. Mirrors show them up to `mirrored` metres away. `aUv` counts bays and storeys. `aFac` holds the module (or a row of them, see `motifs.ts`), a seed, and then
  *   for walls: the share of lit windows, and -1 where flats are insulated one by one;
  *   for shops: the width in bays, and 1 + the trade.
  */
-export function buildingMaterial(tex: FacadeSet, interiors: boolean): THREE.MeshStandardMaterial {
+export function buildingMaterial(tex: FacadeSet, interiors: boolean, mirrored = Infinity): THREE.MeshStandardMaterial {
   const full = REACH[tex.albedo.image.width] ?? REACH[256];
-  const reach = { value: full, full };
+  const reach = { value: full, full, mirrored };
   const base = new THREE.MeshStandardMaterial({ vertexColors: true });
   base.userData.reach = reach;
   return cityMaterial(base, {

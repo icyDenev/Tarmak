@@ -15,6 +15,7 @@ import { bar, block, corniceProfile, mould, offset, pier, plainCornice, type Pro
 import { findFamilies, type Family } from './facade/families';
 import { BuildingIndex, planColumns, STYLES, styleOf, type BalconyKind } from './facade/plan';
 import { NO_REFLECT } from '../engine/reflection';
+import { orderRuns, pickRuns } from '../engine/runs';
 import { isScenery } from './places';
 import { findTenants, type Board } from './shops';
 
@@ -31,6 +32,8 @@ class ChunkBuilder {
   fac: number[] = [];
   col: number[] = [];
   idx: number[] = [];
+  /** Where each building begins in `idx`. */
+  starts = [0];
 
   vert(x: number, y: number, z: number, n: number[], u: number, v: number, f: number[], c: THREE.Color) {
     this.pos.push(x, y + this.y0, z);
@@ -73,7 +76,8 @@ class ChunkBuilder {
       }
       for (let k = 0; k < 4; k++) aFac[i * 4 + k] = Math.round(this.fac[i * 4 + k] * (k === 2 ? SHARE : 1));
     }
-    return { position: new Float32Array(this.pos), normal, aUv: new Float32Array(this.uv), aFac, color, index: n < 65536 ? new Uint16Array(this.idx) : new Uint32Array(this.idx), ball, ...(close ? { close: spread(this.pos) } : {}) };
+    const { runs, index } = orderRuns(this.pos, this.idx, this.starts);
+    return { position: new Float32Array(this.pos), normal, aUv: new Float32Array(this.uv), aFac, color, index: n < 65536 ? new Uint16Array(index) : new Uint32Array(index), runs, ball, close };
   }
 }
 
@@ -88,18 +92,12 @@ export interface WallArrays {
   /** Linear, 255 is one; the fourth is always 255. */
   color: Uint8Array;
   index: Uint16Array | Uint32Array;
+  /** Which buildings are where in `index`; see engine/runs.ts. */
+  runs: Float32Array;
   /** Middle and radius of a ball around it all. */
   ball: [number, number, number, number];
   /** Ground floors, mouldings and other fine parts. Drawn only near the camera; the rest looks complete without them. */
-  close?: [x0: number, z0: number, x1: number, z1: number];
-}
-function spread(p: number[]): [number, number, number, number] {
-  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < p.length; i += 3) {
-    b[0] = Math.min(b[0], p[i]); b[1] = Math.min(b[1], p[i + 2]);
-    b[2] = Math.max(b[2], p[i]); b[3] = Math.max(b[3], p[i + 2]);
-  }
-  return b;
+  close: boolean;
 }
 function ballAround(p: number[]): WallArrays['ball'] {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -122,20 +120,15 @@ export function wallMesh(a: WallArrays, material: THREE.Material): THREE.Mesh {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...a.ball.slice(0, 3)), a.ball[3]);
   const m = new THREE.Mesh(g, material);
   m.matrixAutoUpdate = false;
-  const reach = material.userData.reach as { value: number; full: number } | undefined;
-  if (reach) {
-    const all = a.index.length, { close } = a;
-    m.onBeforeRender = (_r, _s, camera) => {
-      // Mirrors leave the fine parts out, and show the plain ground floors from everywhere instead.
-      reach.value = camera.layers.isEnabled(NO_REFLECT) ? reach.full : 0;
-      if (!close) return;
-      const e = camera.matrixWorld.elements, x = e[12], z = e[14];
-      const d = Math.hypot(Math.max(close[0] - x, 0, x - close[2]), Math.max(close[1] - z, 0, z - close[3]));
-      // Nothing to draw is a negative count: three then leaves the draw call out.
-      g.drawRange.count = d < reach.value ? all : -1;
-    };
-    if (close) m.onBeforeShadow = () => void (g.drawRange.count = -1);
-  }
+  const reach = material.userData.reach as { value: number; full: number; mirrored: number } | undefined;
+  const { close, runs } = a;
+  m.onBeforeRender = (_r, _s, camera) => {
+    // Mirrors leave the fine parts out, and show the plain ground floors from everywhere instead.
+    const view = camera.layers.isEnabled(NO_REFLECT);
+    if (reach) reach.value = view ? reach.full : 0;
+    pickRuns(g, runs, camera, close ? reach?.value : view ? Infinity : reach?.mirrored);
+  };
+  m.onBeforeShadow = (_r, _o, _c, light) => (close ? void (g.drawRange.count = -1) : pickRuns(g, runs, light));
   return m;
 }
 
@@ -203,8 +196,8 @@ export interface BuiltBuildings {
   fixtures: Fixtures;
 }
 
-/** `aspect` tells how wide the sign with a name is for its height. With `far`, only plain walls and roofs for a tile that is seen from afar. */
-export function buildBuildings(map: CityMap, city: CityConfig, world: CollisionWorld, aspect: (name: string) => number, spare: Shop[] | null = null, far = false): BuiltBuildings {
+/** `aspect` tells how wide the sign with a name is for its height. `lite` gives mouldings fewer faces. With `far`, only plain walls and roofs for a tile that is seen from afar. */
+export function buildBuildings(map: CityMap, city: CityConfig, world: CollisionWorld, aspect: (name: string) => number, spare: Shop[] | null = null, far = false, lite = false): BuiltBuildings {
   const chunks = new Map<string, ChunkBuilder>();
   const signs: Board[] = [];
   const tenants = far ? new Map<number, Shop[]>() : findTenants(map);
@@ -217,13 +210,15 @@ export function buildBuildings(map: CityMap, city: CityConfig, world: CollisionW
     return c;
   };
   const index = new BuildingIndex(map);
-  const site: Site = { map, city, world, index, families: city.american ? findFamilies(map, index) : null, signs, aspect, roofs, fixtures: emptyFixtures(), spare: spare ?? spareNames(map), far };
+  const site: Site = { map, city, world, index, families: city.american ? findFamilies(map, index) : null, signs, aspect, roofs, fixtures: emptyFixtures(), spare: spare ?? spareNames(map), far, lite };
   // Each house looks the same whatever stands around it, and near as well as far.
   map.buildings.forEach((b, i) => {
     if (b.guest) return;
     const seed = map.scenery ? Math.round(b.rings[0][0] * 10) * 31 + Math.round(b.rings[0][1] * 10) * 7919 : i * 7919 + 13;
-    const [x, z] = b.rings[0];
-    addBuilding(chunkAt(x, z), far ? null : chunkAt(x, z, true), b, i, site, makeRng(seed), tenants.get(i) ?? []);
+    const [x, z] = b.rings[0], c = chunkAt(x, z), fine = far ? null : chunkAt(x, z, true);
+    addBuilding(c, fine, b, i, site, makeRng(seed), tenants.get(i) ?? []);
+    c.starts.push(c.idx.length);
+    fine?.starts.push(fine.idx.length);
   });
   const backdrop = new ChunkBuilder();
   if (!map.scenery) addBackdrop(backdrop, map, city);
@@ -242,6 +237,7 @@ interface Site {
   signs: Board[];
   aspect(name: string): number;
   far: boolean;
+  lite: boolean;
   roofs: RoofSpot[];
   fixtures: Fixtures;
   /** Ordinary shops to fill gaps in the survey with. */
@@ -480,7 +476,7 @@ function addBuilding(c: ChunkBuilder, fine: ChunkBuilder | null, b: Building, se
   /** Low enough to make out from the street what the top looks like. */
   const low = wallTop < 36;
   const trim = [TRIM, seed, 0, 0], sheet = [TRIM_METAL, seed, 0, 0];
-  const relief = d ? RELIEF[id] ?? RELIEF.usual! : null;
+  const full = d ? RELIEF[id] ?? RELIEF.usual! : null, relief = full && site.lite ? { ...full, plinth: false, pipe: false } : full;
   const fits = relief && wallTop > 4;
   const pale = tint.clone().lerp(WHITE, 0.2).multiplyScalar(0.92), base = tint.clone().lerp(GREY, 0.45).multiplyScalar(0.72);
   sides.forEach((s, turn) => {
@@ -560,13 +556,13 @@ function addBuilding(c: ChunkBuilder, fine: ChunkBuilder | null, b: Building, se
         if (shop && relief && high > 3.5) {
           // The board that carries the sign, and a pier on either side of the window.
           const dark = new THREE.Color(shop.back).multiplyScalar(0.55);
-          if (i === first) bar(d, s, first * wide + 0.06, last * wide - 0.06, [[0, g.y + 3.06], [0.07, g.y + 3.06], [0.07, g.y + 3.66], [0.13, g.y + 3.7], [0.13, g.y + 3.76], [0, g.y + 3.79]], sheet, dark);
+          if (i === first) bar(d, s, first * wide + 0.06, last * wide - 0.06, site.lite ? slat(0.12, g.y + 3.06, g.y + 3.78) : [[0, g.y + 3.06], [0.07, g.y + 3.06], [0.07, g.y + 3.66], [0.13, g.y + 3.7], [0.13, g.y + 3.76], [0, g.y + 3.79]], sheet, dark);
           for (const [edge, at] of [[i === first, from + 0.02], [j === last, to - 0.2]] as [boolean, number][]) if (edge) pier(d, s, at, at + 0.18, 0.09, g.y, g.y + 3.06, trim, relief.stone ? pale : dark);
         }
         if (fits && g.name.startsWith('entry') && relief.portal && high > 3) {
           const mid = (from + to) / 2;
           for (const side of [-1, 1]) pier(d, s, mid + side * 0.94 - 0.12, mid + side * 0.94 + 0.12, 0.14, g.y, g.y + 2.78, trim, pale);
-          bar(d, s, mid - 1.16, mid + 1.16, [[0, g.y + 2.78], [0.17, g.y + 2.78], [0.17, g.y + 2.96], [0.28, g.y + 3.04], [0.28, g.y + 3.1], [0, g.y + 3.16]], trim, pale);
+          bar(d, s, mid - 1.16, mid + 1.16, site.lite ? slat(0.24, g.y + 2.78, g.y + 3.12) : [[0, g.y + 2.78], [0.17, g.y + 2.78], [0.17, g.y + 2.96], [0.28, g.y + 3.04], [0.28, g.y + 3.1], [0, g.y + 3.16]], trim, pale);
           bar(d, s, mid - 1.1, mid + 1.1, slat(0.42, g.y - 0.3, g.y + 0.03, true), trim, GREY);
         }
         i = j;
@@ -644,19 +640,20 @@ function addBuilding(c: ChunkBuilder, fine: ChunkBuilder | null, b: Building, se
   if (d && fits && relief.band) {
     // A band between the shops and the flats, and one below the top floor of grander houses.
     const bare = (i: number) => back(i) || at(i)!.foot > 0;
-    const course: Profile = [[0.03, -0.1], [0.1, -0.05], [0.1, 0.05], [0, 0.08]];
-    if (grounded && storey > 3 && floors) mould(d, outer, storey, course, trim, pale, bare, [[0.1, -0.1], [0.1, 0.05]]);
-    if (style.cornice > 0.4 && floors > 2 && low) mould(d, outer, wallTop - rise, course, trim, pale, bare, [[0.1, -0.1], [0.1, 0.05]]);
+    const flat: Profile = [[0.1, -0.1], [0.1, 0.05]], course: Profile = site.lite ? flat : [[0.03, -0.1], [0.1, -0.05], [0.1, 0.05], [0, 0.08]];
+    if (grounded && storey > 3 && floors) mould(d, outer, storey, course, trim, pale, bare, flat);
+    if (style.cornice > 0.4 && floors > 2 && low) mould(d, outer, wallTop - rise, course, trim, pale, bare, flat);
   }
   const crowned = !site.far && style.cornice && !domed && total > 4 && b.landmark !== 'festival';
   if (crowned) {
     // The core throws the shadow and is what shows from afar; the real moulding goes round it.
     const o = style.cornice, h = 0.2 + o * 0.75;
-    const core: Profile = [[0, -h], [o, -0.2], [o, 0], [0, 0]];
+    // Without shadows, and from further off than the real one shows, a slope does.
+    const core: Profile = site.lite ? [[0, -h], [o, 0]] : [[0, -h], [o, -0.2], [o, 0], [0, 0]];
     if (d && low) {
-      mould(c, outer, wallTop + 0.06, [[0, -h * 0.75], [o * 0.55, -0.14], [o * 0.55, -0.04], [0, -0.04]], trim, pale, back);
+      mould(c, outer, wallTop + 0.06, site.lite ? [[0, -h * 0.75], [o * 0.55, -0.04]] : [[0, -h * 0.75], [o * 0.55, -0.14], [o * 0.55, -0.04], [0, -0.04]], trim, pale, back);
       mould(c, outer, wallTop + 0.06, core, trim, pale, (i) => joined(i) || !back(i));
-      mould(d, outer, wallTop + 0.06, corniceProfile(o), trim, pale, back, plainCornice(o));
+      mould(d, outer, wallTop + 0.06, site.lite ? plainCornice(o) : corniceProfile(o), trim, pale, back, plainCornice(o));
     } else mould(c, outer, wallTop + 0.06, core, trim, pale, joined);
   }
   /** A low wall round a flat roof, with a coping. */

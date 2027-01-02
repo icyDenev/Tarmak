@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Building } from '../world/osmLoader';
 import type { Placement } from './instancing';
+import { span } from '../util';
 
 /** Metres per texel, texels per tile side, and tiles per side of the window that travels with the car. */
 export const TEXEL = 1.5;
@@ -163,7 +164,7 @@ export class RayField {
     for (let i = i0; i < i0 + TILES; i++)
       for (let j = j0; j < j0 + TILES; j++) {
         if (this.held[wrap(j) * TILES + wrap(i)] === key(i, j)) continue;
-        const d = Math.hypot((i + 0.5) * TILE_M - x, (j + 0.5) * TILE_M - z);
+        const d = span((i + 0.5) * TILE_M - x, (j + 0.5) * TILE_M - z);
         if (d < best) [best, tx, tz] = [d, i, j];
       }
     if (best === Infinity) return null;
@@ -179,7 +180,7 @@ export class RayField {
           const n = (i + 2) % r.length;
           const [ax, az, bx, bz] = [r[i], r[i + 1], r[n], r[n + 1]];
           if (Math.min(ax, bx) > x1 || Math.max(ax, bx) < x0 || Math.min(az, bz) > z1 || Math.max(az, bz) < z0) continue;
-          const len = Math.hypot(bx - ax, bz - az);
+          const len = span(bx - ax, bz - az);
           if (len > 0.05) edges.push({ ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, b });
         }
     }

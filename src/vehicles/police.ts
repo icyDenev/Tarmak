@@ -1,5 +1,5 @@
 import type { HeatRules } from '../gameplay/heat';
-import { clamp, makeRng, wrapAngle } from '../util';
+import { clamp, makeRng, span, wrapAngle } from '../util';
 import type { City } from '../world/city';
 import type { Body } from '../world/collision';
 import type { GraphEdge, RoadGraph } from '../world/roadGraph';
@@ -75,7 +75,7 @@ export class Police {
     let seen = false;
     for (const u of this.units) {
       u.age += dt;
-      const d = Math.hypot(u.car.x - player.x, u.car.z - player.z);
+      const d = span(u.car.x - player.x, u.car.z - player.z);
       u.think -= dt;
       if (u.think <= 0) {
         u.think = 0.55 + this.rng() * 0.35;
@@ -100,7 +100,7 @@ export class Police {
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       const dx = u.car.x - player.x, dz = u.car.z - player.z;
-      const d = Math.hypot(dx, dz);
+      const d = span(dx, dz);
       // Nothing vanishes from a street the player has turned round to look at.
       const watched = Math.cos(view - player.yaw) < 0.5 && d < 170 && inSight(dx, dz, view, view, 0.2);
       if (u.role === 'block') {
@@ -127,18 +127,18 @@ export class Police {
       const p = this.graph.nearest(player.x + Math.sin(a) * r, player.z + Math.cos(a) * r, 60, (e) => e.drivable && e.len > 14);
       if (!p) continue;
       const dx = p.x - player.x, dz = p.z - player.z;
-      const d = Math.hypot(dx, dz);
+      const d = span(dx, dz);
       if (d < 80) continue;
       const ahead = inSight(dx, dz, player.yaw, view, 0.35);
       if (ahead && this.city.world.clear(p.x, p.z, player.x, player.z)) continue;
-      if (this.units.some((u) => Math.hypot(u.car.x - p.x, u.car.z - p.z) < 12)) continue;
+      if (this.units.some((u) => span(u.car.x - p.x, u.car.z - p.z) < 12)) continue;
       const suvs = this.chasers.filter((u) => u.suv).length;
       const u = new PoliceUnit(suvs < Math.round(rules.pursuers * rules.suvs), rules, this.serial++);
       const e = this.graph.edges[p.edge];
       this.graph.at(e, p.s, this.at);
       const toward = this.at.dx * -dx + this.at.dz * -dz > 0 ? 1 : -1;
       u.car.place(p.x, p.z, Math.atan2(this.at.dx * toward, this.at.dz * toward), this.graph.deckAt(e, p.s) ?? undefined);
-      const v = Math.min(18, 6 + Math.hypot(player.vx, player.vz) * 0.6);
+      const v = Math.min(18, 6 + span(player.vx, player.vz) * 0.6);
       u.car.vx = Math.sin(u.car.yaw) * v;
       u.car.vz = Math.cos(u.car.yaw) * v;
       this.units.push(u);
@@ -154,7 +154,7 @@ export class Police {
     if (!p) return null;
     let edge = this.graph.edges[p.edge];
     this.graph.at(edge, p.s, this.at);
-    const sp = Math.hypot(player.vx, player.vz);
+    const sp = span(player.vx, player.vz);
     const hx = sp > 3 ? player.vx / sp : Math.sin(player.yaw), hz = sp > 3 ? player.vz / sp : Math.cos(player.yaw);
     let dir: 1 | -1 = this.at.dx * hx + this.at.dz * hz >= 0 ? 1 : -1;
     let s = p.s;
@@ -186,14 +186,14 @@ export class Police {
   }
 
   private roadblock(player: Body, rules: HeatRules): boolean {
-    const v = Math.hypot(player.vx, player.vz);
+    const v = span(player.vx, player.vz);
     if (v < 7 || this.units.filter((u) => u.role === 'block').length > 3) return false;
     const spot = this.lookAhead(player, clamp(v * 6.5, 130, 260));
     if (!spot || spot.edge.road.width < 6) return false;
     this.graph.at(spot.edge, spot.s, this.at);
     const { x, z, dx, dz } = this.at;
-    if (Math.hypot(x - player.x, z - player.z) < 95) return false;
-    if (this.units.some((u) => Math.hypot(u.car.x - x, u.car.z - z) < 12)) return false;
+    if (span(x - player.x, z - player.z) < 95) return false;
+    if (this.units.some((u) => span(u.car.x - x, u.car.z - z) < 12)) return false;
     const width = spot.edge.road.width + 2;
     const n = clamp(Math.floor(width / 5.4), 1, rules.roadblockGap ? 2 : 4);
     const along = Math.atan2(dx, dz);
@@ -211,7 +211,7 @@ export class Police {
 
   private plan(u: PoliceUnit, player: Body, d: number, rules: HeatRules) {
     const rank = this.chasers.indexOf(u);
-    const speed = Math.hypot(player.vx, player.vz);
+    const speed = span(player.vx, player.vz);
     if (u.suv) u.role = 'ram';
     else if (rules.aggressive && d < 60 && u.sees) u.role = speed < 7 || rank % 3 === 2 ? 'box' : 'pit';
     else if (rules.flank && rank % 2 === 1 && d > 45) u.role = 'flank';
@@ -284,18 +284,18 @@ export class Police {
   private steer(u: PoliceUnit, player: Body, d: number, dt: number) {
     const c = u.car;
     const v = c.speed;
-    const pv = Math.hypot(player.vx, player.vz);
+    const pv = span(player.vx, player.vz);
     let tx: number, tz: number;
     let want: number;
     if (u.path.length >= 2) {
       // Drop way points that are behind or already reached, then aim a little ahead along the path.
       const p = u.path;
-      while (p.length > 2 && (Math.hypot(p[0] - c.x, p[1] - c.z) < 5 + v * 0.22 || ((p[2] - p[0]) * (c.x - p[0]) + (p[3] - p[1]) * (c.z - p[1]) > 0 && Math.hypot(p[0] - c.x, p[1] - c.z) < 22))) p.splice(0, 2);
+      while (p.length > 2 && (span(p[0] - c.x, p[1] - c.z) < 5 + v * 0.22 || ((p[2] - p[0]) * (c.x - p[0]) + (p[3] - p[1]) * (c.z - p[1]) > 0 && span(p[0] - c.x, p[1] - c.z) < 22))) p.splice(0, 2);
       [tx, tz] = [p[0], p[1]];
       want = 80;
       if (p.length > 2) {
         // Slow down for the bend at the next way point.
-        const l1 = Math.hypot(p[0] - c.x, p[1] - c.z) || 1, l2 = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1;
+        const l1 = span(p[0] - c.x, p[1] - c.z) || 1, l2 = span(p[2] - p[0], p[3] - p[1]) || 1;
         const cos = clamp(((p[0] - c.x) * (p[2] - p[0]) + (p[1] - c.z) * (p[3] - p[1])) / (l1 * l2), -1, 1);
         const bend = Math.acos(cos);
         const corner = bend < 0.25 ? 80 : clamp(24 - bend * 11, 7.5, 24);
@@ -388,7 +388,7 @@ export class Police {
     h.x += mx;
     h.z += mz;
     h.y += (44 - h.y) * k;
-    const sp = Math.hypot(mx, mz) / Math.max(dt, 1e-4);
+    const sp = span(mx, mz) / Math.max(dt, 1e-4);
     if (sp > 2) h.yaw += wrapAngle(Math.atan2(mx, mz) - h.yaw) * Math.min(1, dt * 1.6);
     h.tilt += (clamp(sp / 60, 0, 0.35) - h.tilt) * Math.min(1, dt * 2);
     const s = 1 - Math.exp(-2.6 * dt);

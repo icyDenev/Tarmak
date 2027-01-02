@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import type { LodSet, LodShape } from '../contracts/lodSet';
 import { cascadeOf, CASTS, limitCasters, MOVE, SEEN, sendFirst, type View } from './cull';
+import { sendProps } from './frameWork';
 import { NO_REFLECT } from './reflection';
 import { CASCADES } from './sunShadow';
+import { span } from '../util';
 
 /** One placed copy of a prop. */
 export interface Placement {
@@ -87,6 +89,8 @@ bool dissolved(vec2 band) {
   return at < band.x || at >= band.y;
 }
 `;
+
+const lists = () => ({ late: [] as number[], deep: Array.from({ length: CASCADES }, () => [] as number[]) });
 
 /**
  * A prop type drawn with one InstancedMesh, or two if there is a simple shape for copies far away. Copies within `radius` of the camera are kept at hand; the list
@@ -214,13 +218,13 @@ export class InstanceField {
 
   /** Find the copies within reach of the camera. */
   update(x: number, z: number) {
-    const moved = Math.hypot(x - this.lastX, z - this.lastZ);
+    const moved = span(x - this.lastX, z - this.lastZ);
     if (this.lastX !== Infinity && moved < this.radius * STEP) return this.ease(0.03);
     const jump = !this.reach || (moved > this.radius && this.lastX !== Infinity);
     this.lastX = x;
     this.lastZ = z;
     const found: number[] = [];
-    const away = (i: number) => Math.hypot(this.items[i].x - x, this.items[i].z - z);
+    const away = (i: number) => span(this.items[i].x - x, this.items[i].z - z);
     const r = this.radius;
     for (let cx = Math.floor((x - r) / this.cell); cx <= Math.floor((x + r) / this.cell); cx++)
       for (let cz = Math.floor((z - r) / this.cell); cz <= Math.floor((z + r) / this.cell); cz++)
@@ -270,6 +274,10 @@ export class InstanceField {
     if (Math.abs(swap - this.swapSeen) > 1) this.seen = -1;
   }
 
+  /** Lists for `cull`, used again each time. */
+  private full = lists();
+  private plain = lists();
+
   /** Choose the copies to draw. Costs nothing while the view has hardly moved. */
   cull(view: View) {
     if (this.seen === view.version) return;
@@ -279,8 +287,11 @@ export class InstanceField {
     const last = mesh.castShadow ? view.lastCascade(size, this.radius) : -1;
     // Coarse cascades, which reach beyond the full shape, have the simple one throw all shadows.
     const fine = far ? Math.min(last, view.lastCascade(size, swap)) : last;
-    const lists = () => ({ late: [] as number[], deep: Array.from({ length: CASCADES }, () => [] as number[]) });
-    const full = lists(), plain = lists();
+    const { full, plain } = this;
+    for (const l of [full, plain]) {
+      l.late.length = 0;
+      for (const d of l.deep) d.length = 0;
+    }
     this.swapSeen = swap;
     const from = swap * FADE - MOVE - 1, to = swap + MOVE + 1;
     let room = mesh.instanceMatrix.count;
@@ -329,6 +340,7 @@ export class InstanceField {
     mesh.visible = n > 0;
     if (!n) return 0;
     sendFirst(mesh.instanceMatrix, n);
+    sendProps(n * (64 + (mesh.instanceColor ? 12 : 0)));
     if (mesh.instanceColor) sendFirst(mesh.instanceColor, n);
     if (state) sendFirst(state, n);
     return n;

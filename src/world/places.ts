@@ -24,6 +24,8 @@ export type PlaceProp = 'pottedPalm' | 'flowerBox' | 'parasol' | 'straw' | 'loun
 export interface Places {
   /** Fixed geometry in the prop material's format, in world coordinates. */
   parts: THREE.BufferGeometry[];
+  /** Large landmarks, in full for close by and plain for further off. */
+  swaps: { at: [number, number]; full: THREE.BufferGeometry[]; plain: THREE.BufferGeometry[] }[];
   props: Record<PlaceProp, Placement[]>;
   /** Houses with a model of their own, for the small map and for mirrors. */
   houses: Mirrored[];
@@ -110,7 +112,7 @@ export function lowerBeachBars(map: Pick<CityMap, 'buildings' | 'beaches'>, id: 
 }
 
 export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' | 'beaches' | 'water' | 'roads' | 'graph' | 'terrain' | 'details'>, world: CollisionWorld): Places {
-  const out: Places = { parts: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [], table: [] }, houses: [], lamps: [], signs: [] };
+  const out: Places = { parts: [], swaps: [], props: { pottedPalm: [], flowerBox: [], parasol: [], straw: [], lounger: [], table: [] }, houses: [], lamps: [], signs: [] };
   if (id === 'miami-beach') buildBeach(map, out, world);
   if (id === 'miami') buildDowntown(map, out, world);
   if (id === 'sofia') buildSofia(out, map, world);
@@ -123,7 +125,12 @@ export function buildPlaces(id: CityId, map: Pick<CityMap, 'box' | 'buildings' |
     if (tower) hotelCrown(tower, out);
     if (hall) festivalHall(hall, at(320, -45), out);
     if (store) storeFront(store, out);
-    if (here(CATHEDRAL.x, CATHEDRAL.z)) out.houses.push(placeCathedral(groundAt, out.parts, world));
+    if (here(CATHEDRAL.x, CATHEDRAL.z)) {
+      const full: THREE.BufferGeometry[] = [], plain: THREE.BufferGeometry[] = [];
+      out.houses.push(placeCathedral(groundAt, full, world));
+      placeCathedral(groundAt, plain, null, true);
+      out.swaps.push({ at: [CATHEDRAL.x, CATHEDRAL.z], full, plain });
+    }
     if (here(337, 47)) flowerBed(out, world);
     if (here(-124.5, 67.5)) fisherman(out, world);
     beach(map, out);

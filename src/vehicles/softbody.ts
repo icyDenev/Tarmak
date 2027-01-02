@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../util';
+import { clamp, span3 } from '../util';
 import { PARTS, type CarModel } from './carFormat';
 import { compiled, type Compiled, type Exports, type Place } from './compiled';
 import type { Crumple } from './crumple';
@@ -157,7 +157,7 @@ export class SoftBody {
       whole[o.strutA + s] = a;
       whole[o.strutB + s] = b;
       f[o.real + s] = real ? 1 : 0;
-      f[o.whole + s] = f[o.len + s] = real ? Math.hypot(restX[a] - restX[b], restY[a] - restY[b], restZ[a] - restZ[b]) : 1;
+      f[o.whole + s] = f[o.len + s] = real ? span3(restX[a] - restX[b], restY[a] - restY[b], restZ[a] - restZ[b]) : 1;
       f[o.bend + s] = real ? strength(a, b, dir, i, j) : 1;
       s++;
     };
@@ -282,7 +282,7 @@ export class SoftBody {
     for (let s = 0; s < this.struts; s++) {
       if (!f[o.real + s]) continue;
       const a = i[o.strutA + s], b = i[o.strutB + s];
-      f[o.len + s] = Math.hypot(px[a] - px[b], py[a] - py[b], pz[a] - pz[b]);
+      f[o.len + s] = span3(px[a] - px[b], py[a] - py[b], pz[a] - pz[b]);
     }
     this.folding = 0;
     this.frame();

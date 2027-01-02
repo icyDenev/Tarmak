@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { span, span3 } from '../util';
 
 /** What `View.sees` answers: in the picture or its mirror image, and throwing a shadow into it. */
 export const SEEN = 1, CASTS = 2;
@@ -70,7 +71,7 @@ export class View {
 
   /** Distance over the ground from where the camera was when the answers last changed. */
   away(x: number, z: number) {
-    return Math.hypot(x - this.apex.x, z - this.apex.z);
+    return span(x - this.apex.x, z - this.apex.z);
   }
 
   private sameMirror(m: THREE.Vector4 | null, p: THREE.Vector3) {
@@ -90,9 +91,9 @@ export class View {
     const { planes, apex } = this;
     const slack = -(r + move);
     const ax = a.x - apex.x, ay = a.y - apex.y, az = a.z - apex.z;
-    const la = slack - turn * Math.hypot(ax, ay, az);
+    const la = slack - turn * span3(ax, ay, az);
     const bx = b ? b.x - apex.x : 0, by = b ? b.y - apex.y : 0, bz = b ? b.z - apex.z : 0;
-    const lb = b ? slack - turn * Math.hypot(bx, by, bz) : Infinity;
+    const lb = b ? slack - turn * span3(bx, by, bz) : Infinity;
     for (const n of planes) if (ax * n.x + ay * n.y + az * n.z < la && (!b || bx * n.x + by * n.y + bz * n.z < lb)) return false;
     return true;
   }

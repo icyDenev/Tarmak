@@ -121,3 +121,27 @@ describe('tiles that come and go', () => {
     expect(f.items).toHaveLength(2);
   });
 });
+
+describe('the ground on Low', async () => {
+  const fine = await openWhole('varna'), coarse = await openWhole('varna', 2);
+  const gap = (r: typeof fine, x: number, z: number, y: number) => y - r.map.terrain.grid.at(x, z);
+  it('has a quarter of the points and lies where the fine one does', () => {
+    const [a, b] = [fine.map.terrain.grid, coarse.map.terrain.grid];
+    expect(b.v.length).toBeLessThan(a.v.length * 0.26);
+    const off = fine.map.graph.edges.filter((e) => !e.ys).map((e) => Math.abs(a.at(e.pts[0], e.pts[1]) - b.at(e.pts[0], e.pts[1]))).sort((p, q) => p - q);
+    expect(off[Math.floor(off.length * 0.9)]).toBeLessThan(0.15);
+  });
+  it('meets the ends of bridges as closely', () => {
+    let ends = 0;
+    fine.map.roads.forEach((r, i) => {
+      if (!r.ys) return;
+      for (const k of [0, r.ys.length - 1]) {
+        const [x, z] = [r.pts[k * 2], r.pts[k * 2 + 1]], was = gap(fine, x, z, r.ys[k]);
+        if (Math.abs(was) >= 0.5) continue;
+        ends++;
+        expect(gap(coarse, x, z, coarse.map.roads[i].ys![k])).toBeCloseTo(was, 3);
+      }
+    });
+    expect(ends).toBeGreaterThan(50);
+  });
+});

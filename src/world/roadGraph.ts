@@ -1,4 +1,4 @@
-import { clamp } from '../util';
+import { clamp, span } from '../util';
 
 /** Road classes: m motorway/trunk, p primary, s secondary, t tertiary, r residential, w pedestrian street. */
 export type RoadKind = 'm' | 'p' | 's' | 't' | 'r' | 'w';
@@ -92,7 +92,7 @@ export class RoadGraph {
       let start = 0;
       let run = 0;
       for (let i = 1; i < n; i++) {
-        run += Math.hypot(road.pts[i * 2] - road.pts[i * 2 - 2], road.pts[i * 2 + 1] - road.pts[i * 2 - 1]);
+        run += span(road.pts[i * 2] - road.pts[i * 2 - 2], road.pts[i * 2 + 1] - road.pts[i * 2 - 1]);
         if (i < n - 1 && run < longest && (uses.get(key(road.pts[i * 2], road.pts[i * 2 + 1])) ?? 0) < 2) continue;
         const pts = road.pts.slice(start * 2, i * 2 + 2);
         const ys = road.ys?.slice(start, i + 1);
@@ -100,7 +100,7 @@ export class RoadGraph {
         run = 0;
         const cum = [0];
         for (let j = 1; j < pts.length / 2; j++)
-          cum.push(cum[j - 1] + Math.hypot(pts[j * 2] - pts[j * 2 - 2], pts[j * 2 + 1] - pts[j * 2 - 1]));
+          cum.push(cum[j - 1] + span(pts[j * 2] - pts[j * 2 - 2], pts[j * 2 + 1] - pts[j * 2 - 1]));
         const len = cum[cum.length - 1];
         if (len < 0.3) continue;
         const a = nodeAt(pts[0], pts[1]);
@@ -130,7 +130,7 @@ export class RoadGraph {
       let bd = 28;
       for (const n of this.nodes) {
         if (this.degree(n) < 3) continue;
-        const d = Math.hypot(n.x - s.x, n.z - s.z);
+        const d = span(n.x - s.x, n.z - s.z);
         if (d < bd) [bd, best] = [d, n];
       }
       if (best) best.signal = true;
@@ -209,7 +209,7 @@ export class RoadGraph {
     const l = edge.cum[i] - edge.cum[i - 1] || 1;
     const t = (s - edge.cum[i - 1]) / l;
     const p = edge.pts;
-    const [x0, z0, x1, z1] = [p[i * 2 - 2], p[i * 2 - 1], p[i * 2], p[i * 2 + 1]];
+    const x0 = p[i * 2 - 2], z0 = p[i * 2 - 1], x1 = p[i * 2], z1 = p[i * 2 + 1];
     out.x = x0 + (x1 - x0) * t;
     out.z = z0 + (z1 - z0) * t;
     out.dx = (x1 - x0) / l;
@@ -249,7 +249,7 @@ export class RoadGraph {
               const t = clamp(((x - x0) * dx + (z - z0) * dz) / l2, 0, 1);
               const px = x0 + dx * t;
               const pz = z0 + dz * t;
-              const d = Math.hypot(x - px, z - pz);
+              const d = span(x - px, z - pz);
               if (d < bd) {
                 bd = d;
                 best = { edge: id, s: e.cum[k] + Math.sqrt(l2) * t, dist: d, x: px, z: pz };
@@ -268,7 +268,7 @@ export class RoadGraph {
   route(from: number, to: number, lawful = false, avoid?: Set<number>): number[] | null {
     if (from === to) return [from];
     const goal = this.nodes[to];
-    const h = (n: GraphNode) => Math.hypot(n.x - goal.x, n.z - goal.z) / 25;
+    const h = (n: GraphNode) => span(n.x - goal.x, n.z - goal.z) / 25;
     const g = new Map<number, number>([[from, 0]]);
     const prev = new Map<number, number>();
     const closed = new Set<number>();
@@ -345,7 +345,7 @@ export class RoadGraph {
         const dx = e.pts[k * 2 + 2] - x0;
         const dz = e.pts[k * 2 + 3] - z0;
         const t = clamp(((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-        const d = Math.hypot(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2;
+        const d = span(x - x0 - dx * t, z - z0 - dz * t) - e.road.width / 2;
         if (d >= best) continue;
         if (level !== undefined && Math.abs((e.ys ? e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t : land!(x, z)) - level) > 2.2) continue;
         best = d;
